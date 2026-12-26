@@ -32,7 +32,7 @@ class DeviceManager:
         self._thread.start()
 
     def _run(self) -> None:
-        com = self._start_com()
+        self._start_mtp()
         due = 0.0
         while not self._stop.is_set():
             try:
@@ -53,31 +53,35 @@ class DeviceManager:
                     future.set_exception(e)
             work = future = None  # an error remembers its frames, and with them any open device stream
             due = min(due, time.monotonic() + self._interval)
-        if com:
+        if self._mtp:
             for d in list(self._mtp.sessions.values()):
                 d.close()
             self._devices.clear()
             self._mtp = None
+            if sys.platform != "win32":
+                return
             import gc
             import comtypes
             gc.collect()
             comtypes.CoUninitialize()
 
-    def _start_com(self) -> bool:
+    def _start_mtp(self) -> None:
         self._mtp = None
-        if sys.platform != "win32" or not self._want_mtp:
-            return False
+        if sys.platform not in ("win32", "darwin") or not self._want_mtp:
+            return
         try:
+            if sys.platform == "darwin":
+                from .usb import UsbScanner
+                self._mtp = UsbScanner()
+                return
             sys.coinit_flags = 0  # multithreaded, so no message pump is needed
             import comtypes
             comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
             from .mtp import MtpScanner
             self._mtp = MtpScanner()
-            return True
         except Exception as e:
             log.exception("MTP support is unavailable")
             self.mtp_error = f"Newer Kindles can't be detected on this computer ({e})."
-            return False
 
     def _scan(self) -> None:
         found: list[Device] = []

@@ -2,6 +2,7 @@ import os
 import sys
 
 import pytest
+from fake_kindle import KINDS, Disk, open_kindle
 
 from quire.devices.storage import StorageDevice, identify
 from quire.util import QuireError
@@ -52,15 +53,16 @@ pytestmark_win = pytest.mark.skipif(sys.platform != "win32", reason="Windows onl
 PNP = r"\\?\usb#vid_1949&pid_9981#g000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}"
 
 
-@pytest.fixture
-def mtp_kindle():
-    from fake_mtp import Disk, connect
-    from quire.devices.mtp import MtpKindle
+@pytest.fixture(params=KINDS)
+def mtp_kindle(request):
     disk = Disk()
-    return disk, MtpKindle(PNP, "Kindle", connect(disk))
+    return disk, open_kindle(request.param, disk, PNP)
 
 
-@pytestmark_win
+def way_of(d):
+    return "usb" if hasattr(d, "session") else "windows"
+
+
 def test_mtp_round_trip(mtp_kindle, tmp_path):
     disk, d = mtp_kindle
     src = tmp_path / "b.azw3"
@@ -87,7 +89,6 @@ def test_mtp_round_trip(mtp_kindle, tmp_path):
         d.delete(disk.documents)
 
 
-@pytestmark_win
 def test_mtp_failures(mtp_kindle, tmp_path):
     disk, d = mtp_kindle
     src = tmp_path / "b.azw3"
@@ -100,6 +101,8 @@ def test_mtp_failures(mtp_kindle, tmp_path):
     with pytest.raises(QuireError, match="disconnected"):
         d.send(src, "a.azw3", quiet)
     disk.fail_after = None
+    if way_of(d) == "usb":  # unplugged, so plugged in again
+        d = open_kindle("usb", disk)
     disk.truncate = True
     with pytest.raises(QuireError, match="incomplete"):
         d.send(src, "a.azw3", quiet)
@@ -136,7 +139,6 @@ def test_real_windows_api():
         s._open(r"\\?\usb#vid_1949&pid_9981#none")
 
 
-@pytestmark_win
 def test_cancelling_a_copy_leaves_the_kindle_free(mtp_kindle, tmp_path):
     disk, d = mtp_kindle
     disk.add("big.azw3", disk.documents, data=b"q" * 900_000)
@@ -158,7 +160,6 @@ def test_cancelling_a_copy_leaves_the_kindle_free(mtp_kindle, tmp_path):
     assert len(kept) == 2
 
 
-@pytestmark_win
 def test_renumbered_ids_never_touch_another_book(mtp_kindle):
     disk, d = mtp_kindle
     keep = disk.add("Keep me.azw3", disk.documents, data=b"k")
@@ -173,7 +174,6 @@ def test_renumbered_ids_never_touch_another_book(mtp_kindle):
     assert len(disk.children(disk.documents)) == 2
 
 
-@pytestmark_win
 @pytest.mark.parametrize("quirk", [{"late": 3}, {"no_size": True}, {"no_free": True}])
 def test_vague_devices_still_accept_books(mtp_kindle, tmp_path, quirk):
     disk, d = mtp_kindle
@@ -191,7 +191,6 @@ def test_vague_devices_still_accept_books(mtp_kindle, tmp_path, quirk):
     assert (tmp_path / "back").read_bytes() == src.read_bytes()
 
 
-@pytestmark_win
 def test_unplugging_during_a_listing_is_an_error_not_a_short_list(mtp_kindle):
     disk, d = mtp_kindle
     for i in range(20):
@@ -202,7 +201,6 @@ def test_unplugging_during_a_listing_is_an_error_not_a_short_list(mtp_kindle):
         d.list_books()
 
 
-@pytestmark_win
 def test_sending_many_does_not_ask_about_everything_again(mtp_kindle, tmp_path):
     disk, d = mtp_kindle
     folder = disk.add("Quire", disk.documents, folder=True)
@@ -304,9 +302,10 @@ def test_no_usb_leaves_real_devices_alone(tmp_path):
     import time
     import urllib.request
     from http.cookiejar import CookieJar
-    p = subprocess.Popen([sys.executable, "-c", "import quire.devices.storage as s, quire.devices.mtp as m, sys\n"
+    module, scanner = ("usb", "UsbScanner") if sys.platform == "darwin" else ("mtp", "MtpScanner")
+    p = subprocess.Popen([sys.executable, "-c", f"import quire.devices.storage as s, quire.devices.{module} as m, sys\n"
                           "def no(*a): print('TOUCHED', flush=True); raise SystemError\n"
-                          "s.scan = no; m.MtpScanner = no\nfrom quire.__main__ import main\nsys.exit(main(sys.argv[1:]))",
+                          f"s.scan = no; m.{scanner} = no\nfrom quire.__main__ import main\nsys.exit(main(sys.argv[1:]))",
                           "--no-open", "--no-usb", "--library", str(tmp_path / "lib")], stdout=subprocess.PIPE, text=True,
                          env={**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)})
     try:
