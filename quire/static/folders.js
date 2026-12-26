@@ -1,6 +1,6 @@
 // The folders categories are drawn as: a back, the newest books standing in it, and a front that tilts open.
 import { on } from './ideas.js';
-import { coverOf, h, plural } from './ui.js';
+import { coverOf, h, icon, plural } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const BACK = 'M1 13A12 12 0 0 1 13 1H57C69 1 70 19 83 19H163A12 12 0 0 1 175 31V108H1Z';
@@ -18,6 +18,8 @@ export const slate = asleep => h('span', { class: `slate${asleep ? ' asleep' : '
   ['M5 3.500H29a1.500 1.500 0 0 1 1.500 1.500V37a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 37V5A1.500 1.500 0 0 1 5 3.500Z', 'screen'],
   ...(asleep ? [['M13.500 20.500v-3a3.500 3.500 0 0 1 7 0v3', 'loop'], ['M12.500 20.500h9a1 1 0 0 1 1 1v5.500a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-5.500a1 1 0 0 1 1-1Z', 'lock']]
     : [['M8 10h9', 'heading'], ['M8 16h18M8 20h18M8 24h18M8 28h18M8 32h10', 'lines']]), ['M14.500 42.300h5', 'chin']));
+// A Kindle that isn't plugged in, with its cable lying beside it.
+export const unplugged = () => h('div', { class: 'unplugged', 'aria-hidden': 'true' }, drawing('0 0 88 60', ['M17 45C17 62 47 62 54 42', 'cable']), slate(), icon('plug'));
 // A blank page with a turned corner, for a folder with fewer books than places.
 const paper = () => drawing('0 0 64 84', ['M7 0H46L64 18V77A7 7 0 0 1 57 84H7A7 7 0 0 1 0 77V7A7 7 0 0 1 7 0Z', 'leaf'], ['M46 0L64 18H51A5 5 0 0 1 46 13Z', 'corner'],
   ['M10 20H36', 'line strong'], ['M10 29H52M10 37H34M40 37H50', 'line']);

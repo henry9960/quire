@@ -6,6 +6,7 @@
 - Nothing has to be installed first. If a computer has no suitable Python, *Start Quire* fetches one for itself.
 - *Find books* sets itself up the first time you open it, with everything it needs.
 - Type your Z-Library login in *Find books* or Settings. A `.env` file still works, but isn't needed.
+- *Find books* has its search at the top, and empty pages are centred. Without a Kindle, the sidebar shows one with its cable.
 
 ### On a Mac
 - Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.

@@ -2,7 +2,7 @@ import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, mac, menu,
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
-import { folderRow, folderTile, newFolderTile, slate } from './folders.js';
+import { folderRow, folderTile, newFolderTile, slate, unplugged } from './folders.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -274,10 +274,11 @@ function go(view, device = null) {
   S.view = view; S.device = device; S.quotes = null; S.files = []; S.picked.clear(); S.filesPicked.clear();
   closeDetail(); drawActions(); drawSections(); drawDocks(); drawChips(); $('#tools').replaceChildren();
   for (const s of ['#search', '#filter']) $(s).hidden = view !== 'library' && !(s === '#search' && on('sidesearch'));
+  $('#add').hidden = view === 'find';
   drawWhere();
   if (view === 'library') return reload().catch(fail);
   if (view === 'highlights') drawHighlights().catch(fail);
-  if (view === 'find') { drawFind(); content.querySelector('.find input').focus(); openFind().catch(fail); }
+  if (view === 'find') { drawFind(); $('#tools .find input').focus(); openFind().catch(fail); }
   if (view === 'device') loadDevice().catch(fail);
   if (ideaView(view)) { content.replaceChildren(); ideaDraw(ideaView(view)); }
 }
@@ -751,7 +752,7 @@ function synced(r, asked) {
 function drawDocks() {
   const box = $('#docks');
   if (!S.devices.length) {
-    return box.replaceChildren(h('p', { class: 'nodock' }, 'Plug in a Kindle or Kobo'));
+    return box.replaceChildren(h('div', { class: 'nodock' }, unplugged(), h('b', {}, 'Plug in a Kindle or Kobo'), h('small', {}, 'Use its USB cable. It shows up here by itself.')));
   }
   box.replaceChildren(...S.devices.map(d => {
     const el = h('button', { class: `dock${d.problem ? ' problem' : ''}`, 'data-device': d.problem ? null : d.id, title: d.problem ? null : 'Drop books here to send them', 'aria-current': S.view === 'device' && S.device === d.id ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); go('device', d.id); },
@@ -842,7 +843,7 @@ async function setUpFind() {
 }
 function loginDialog() {
   const saved = S.finder?.saved || '', email = h('input', { type: 'email', value: saved, placeholder: 'you@example.com', autocomplete: 'off', required: true }), password = h('input', { type: 'password', autocomplete: 'off', required: true });
-  const keep = async (method, json) => { S.finder = { ...S.finder, ...await api('/api/find/login', { method, json }) }; if (S.view === 'find') drawFind(); };
+  const keep = async (method, json) => { S.finder = { ...S.finder, ...await api('/api/find/login', { method, json }) }; if (!S.hunt.busy && S.hunt.problems.length) S.hunt.results = null; if (S.view === 'find') drawFind(); };
   const el = dialog('Z-Library login', [
     h('p', { class: 'hint' }, 'The email and password you use on Z-Library. You need an account there to search it.'),
     field('Email', email), field('Password', password, `Kept in ${mac ? 'your Mac\u2019s Keychain' : 'Windows Credential Manager'}, not in Quire\u2019s own files.`),
@@ -858,17 +859,22 @@ function drawFind() {
   const found = f => h('div', { class: 'found' }, h('div', {}, h('b', {}, f.title), h('p', {}, f.authors.join(', ') || 'Unknown author'), searchRating(f.rating),
     h('small', { class: 'hint' }, [f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
   h('div', { class: 'row-of' }, h('button', { onclick: () => get(f) }, 'Get'), h('button', { class: 'primary', onclick: () => get(f, deliver) }, 'Get and send')));
-  $('#tools').replaceChildren(...(finder.needs_login ? [] : [h('button', { class: 'plain', onclick: loginDialog }, 'Login')]));
-  const typed = content.querySelector('.find input');
+  const typed = $('#tools .find input'), focused = typed && document.activeElement === typed, able = finder.ready && !finder.needs_login;
   if (typed) input.value = typed.value;
-  const focused = typed && document.activeElement === typed;
-  content.replaceChildren(h('div', { class: 'page' },
-    h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy || !finder.ready || finder.needs_login }, 'Search')),
-    finder.needs_login && h('div', { class: 'row-of ask' }, h('p', {}, 'Searching needs your Z-Library login.'), h('button', { class: 'primary', onclick: loginDialog }, 'Add login')),
-    !finder.ready && (finder.failed ? h('div', { class: 'row-of ask' }, h('p', { class: 'error' }, 'Find books isn\u2019t set up yet.'), h('button', { onclick: setUpFind }, 'Try again'))
-      : h('p', { class: 'hint' }, 'Getting Find books ready. This happens once and takes a few minutes. You can use the rest of Quire meanwhile.')),
-    hunt.busy ? h('p', { class: 'hint' }, 'Searching Z-Library…')
-      : hunt.results && [hunt.problems.map(p => [h('p', { class: 'error' }, p.message.startsWith(p.source) ? p.message : `${p.source}: ${p.message}`), p.setup && h('button', { onclick: () => { hunt.results = null; setUpFind(); } }, 'Set it up again')]), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'No matching books returned. Try another title or author, or check the catalogue messages above.')]));
+  input.disabled = !!finder.needs_login;
+  $('#tools').replaceChildren(h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy || !able }, 'Search')));
+  const empty = (title, text, ...more) => h('div', { class: 'empty' }, h('h2', {}, title), h('p', {}, text), more.some(Boolean) && h('div', { class: 'row-of' }, more));
+  const ready = 'Getting Find books ready. This happens once and takes a few minutes.';
+  const problem = p => [h('p', { class: 'error' }, p.message.startsWith(p.source) ? p.message : `${p.source}: ${p.message}`), h('div', { class: 'row-of' },
+    p.setup && h('button', { onclick: () => { hunt.results = null; setUpFind(); } }, 'Set it up again'), /sign in|login/.test(p.message) && h('button', { onclick: loginDialog }, 'Change login'))];
+  content.replaceChildren(finder.needs_login ? empty('Search Z-Library', ['Add your Z-Library login to find books and get them straight into your library.', !finder.ready && !finder.failed && ` ${ready}`], h('button', { class: 'primary', onclick: loginDialog }, 'Add login'))
+    : finder.failed ? empty('Find books isn\u2019t set up yet', 'It needs the internet once, and carries on where it stopped.', h('button', { class: 'primary', onclick: setUpFind }, 'Try again'))
+      : !finder.ready ? empty('Nearly there', `${ready} You can use the rest of Quire meanwhile.`)
+        : hunt.busy ? empty('Searching', `Looking for \u201c${hunt.text}\u201d on Z-Library.`)
+          : !hunt.results ? empty('Find your next book', 'Search by title or author. What you get goes into your library, and onto your Kindle if you like.')
+            : hunt.results.length ? h('div', { class: 'page' }, hunt.problems.map(problem), hunt.results.map(found))
+              : hunt.problems.length ? h('div', { class: 'empty' }, h('h2', {}, 'That search didn\u2019t work'), hunt.problems.map(problem))
+                : empty('No books found', 'Try another title or author.'));
   if (focused) input.focus();
 }
 async function search(text) {

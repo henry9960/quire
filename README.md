@@ -123,7 +123,7 @@ sites. Turn it off in Settings.
 ## Find books
 
 *Find books* searches **Z-Library only** through the pinned `zlibrary-mcp` 1.4.0 integration.
-The full-width search bar accepts a title or author. Results show stars and a numeric rating out
+The search bar at the top accepts a title or author. Results show stars and a numeric rating out
 of five when Z-Library supplies one; unrated books have no stars. This is the source's rating,
 not your personal library rating. *Get* adds the book; *Get and send* also sends it to your Kindle.
 
