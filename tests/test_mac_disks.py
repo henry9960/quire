@@ -5,7 +5,6 @@ import subprocess
 import sys
 import time
 import unicodedata
-import warnings
 from pathlib import Path
 
 import pytest
@@ -48,12 +47,7 @@ def ours():
 
 @mac
 def test_a_kindle_disk_is_found_filled_read_and_ejected(disk, tmp_path):
-    for m in storage.mounts():
-        facts = storage._disk_facts(m) or {}
-        warnings.warn(f"{m} {({k: facts.get(k) for k in ('BusProtocol', 'Internal', 'RemovableMedia', 'Ejectable', 'VolumeName', 'FilesystemType')})}")
-    began = time.monotonic()
     (d,) = ours()
-    warnings.warn(f"scan took {time.monotonic() - began:.2f} s")
     assert (d.name.lower(), d.profile, d.connection, d.can_eject) == ("kindle", "kindle", "usb", True) and d.root == disk
     free, total = d.space()
     assert 0 < free <= total < 70_000_000
@@ -65,7 +59,7 @@ def test_a_kindle_disk_is_found_filled_read_and_ejected(disk, tmp_path):
     d.send(src, "Another title [q12345678].azw3", quiet)
     (b,) = d.list_books()
     assert b.name == NAME and b.path == f"documents/Quire/{NAME}" and b.size == 3_000_000
-    warnings.warn(f"accents are kept {'apart' if unicodedata.normalize('NFC', b.id) != b.id else 'together'} on this disk")
+    assert unicodedata.normalize("NFC", b.id) != b.id  # this disk does hand accents back apart
     d.fetch(b.id, tmp_path / "back", quiet, b.name)
     assert (tmp_path / "back").read_bytes() == src.read_bytes()
     assert d.thumbnail("thumbnail_x.jpg", b"j")
@@ -88,9 +82,8 @@ def test_a_kindle_disk_is_found_filled_read_and_ejected(disk, tmp_path):
     with subprocess.Popen(["tail", "-f", str(disk / "documents" / "My Clippings.txt")], stdout=subprocess.PIPE) as reader:
         reader.stdout.read(4)
         try:
-            with pytest.raises(QuireError, match="still using") as said:
+            with pytest.raises(QuireError, match="tail is still using"):
                 d.eject()
-            warnings.warn(str(said.value))
         finally:
             reader.kill()
     assert ours()

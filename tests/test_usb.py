@@ -170,12 +170,17 @@ def test_a_stall_is_cleared(tmp_path, end):
     disk, pipe, d = plug()
     d.send(book(tmp_path, b"1" * 5000), NAME, quiet)
     pipe.stall_next = end
-    if end == "out":  # it can't tell which request was lost, so the next connection starts afresh
-        with pytest.raises(QuireError, match="stopped responding"):
-            d.list_books()
-        assert d.session.dead
-    else:
-        assert len(d.list_books()) == 1 and pipe.cleared == 1
+    assert len(d.list_books()) == 1 and pipe.cleared == 1
+
+
+def test_the_tail_of_a_broken_connection_does_not_stop_the_next(tmp_path):
+    disk = Disk()
+    disk.add("a.azw3", disk.documents, data=b"1")
+    pipe = FakePipe(disk)
+    pipe.already_open = True
+    pipe.waiting.extend([bytes(700), b"\1" * 600_000])
+    d = UsbKindle("usb#vid_1949&pid_9981#1-2", "Kindle", Session(pipe))
+    assert len(d.list_books()) == 1
 
 
 def test_a_stall_in_the_middle_of_a_book_shows_what_was_wrong(tmp_path):

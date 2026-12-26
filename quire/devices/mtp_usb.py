@@ -92,14 +92,13 @@ class Session:
     def __init__(self, pipe):
         self.pipe, self.dead, self.number, self.spare = pipe, False, 0, b""
         try:
-            self.call(OPEN, 1, wait=OPENING)
+            self._open()
         except MtpError as e:
-            if e.code != ALREADY_OPEN:
+            if e.kind not in LOST:
                 raise
-            self.number = 1
-            self.call(CLOSE, wait=OPENING)  # left over from a program that stopped suddenly
-            self.number = 0
-            self.call(OPEN, 1, wait=OPENING)
+            self._drain()  # perhaps the end of something that the last connection never read
+            self.dead = False
+            self._open()
         r = Reader(self.ask(DEVICE_INFO, wait=OPENING))
         for form in "HIH":
             r.take(form)
@@ -108,7 +107,19 @@ class Session:
         self.can = set(r.many("H"))
         for _ in range(4):
             r.many("H")
-        self.maker, self.model = r.text(), r.text()
+        r.text()
+        self.model = r.text()
+
+    def _open(self) -> None:
+        self.number = 0
+        try:
+            self.call(OPEN, 1, wait=OPENING)
+        except MtpError as e:
+            if e.code != ALREADY_OPEN:
+                raise
+            self.call(CLOSE, wait=OPENING)  # left over from a program that stopped suddenly
+            self.number = 0
+            self.call(OPEN, 1, wait=OPENING)
 
     def close(self) -> None:
         try:
@@ -131,7 +142,14 @@ class Session:
             raise MtpError("gone")
         number, self.number = self.number, self.number + 1
         try:
-            self._write(struct.pack(f"<IHHI{len(params)}I", 12 + 4 * len(params), REQUEST, code, number, *params))
+            request = struct.pack(f"<IHHI{len(params)}I", 12 + 4 * len(params), REQUEST, code, number, *params)
+            try:
+                self._write(request)
+            except MtpError as e:
+                if e.kind != "stall":
+                    raise
+                self.pipe.clear()  # it didn't take the request, so asking again is safe
+                self._write(request)
             if send:
                 self._send(code, number, *send)
             return self._answer(code, number, sink, wait)
@@ -232,19 +250,23 @@ class Session:
                 if time.monotonic() > end:
                     raise MtpError("slow")
                 time.sleep(0.05)
-            self.spare = b""
-            for _ in range(256):  # what was already on its way
-                try:
-                    self.pipe.read(CHUNK, 0.2)
-                except MtpError as e:
-                    if e.kind == "slow":
-                        return
-                    if e.kind != "stall":
-                        raise
-                    self.pipe.clear()
-            raise MtpError("slow")
+            self._drain()
         except MtpError:
             self.dead = True
+
+    def _drain(self) -> None:
+        """Throw away whatever was already on its way."""
+        self.spare = b""
+        for _ in range(256):
+            try:
+                self.pipe.read(CHUNK, 0.2)
+            except MtpError as e:
+                if e.kind == "slow":
+                    return
+                if e.kind != "stall":
+                    raise
+                self.pipe.clear()
+        raise MtpError("slow")
 
 
 class Enough(Exception):
