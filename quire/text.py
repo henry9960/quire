@@ -18,6 +18,14 @@ def xml_text(text: str) -> str:
     return re.sub("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "", str(text or ""))
 
 
+def drop_bad_references(text: str) -> str:
+    """Drop references such as &#1; to characters that XML cannot hold. Some parsers let them through."""
+    def keep(m):
+        n = int(m.group(1)[1:], 16) if m.group(1)[0] in "xX" else int(m.group(1))
+        return m.group(0) if n < 0x110000 and xml_text(chr(n)) else ""
+    return re.sub(r"&#([xX][0-9a-fA-F]{1,9}|\d{1,9});?", keep, text)
+
+
 def _utf8(data: bytes) -> str | None:
     """Text that is UTF-8 apart from the odd damaged byte, or None."""
     try:

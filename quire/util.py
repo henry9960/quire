@@ -11,10 +11,11 @@ import zipfile
 import zlib
 from contextlib import contextmanager
 from pathlib import Path
+from xml.etree import ElementTree
 
 from lxml import etree
 
-from .text import decode_page, expand_entities
+from .text import decode_page, drop_bad_references, expand_entities
 
 BOOK_EXTS = ("epub", "azw3", "azw", "kfx", "mobi", "prc", "pdf", "cbz", "fb2", "docx", "txt", "html", "htm")
 
@@ -186,14 +187,31 @@ def beside(folder: Path, text: str) -> Path | None:
     return folder.joinpath(*parts)
 
 
+NEWER = etree.LIBXML_VERSION >= (2, 14)  # lxml has a newer libxml2 on a Mac than on Windows, and it reads careless files in another way
+# A tag whose last value was never closed, as in <p id="x>. Some parsers take all that follows for the value.
+_OPEN_QUOTE = re.compile(r"""(<[^\s<>/!?"'=]+(?:\s+[^\s<>/"'=]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*+\s+[^\s<>/"'=]+\s*=\s*(["'])(?:(?!\2)[^<>])*+)(?:>(?=(?:(?!\2)[^<])*+<)|(?=<))""")
+
+
+def too_deep(parser) -> bool:
+    """Whether it stopped at 2048 elements inside one another, as libxml2 does from 2.14 on, and dropped the rest."""
+    return any(e.type == etree.ErrorTypes.ERR_RESOURCE_LIMIT for e in parser.error_log)
+
+
 def parse_xml(data: bytes) -> etree._Element:
     check_markup(data)
     data = data.lstrip(b"\x00\r\n\t ")
     try:
         return etree.fromstring(data, xml_parser(recover=False))
     except (etree.XMLSyntaxError, ValueError):  # undo the usual mistakes, then take what can be read
-        text = re.sub(r"&(?![#\w]{1,32};)", "&amp;", expand_entities(decode_page(data)))
-        root = etree.fromstring(text.strip().encode("utf-8"), xml_parser())
+        text = re.sub(r"&(?![#\w]{1,32};)", "&amp;", drop_bad_references(expand_entities(decode_page(data)))).strip()
+        text = _OPEN_QUOTE.sub(r"\1\2>", text)
+        parser = xml_parser()
+        root = etree.fromstring(text.encode("utf-8"), parser)
+        if too_deep(parser):
+            try:
+                root = ElementTree.XML(text, ElementTree.XMLParser(target=etree.TreeBuilder()))
+            except ElementTree.ParseError as e:
+                raise TooComplex("This book holds a page that is too complex to open safely.") from e
     if root is None:
         raise ValueError("empty XML document")
     return root
@@ -260,6 +278,14 @@ def human_size(n: int) -> str:
             return f"{int(size)} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
         size /= 1024
     return ""
+
+
+def same_place(a: Path, b: Path) -> bool:
+    """Whether two paths lead to one thing. A Mac takes other capitals and other ways to write an accent for the same name."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def within(root: Path, child: Path) -> bool:

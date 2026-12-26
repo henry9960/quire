@@ -44,6 +44,20 @@ def test_unclosed_tags_lose_nothing(tag):
     assert len(re.findall(r"w\d+", " ".join(tree.itertext()))) == 1000
 
 
+def test_slips_that_swallow_a_page():
+    """Newer parsers take all that follows for the title, the script or the value, as a browser would."""
+    for slip in ("<title>One", "<title>One</tite>", "<title>One</title", "<title/>", "<script src='a.js'/>", "<style>p {}</style ><title>", "<noframes>",
+                 "<!-- c --><title>One</head>"):
+        got = " ".join(clean(parse_html(f"<html><head>{slip}</head><body><p>Two</p> three <b>four</b></body></html>".encode())).find("body").itertext())
+        assert got.split() == ["Two", "three", "four"], slip
+    for page in ("<body><p>One</p>Two</body>three <i>four</i>", "<p>One <p<b>Two</b> three</p> four", "One </3 Two<br/>three</body></html>four", "<p>One&#1; Two&#xFFFF;</p><p id='&#2;'>three four",
+                 "<body><svg><blockquote<i>One Two</i></blockquote> three</svg> four</body>"):
+        got = "".join(clean(parse_html(page.encode())).find("body").itertext()).replace("3", " ")
+        assert [w for w in ("One", "Two", "three", "four") if w not in got] == [], page
+    xml = parse_xml(b'<a><b id="x>One</b> Two <c d="e" f=\'g>three</c> <i>four &#1;</i></a>')
+    assert [w for w in ("One", "Two", "three", "four") if w not in " ".join(xml.itertext())] == []
+
+
 def test_pages_joined_together():
     for page in (b"<html><body><p>One</p></body></html><html><head><title>no</title></head><body><p>Two</p></body></html>", b"<html><body><p>One</p></body></html><p>Two</p>"):
         got = " ".join(clean(parse_html(page)).itertext())

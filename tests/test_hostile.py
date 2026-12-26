@@ -1,4 +1,5 @@
 """Files made to break or misuse Quire."""
+import contextlib
 import io
 import struct
 import time
@@ -13,7 +14,7 @@ from quire.images import to_jpeg
 from quire.kf8 import language_code
 from quire.meta import Meta
 from quire.mobi_read import BadMobi, HuffCdic, MobiFile
-from quire.util import QuireError, beside, split_authors
+from quire.util import QuireError, beside, local, namespace, parse_xml, split_authors, text_of
 from quire.xhtml import clean, safe_link, serialise
 
 
@@ -59,6 +60,17 @@ def test_deep_nesting_keeps_every_word():
     for tag in ("span", "div", "b"):
         page = b"<html><body>" + b"".join(b"<%s>w%d " % (tag.encode(), i) for i in range(3000)) + b"</body></html>"
         assert len(words(page).split()) == 3000
+    page = b"<html><body><p>first </p><svg><path/></svg>" + b"<i>x " * 3000 + b"</i></p><img src='a.png'>last </body></html><p>after</p>"
+    assert len(words(page).split()) == 3003 and next(clean(parse_html(page)).iter("img")).get("src") == "a.png"
+    root = parse_xml(b"<!DOCTYPE a><a xmlns='u' xmlns:l='v' l:k='&nbsp;'>" + b"<b>x " * 3000 + b"</b>" * 3000 + b"</a>")
+    assert (local(root), namespace(root), root.get("{v}k")) == ("a", "u", "\u00a0") and len(text_of(root).split()) == 3000
+
+
+def test_unclosed_tags_are_quick():
+    for bit in (b"<title>", b"<iframe>", b"<script>", b"<style></i>", b"<p id='x>", b"<a b=\"", b"</<", b"&#x1"):
+        quick(lambda: parse_html(b"<body>" + bit * 100000))  # noqa: B023
+    with contextlib.suppress(QuireError):  # nested too deeply for some parsers
+        quick(lambda: parse_xml(b"<a><b" + b" " * 100000 + b"/>" + b"<c d='" * 100000))
 
 
 def test_word_bomb_in_a_kindle_file():
