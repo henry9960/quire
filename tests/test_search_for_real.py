@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -34,14 +35,14 @@ def from_finder(monkeypatch):
             monkeypatch.delenv(name, raising=False)
 
 
-def start():
+def start(python=sys.executable):
     alone = {} if os.name == "nt" else {"process_group": 0}
-    return subprocess.Popen([sys.executable, "-m", "quire.setup_search"], cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    return subprocess.Popen([python, "-m", "quire.setup_search"], cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", **alone)
 
 
-def finish():
-    p = start()
+def finish(python=sys.executable):
+    p = start(python)
     said = p.communicate(timeout=600)[0]
     print(said)
     assert p.returncode == 0 and "answered with 13 tools" in said
@@ -64,7 +65,7 @@ def test_setup(tmp_path):
     first.communicate()
     said = finish()
     assert "1 of 3" not in said and "3 of 3" in said
-    assert "of 3" not in finish()
+    assert "of 3" not in finish("/usr/bin/python3" if MAC else sys.executable)  # Apple's own is an older Python
     # A folder copied from the other kind of computer brings a Python along that can't work here.
     folder = setup_search.PYTHON.parent
     folder.rename(folder.with_name("bin" if os.name == "nt" else "Scripts"))
@@ -105,6 +106,7 @@ def website(tmp_path, monkeypatch):
                                       "[e]\nsubjectAltName=DNS:localhost\nbasicConstraints=critical,CA:TRUE\n")
     subprocess.run([shutil.which("openssl"), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "ssl.cnf",
                     "-keyout", "key.pem", "-out", "cert.pem"], cwd=tmp_path, check=True, capture_output=True)
+    monkeypatch.setattr(socket, "getfqdn", lambda name="": name)  # a Mac may take half a minute to look its own name up
     server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     server.daemon_threads = True
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -124,14 +126,17 @@ def website(tmp_path, monkeypatch):
 
 
 def test_search_and_download(website, tmp_path):
-    finder = Finder()
+    finder, began = Finder(), time.monotonic()
     answer = finder.search("Emma")
-    assert not answer["problems"]
+    took = time.monotonic() - began
+    print(f"The search took {took:.1f} seconds")
+    assert not answer["problems"] and took < 30
     row, = answer["results"]
     assert (row["title"], row["authors"], row["format"], row["rating"]) == ("Emma", ["Jane Austen"], "epub", 4.5)
     source, book = finder.result(row["key"])
     (tmp_path / "out").mkdir()
     source.fetch(book, tmp_path / "out" / "book", lambda _: None)
+    print(f"With the download {time.monotonic() - began:.1f} seconds")
     assert (tmp_path / "out" / "book").read_bytes() == b"example book"
     assert [f.name for f in (tmp_path / "out").iterdir()] == ["book"]
 
