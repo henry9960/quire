@@ -18,7 +18,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/devices/` | Kindles and other readers. One thread does all the talking to them |
 | `quire/sidecar.py`, `clippings.py` | Your place, highlights and notes, read from the Kindle |
 | `quire/small.py`, `dressing.py` | Small books Quire writes itself, and what it adds to a book's first copy for the Kindle |
-| `quire/sources.py` | Finding free books, and the checks on every address Quire fetches from |
+| `quire/sources.py` | Z-Library search results and the shared HTTP checks for article import |
 | `quire/articles.py` | Turning a link into a book |
 | `quire/mcp.py` | The server for assistants |
 | `quire/ideas/` | Reading aids, looks and other extras. Some have a switch in Design options |
@@ -42,10 +42,18 @@ browser's View Transitions move one to the other. With reduced motion switched o
 4. If it only changes how things look, add a class to `quire/ideas/looks.py` and style it in `looks.css` under `:root[data-on~=key]`.
 5. Run `python docs/make_options.py`.
 
-## Adding a place to find books
+## Book search
 
-Write a `BookSource` in `quire/sources.py` with a `search` and a `fetch`, and list it in `Finder`. If the place has an OPDS feed, no code is needed:
-add its address under *Catalogues*. Only add places that have the right to hand out their books.
+`Finder` in `quire/sources.py` has exactly one provider: `ZLibraryMCP` in `quire/zlibrary_source.py`.
+The optional Node bridge initializes the pinned npm 1.4.0 server, discovers `search_books`, and
+unwraps MCP structured or JSON text results. Version mismatch, HTML/browser checks, HTTP errors
+and setup problems stay distinct. See [ZLIBRARY.md](ZLIBRARY.md) for setup and the investigation.
+
+Only valid ratings from zero to five reach the UI; absent or invalid ratings are `null`.
+`search-rating.js` renders accessible fractional stars. Downloads use private result handles,
+a per-request temporary directory, and the existing import validation. Catalogue-add/remove
+routes and other search providers are gone; old catalogue settings cannot enable them.
+`Web` remains for article imports, with redirect, private-address and credential checks.
 
 ## Scanned PDFs
 

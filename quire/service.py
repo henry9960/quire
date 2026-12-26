@@ -53,7 +53,7 @@ class Service:
         self._studying = None
         self.ideas = Ideas(self)
         self.small = SmallBooks(self)
-        self.finder = Finder(self.cache.parent, self.lib.setting, self.lib.set_setting, mail.Vault)
+        self.finder = Finder()
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
         self.synced: dict | None = None  # what the latest sync found, for the interface
         self.jobs.after = lambda job: job.kind in ("import", "fetch", "get", "links", "addsend", "convert") and self.study()

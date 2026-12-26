@@ -1,4 +1,5 @@
 import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, learn, on, options, partOf, tell, view as ideaView } from './ideas.js';
 import { closeOptions, optionsOpen, toggleOptions } from './options.js';
@@ -114,7 +115,7 @@ function drawSections() {
     item('All books', f.total, S.view === 'library' && !S.filters.length, () => home(), 'books'),
     item('Reading', f.status.reading || 0, has('status', 'reading'), () => filter('status', 'reading'), 'open'),
     item('Highlights', f.clippings, S.view === 'highlights', () => go('highlights'), 'mark'),
-    item('Find free books', undefined, S.view === 'find', () => go('find'), 'search'),
+    item('Find books', undefined, S.view === 'find', () => go('find'), 'search'),
     ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
     h('button', { class: 'nav soon', disabled: true, title: 'Write your own stories with Quire. Coming soon.' }, icon('spark'), h('span', {}, 'Generate'), h('span', { class: 'pill' }, 'Soon')),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
@@ -175,7 +176,7 @@ function pathTo(c) { const up = c.parent !== null && category(c.parent); return 
 
 function drawWhere() {
   const d = S.devices.find(x => x.id === S.device), one = S.filters.length === 1 && S.filters[0], c = S.view === 'library' && one?.field === 'category' && category(one.value);
-  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'find' ? 'Find free books' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : 'All books';
+  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'find' ? 'Find books' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : 'All books';
   const step = (text, run) => [h('button', { class: 'crumb', onclick: run }, text), icon('chevron')];
   $('#where').replaceChildren(...[c && [step('All books', home), pathTo(c).map(x => step(x.name, () => enter(x)))].flat(3), h('span', {}, name), S.view === 'library' && S.facets && h('small', {}, S.total.toLocaleString())].flat().filter(Boolean));
 }
@@ -828,14 +829,14 @@ function folderDialog() {
 function drawFind() {
   const { hunt } = S, input = h('input', { type: 'search', value: hunt.text, placeholder: 'Title or author', 'aria-label': 'Title or author', autocomplete: 'off', spellcheck: 'false' });
   const get = async (f, then) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key } }); if (then) S.after.set(j.id, then); track(j); } catch (e) { fail(e); } };
-  const found = f => h('div', { class: 'found' }, h('div', {}, h('b', {}, f.title), h('p', {}, f.authors.join(', ') || 'Unknown author'),
+  const found = f => h('div', { class: 'found' }, h('div', {}, h('b', {}, f.title), h('p', {}, f.authors.join(', ') || 'Unknown author'), searchRating(f.rating),
     h('small', { class: 'hint' }, [f.source_name, f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
   h('div', { class: 'row-of' }, h('button', { onclick: () => get(f) }, 'Get'), h('button', { class: 'primary', onclick: () => get(f, deliver) }, 'Get and send')));
   content.replaceChildren(h('div', { class: 'page' },
-    h('header', {}, h('div', {}, h('h2', {}, 'Find free books'), h('p', { class: 'hint' }, 'Searches Project Gutenberg, Standard Ebooks and any catalogue you add.')), h('button', { onclick: sourcesDialog }, 'Catalogues')),
+    h('header', {}, h('div', {}, h('h2', {}, 'Find books'), h('p', { class: 'hint' }, 'Search Z-Library by title or author.'))),
     h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy }, 'Search')),
-    hunt.busy ? h('p', { class: 'hint' }, 'Searching. The first search takes a little longer, because Gutenberg\u2019s catalogue is downloaded once a month.')
-      : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'Nothing found. Newer books are usually still in copyright, so they aren\u2019t free here.')]));
+    hunt.busy ? h('p', { class: 'hint' }, 'Searching Z-Library…')
+      : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'No matching books returned. Try another title or author, or check the catalogue messages above.')]));
 }
 async function search(text) {
   if (!text.trim() || S.hunt.busy) return;
@@ -845,17 +846,6 @@ async function search(text) {
   S.hunt.busy = false;
   if (S.view === 'find') drawFind();
 }
-async function sourcesDialog() {
-  let sources;
-  try { ({ sources } = await api('/api/sources')); } catch (e) { return fail(e); }
-  const box = h('div', { class: 'ways' }), draw = () => box.replaceChildren(...sources.map(s => h('div', { class: 'way' }, h('div', {}, h('b', {}, s.name), h('p', { class: 'hint' }, s.home)),
-    s.removable && h('button', { type: 'button', onclick: async () => { try { ({ sources } = await api(`/api/sources/${s.id}`, { method: 'DELETE' })); draw(); } catch (e) { fail(e); } } }, 'Remove'))));
-  draw();
-  const i = Object.fromEntries(['address', 'name', 'user'].map(k => [k, h('input', { autocomplete: 'off', placeholder: { address: 'https://example.org/opds', name: 'Optional', user: 'Only if it needs one' }[k] })])), password = h('input', { type: 'password', autocomplete: 'off' });
-  dialog('Catalogues', [box, h('h3', {}, 'Add a catalogue'), h('p', { class: 'hint' }, 'Paste the OPDS address of a library, publisher or calibre server you may download from.'), field('Address', i.address), field('Name', i.name), h('div', { class: 'pair' }, field('Sign-in name', i.user), field('Password', password, 'Kept in Windows Credential Manager.'))],
-    { save: 'Add catalogue', cancel: 'Close', onsave: async () => { await api('/api/sources', { method: 'POST', json: { address: i.address.value, name: i.name.value, user: i.user.value, password: password.value } }); toast('Catalogue added'); } });
-}
-
 // -- highlights ----------------------------------------------------------------------------------------------------
 const quote = c => h('div', { class: `quote${c.kind === 'note' ? ' note' : ''}` }, c.text, h('small', {}, [c.kind === 'note' && 'Note', c.page && `Page ${c.page}`, c.location && `Location ${c.location}`].filter(Boolean).join(', ')));
 const placeOf = c => parseInt(c.location || c.page, 10) || 0;

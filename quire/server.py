@@ -82,7 +82,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         if request.host.rsplit(":", 1)[0] not in names:
             return Response("Forbidden", 403)
         if agent := request.headers.get("X-Quire-Agent"):
-            # An assistant working through Quire's MCP can look, fetch free books and send. It can't change or delete.
+            # An assistant working through Quire's MCP can look, fetch books and send. It can't change or delete.
             g.agent = bool(agent_token) and hmac.compare_digest(agent.encode(), agent_token.encode())
             return None if g.agent and request.endpoint in agent_may else Response("Forbidden", 403)
         if request.path == "/" and request.args.get("t"):
@@ -512,23 +512,12 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
             if agents and agents[0]:
                 agent_may.add(endpoint)
 
-    # -- free books -------------------------------------------------------------------------------------------
+    # -- find books -------------------------------------------------------------------------------------------
     @app.get("/api/sources")
     def sources():
         # A catalogue's address can hold a private key, so an assistant only gets to see whose it is.
         home = (lambda s: site_of(s.home)) if g.get("agent", False) else lambda s: s.home
         return jsonify(sources=[{"id": s.id, "name": s.name, "home": home(s), "removable": s.removable} for s in service.finder.sources()])
-
-    @app.post("/api/sources")
-    def add_source():
-        d = body()
-        service.finder.add(*(str(d.get(k) or "") for k in ("name", "address", "user", "password")))
-        return sources()
-
-    @app.delete("/api/sources/<ident>")
-    def remove_source(ident):
-        service.finder.remove(ident)
-        return sources()
 
     @app.get("/api/find")
     def find():

@@ -25,7 +25,10 @@
 - Blank details are filled in from Open Library and Google Books.
 
 ### Assistants and sources
-- An MCP server, so that an assistant can search the library, find free books and send them.
+- An MCP server, so that an assistant can search the library, find books and send them.
+- Z-Library-only search through pinned zlibrary-mcp 1.4.0, replacing the previous catalogue providers.
+- Find books has a full-width search bar and optional source star ratings.
+- Browser-check/HTML errors, rate limiting and service unavailability are distinguished; quota exhaustion is not inferred.
 - Each address is checked when it is typed and again when Quire connects, so that a website can't point it at your own network.
 - Messages and logs show only the site part of an address.
 

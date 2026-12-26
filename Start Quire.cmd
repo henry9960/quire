@@ -1,4 +1,8 @@
 @echo off
+set "QUIRE_CUSTOM_SOURCES_FILE=%~dp0quire_sources.json"
+if exist "%~dp0.env" (
+    for /f "usebackq tokens=1,* delims==" %%a in ("%~dp0.env") do set "%%a=%%b"
+)
 setlocal
 rem Starts Quire. The first run sets up its own Python environment in your user folder.
 set "APP=%~dp0"

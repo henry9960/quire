@@ -1,4 +1,4 @@
-"""Quire's MCP server, so an assistant can find free books, add them to the library and send them to the Kindle.
+"""Quire's MCP server, so an assistant can find books, add them to the library and send them to the Kindle.
 
 It speaks MCP over standard input and output and passes each request to the running Quire, opening Quire if need be.
 Quire decides what an assistant may do: look, download from the free sources, and send. Nothing can be changed or deleted.
@@ -38,11 +38,11 @@ def tool(name, description, needs=None, optional=None, reads=True):
 TOOLS = [
     tool("search_library", "Search the books already in the person's Quire library. An empty query lists the newest.", optional={"query": {**text, "default": "", "description": "Words from the title, author, series or tags"}}),
     tool("book_details", "Details of one library book, with reading progress and the highlights and notes saved from the Kindle.", {"book_id": book}),
-    tool("find_free_books", "Search Project Gutenberg and the catalogues the person has added for books that are free to download. "
+    tool("find_books", "Search Z-Library for books. Includes ratings out of five when available. "
          "Returns a key for each, to use with get_book.", {"query": {**text, "description": "Title, author, or both"}}),
-    tool("list_sources", "The places Quire can search for free books."),
-    tool("get_book", "Download a book found with find_free_books into the library, and send it to the Kindle if asked.",
-         {"key": {**text, "description": "The key that find_free_books gave for this book"}},
+    tool("list_sources", "The book search source: Z-Library."),
+    tool("get_book", "Download a book found with find_books into the library, and send it to the Kindle if asked.",
+         {"key": {**text, "description": "The key that find_books gave for this book"}},
          {"send_to_kindle": {"type": "boolean", "default": False, "description": "Also send it to the Kindle once it is in the library"}}, reads=False),
     tool("send_to_kindle", "Send library books to the person's Kindle: over USB if it is plugged in, otherwise by email if that is set up.",
          {"book_ids": {"type": "array", "items": book, "minItems": 1, "maxItems": 50, "description": "The books to send, by book_id"}}, reads=False),
@@ -192,9 +192,9 @@ class Quire:
         return {k: b.get(k) for k in keep} | {"formats": [f["format"] for f in b["formats"]],
                 "highlights": [{k: c.get(k) for k in ("kind", "text", "page", "location")} for c in b["clippings"][:200]]}
 
-    def find_free_books(self, query):
+    def find_books(self, query):
         got = self.ask("/api/find?" + urllib.parse.urlencode({"q": query}))
-        return {"results": [{k: r[k] for k in ("key", "title", "authors", "language", "source_name", "format", "rights", "page")} for r in got["results"][:25]],
+        return {"results": [{k: r[k] for k in ("key", "title", "authors", "language", "source_name", "format", "rights", "page", "rating")} for r in got["results"][:25]],
                 "problems": got["problems"]}
 
     def list_sources(self):

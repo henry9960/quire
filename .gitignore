@@ -6,3 +6,8 @@ build/
 dist/
 *.log
 .claude/
+# Your own sources and their secrets
+quire_sources.json
+.env
+node_modules/
+/.t/

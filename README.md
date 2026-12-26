@@ -97,47 +97,39 @@ When a book is added, Quire looks for details it lacks, such as a description or
 Books. It fills blanks only, and only when title and author match. This sends the title, author and ISBN to those two
 sites. Turn it off in Settings.
 
-## Find free books
+## Find books
 
-*Find free books* searches Project Gutenberg, Standard Ebooks and any OPDS catalogue you add under *Catalogues*, such
-as a library's, a publisher's or your own calibre server. *Get and send* downloads a book, adds it and sends it on.
+*Find books* searches **Z-Library only** through the pinned `zlibrary-mcp` 1.4.0 integration.
+The full-width search bar accepts a title or author. Results show stars and a numeric rating out
+of five when Z-Library supplies one; unrated books have no stars. This is the source's rating,
+not your personal library rating. *Get* adds the book; *Get and send* also sends it to your Kindle.
 
-Use sources you have the right to download from. Adding one in code is described in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+See [Z-Library setup and diagnostics](docs/ZLIBRARY.md). The previous Gutenberg, Standard Ebooks,
+OPDS and configurable HTML/JSON search providers and catalogue picker have been removed. Old
+catalogue settings are ignored. Library metadata lookup and article import are separate features.
 
 ## Use it from an assistant
 
-Quire has an MCP server, so Claude can search your library, find free books, add them and send them to the Kindle.
-It can't change or delete anything. With *Sealed notes* on in Design options, it can also read the books you choose and leave
-notes in them. To add it to Claude Code, run this once in PowerShell with the path of this folder. *Sealed notes* has the line
-ready to copy.
+Quire's MCP server can search your library, use `find_books` to search Z-Library, add books and
+send them to the Kindle. `list_sources` reports only Z-Library. Search results include an optional
+`rating` out of five. It cannot change or delete your library books. Sealed notes remains opt-in.
 
-```
-claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire-app\quire_mcp.py"
-```
-
-It opens Quire if it's closed. Standard Ebooks asks AI assistants not to download, so its books come only through
-Quire's own window.
-
-### Settings for the server and the sources
-
-These are environment variables. All of them are optional, and Quire reads them when it starts.
-
-| Name | What it does | Normally |
-|---|---|---|
-| `QUIRE_LIBRARY` | The library the MCP server works with | `Quire Library` in your user folder |
-| `QUIRE_MCP_TIMEOUT` | Seconds the MCP server waits for each answer from Quire | 120 |
-| `QUIRE_MCP_WAIT` | Seconds it waits for a download or a send to finish | 240 |
-| `QUIRE_TIMEOUT` | Seconds to wait for a website | 25 |
-| `QUIRE_RETRIES` | Tries after a dropped connection | 1 |
-| `HTTPS_PROXY`, `HTTP_PROXY` | A proxy for websites | none |
-| `QUIRE_CATALOGUES` | A JSON file with more catalogues, which can have headers of their own | none |
-
-```json
-[{"name": "Mine", "address": "https://example.org/opds", "headers": {"X-Api-Key": "..."}}]
+```powershell
+claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire\quire_mcp.py"
 ```
 
-Headers go only to the catalogue they belong to. Passwords for catalogues added in the window are kept in Windows Credential
-Manager, and so is an address that seems to hold a private key.
+## Search settings
+
+`QUIRE_CUSTOM_SOURCES_FILE` can point to a JSON list containing the Z-Library MCP configuration;
+by default Quire reads `quire_sources.json` in the app folder. Only its first Z-Library entry is
+used. `${NAME}` placeholders read environment variables or the `.env` beside the JSON file.
+`ZLIBRARY_EMAIL` and `ZLIBRARY_PASSWORD` are also accepted directly, with `ZLIB_EMAIL` and
+`ZLIB_PASSWORD` supported for existing local setups. These files are ignored by Git.
+Restart Quire after changing settings. No credentials are sent in command-line arguments.
+
+The shared HTTP transport used by article import still supports `QUIRE_TIMEOUT` (25 seconds),
+`QUIRE_RETRIES` (1), `HTTPS_PROXY` and `HTTP_PROXY`. Z-Library requests use the MCP package's
+transport and bounded timeouts; see the setup guide.
 
 ## Formats
 

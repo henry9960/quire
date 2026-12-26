@@ -1,0 +1,89 @@
+# Z-Library MCP in Quire
+
+Quire's only book-search adapter uses the published npm **zlibrary-mcp 1.4.0**, pinned in
+`quire/integrations/zlibrary/package.json` and its lockfile. It starts a local stdio MCP server,
+initializes the protocol, and checks `tools/list` before calling `search_books`.
+GitHub's 2.0 documentation uses `search`; that is a different interface, not an alias.
+An unexpected package version or missing tool produces a setup message instead of guessing.
+
+## Setup on Windows
+
+Install Node.js 22+, Python 3.10+ and uv, then run from the Quire checkout:
+
+```powershell
+cd quire/integrations/zlibrary
+npm ci --ignore-scripts
+cd node_modules/zlibrary-mcp
+uv sync --frozen --no-dev --no-install-package zlibrary
+$env:NLTK_DATA = Join-Path (Get-Location) '.nltk_data'
+.\.venv\Scripts\python.exe -m nltk.downloader -d $env:NLTK_DATA punkt punkt_tab
+```
+
+The upstream bridge imports its vendored `zlibrary/src` directly; excluding that package's
+editable install avoids an unnecessary setuptools build on Windows. Its dependencies still
+come from the upstream lockfile. The bridge imports document-processing modules even for
+search, so its NLTK data must also be installed. All runtime files stay under `node_modules`.
+
+On POSIX use `.venv/bin/python` for the NLTK command, with an absolute data directory.
+
+## Source configuration
+
+Add this entry to the JSON list named by `QUIRE_CUSTOM_SOURCES_FILE`:
+
+```json
+{
+  "type": "zlibrary_mcp",
+  "name": "Z-Library",
+  "source": "zlibrary",
+  "env": {
+    "ZLIBRARY_EMAIL": "${ZLIB_EMAIL}",
+    "ZLIBRARY_PASSWORD": "${ZLIB_PASSWORD}"
+  }
+}
+```
+
+Place the values in the environment or the `.env` beside that JSON file. Credentials are passed
+in the child environment, not command-line arguments. Upstream error bodies and stderr are not
+displayed because they can contain credentials. Restart Quire after changing its sources file.
+Do not map an old website's URL to `ZLIBRARY_EAPI_DOMAIN` automatically: by default the MCP
+package probes its supported API hosts. An explicit host override is supported in `env`.
+
+Only Z-Library is loaded. Entries for other sources, old saved catalogues and
+`QUIRE_CATALOGUES` are ignored. There is no catalogue picker or catalogue-add/remove API.
+The default configuration path is `quire_sources.json` in the app folder; without that file,
+Quire uses environment credentials or the app's `.env` (including legacy ZLIB_EMAIL/PASSWORD).
+Malformed configuration produces a search message without preventing the app from opening.
+
+Results carry the upstream `rating` as a number from zero to five, or `null` if missing,
+non-numeric, non-finite or out of range. The UI displays fractional stars with a numeric score
+and an accessible label. It does not invent a rating or overwrite personal library ratings.
+
+Downloads call `download_book_to_file` with the complete private search record and
+`process_for_rag: false`. Quire accepts only the file returned inside that request's temporary
+download folder, checks its size, and passes it through the existing library import validation.
+
+## Error diagnosis
+
+- HTML where JSON is expected indicates the wrong endpoint, a sign-in page, or a browser check.
+- HTTP 429 means requests are being rate limited. It does not establish a daily download quota.
+- HTTP 503 means temporary service unavailability. Quire honors `Retry-After` for both statuses.
+- MCP tool errors, malformed responses, and missing setup are reported per catalogue.
+
+In the local investigation, `z-lib.sk` returned a DiamWall HTML page with HTTP 307 for
+`/eapi/info/domains` and `/s/...`. The old source used HTML search and JSON extraction during
+sign-in. This explains why treating that host as a stable API is unreliable; it is not proof of
+an exhausted quota. After setup, the 1.4.0 MCP handshake and live book search succeeded. Its
+`get_download_limits` returned `daily_limit: "unknown"` and `daily_remaining: "unknown"`.
+No numeric quota was verified, so Quire does not claim one is exhausted.
+
+## Verification
+
+```powershell
+python -m pytest tests/test_sources.py tests/test_zlibrary.py -q
+node --test tests/test_zlibrary_protocol.mjs tests/test_search_rating.mjs
+```
+
+Tests cover Z-Library-only configuration, removal of catalogue mutation routes, ratings, version/tool mismatch,
+MCP text and structured responses, hidden download handles, safe download paths, and distinct
+HTML, browser-check, rate-limit and service-unavailable errors. The Python suite uses local
+HTTP fixtures and mocked MCP calls; live search is a separate smoke check, not a test dependency.

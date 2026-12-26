@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { failure, toolFor, unwrap } from '../quire/integrations/zlibrary/protocol.mjs';
+
+test('1.4 search names are discovered and never replaced with the 2.0 name', () => {
+  assert.equal(toolFor('search', 'zlibrary', ['search_books']), 'search_books');
+  for (const source of ['annas', 'libgen']) assert.throws(() => toolFor('search', source, ['search_multi_source']), {code:'version'});
+  assert.throws(() => toolFor('search', 'zlibrary', ['search']), { code: 'version' });
+});
+test('structured and JSON text results decode; malformed responses fail', () => {
+  const data = { books: [] };
+  assert.deepEqual(unwrap({ structuredContent: data }), data);
+  assert.deepEqual(unwrap({ content: [{ type: 'text', text: JSON.stringify(data) }] }), data);
+  for (const text of ['null', '[]', 'broken']) assert.throws(() => unwrap({ content: [{type:'text',text}] }), {code:'protocol'});
+  assert.throws(() => unwrap({content:[{type:'text',text:'<html>login</html>'}]}), {code:'html'});
+});
+test('upstream errors are classified without invented quota warnings', () => {
+  for (const [text, code] of [['DiamWall HTTP 503','blocked'], ['HTTP 429','rate'], ['HTTP 503','unavailable'],
+    ['JSONDecodeError','html'], ['EAPI login failed','auth'], ['No module named httpx','setup']]) {
+    assert.equal(failure(text), code);
+    assert.throws(() => unwrap({isError:true,content:[{type:'text',text}]}), {code});
+  }
+  assert.equal(failure('download failed'), 'upstream');
+});
