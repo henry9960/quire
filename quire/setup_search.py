@@ -125,7 +125,9 @@ def install(node: str, uv: str, env: dict[str, str]) -> None:
         *(x for name in skip for x in ("--no-install-package", name))], SERVER, env)
     if sys.platform == "darwin" and MAC_CERTIFICATES.is_file():
         env = {"SSL_CERT_FILE": str(MAC_CERTIFICATES), **env}
-    run("3 of 3: its word lists", [str(PYTHON), "-W", "ignore", "-m", "nltk.downloader", "-d", env["NLTK_DATA"], *WORDS], SERVER, env)
+    # nltk's own command asks what to do when a download fails, or says that all went well.
+    fetch = "import nltk, sys; sys.exit(not all([nltk.download(x, download_dir=sys.argv[1]) for x in sys.argv[2:]]))"
+    run("3 of 3: its word lists", [str(PYTHON), "-c", fetch, env["NLTK_DATA"], *WORDS], SERVER, env)
 
 
 def main() -> int:

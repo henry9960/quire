@@ -1,7 +1,9 @@
 """MCP integration without live credentials or internet access."""
 import io
 import json
+import os
 import subprocess
+import time
 import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,13 +72,13 @@ def test_mcp_cannot_copy_arbitrary_local_file(monkeypatch, tmp_path):
     assert not (tmp_path / 'result').exists()
 
 
-@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check')])
+@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check'), ('setup','quire.setup_search'), ('node','Node.js 22')])
 def test_bridge_error_codes_do_not_expose_upstream_body(monkeypatch, code, message):
-    monkeypatch.setattr(zlibrary_source.shutil, 'which', lambda _: 'node')
-    def run(cmd, **kwargs):
-        assert len(cmd) == 2 and 'secret' not in str(cmd) and kwargs['env']['ZLIBRARY_PASSWORD'] == 'secret'
+    monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: 'node')
+    def run(cmd, given, timeout, env):
+        assert len(cmd) == 2 and 'secret' not in str(cmd) + given and env['ZLIBRARY_PASSWORD'] == 'secret'
         return SimpleNamespace(returncode=0, stdout=json.dumps({'ok':False,'code':code,'body':'secret'}), stderr='secret')
-    monkeypatch.setattr(subprocess, 'run', run)
+    monkeypatch.setattr(zlibrary_source, '_run', run)
     with pytest.raises(QuireError, match=message) as e:
         made(env={'ZLIBRARY_PASSWORD':'secret'})._call('search', {'query':'test'})
     assert 'secret' not in str(e.value) and 'limit there is used up' not in str(e.value)
@@ -113,3 +115,34 @@ def test_bad_config_does_not_break_app_start(monkeypatch, tmp_path):
     monkeypatch.setenv('QUIRE_CUSTOM_SOURCES_FILE', str(file))
     result = Finder().search('Emma')
     assert result['results'] == [] and 'configuration' in result['problems'][0]['message']
+
+
+def test_without_node_it_says_how_to_set_up(monkeypatch):
+    monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: None)
+    with pytest.raises(QuireError, match='quire.setup_search'):
+        made().search('Emma')
+
+
+@pytest.mark.parametrize('start', [b'', b'\xef\xbb\xbf'])
+def test_settings_copied_from_windows(monkeypatch, tmp_path, start):
+    for name in ('ZLIB_EMAIL', 'ZLIB_PASSWORD', 'ZLIBRARY_EMAIL', 'ZLIBRARY_PASSWORD', 'ZLIBRARY_EAPI_DOMAIN'):
+        monkeypatch.delenv(name, raising=False)
+    file = tmp_path / 'quire_sources.json'
+    shipped = Path(zlibrary_source.__file__).parents[1] / 'quire_sources.json'
+    file.write_bytes(start + shipped.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+    (tmp_path / '.env').write_bytes(start + b'ZLIB_URL=https://example.org\r\nZLIB_EMAIL=me@example.org\r\nZLIB_PASSWORD="two words"\r\n')
+    monkeypatch.setenv('QUIRE_CUSTOM_SOURCES_FILE', str(file))
+    source = zlibrary_source.configured()
+    assert source._env == {'ZLIBRARY_EMAIL': 'me@example.org', 'ZLIBRARY_PASSWORD': 'two words'} and not source._problem
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows has no process groups')
+def test_nothing_keeps_running_after_a_timeout(tmp_path):
+    note = tmp_path / 'pid'
+    with pytest.raises(subprocess.TimeoutExpired):
+        zlibrary_source._run(['/bin/sh', '-c', f'sleep 300 & echo $! > "{note}"; wait'], '', 1, dict(os.environ))
+    end = time.monotonic() + 5
+    with pytest.raises(ProcessLookupError):
+        while time.monotonic() < end:
+            os.kill(int(note.read_text()), 0)
+            time.sleep(0.05)
