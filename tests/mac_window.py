@@ -60,9 +60,18 @@ def checks():
     import webview
     from AppKit import NSApplication, NSEvent, NSKeyDown, NSKeyUp, NSPasteboard, NSPasteboardTypeString, NSScreen
     from Foundation import NSURL
+    from webview.platforms.cocoa import BrowserView
     app = NSApplication.sharedApplication()
     window = until(lambda: webview.windows and webview.windows[0])
-    js = window.evaluate_js
+
+    def js(script):  # not window.evaluate_js, which the page's security rules forbid
+        got, done = [], threading.Event()
+        view = until(lambda: BrowserView.instances.get(window.uid)).webview
+        on_main(lambda: view.evaluateJavaScript_completionHandler_(script, lambda value, error: (got.append((value, error)), done.set()) and None))
+        assert done.wait(10), "the page doesn't answer"
+        assert got[0][1] is None, got[0][1]
+        return got[0][0]
+
     until(lambda: js("!!document.querySelector('#content [data-id]')"), 40)
     time.sleep(1)
 
@@ -150,10 +159,10 @@ def checks():
         time.sleep(1)
         picture("folder")
         say(f"  {panel(lambda p: p.cancel_(None))}")
-        assert until(lambda: js("picked")) == {"available": True, "path": None}
+        assert json.loads(until(lambda: js("picked && JSON.stringify(picked)"))) == {"available": True, "path": None}
         js("picked = 0; fetch('/api/pick-folder', {method: 'POST', headers: {'X-Quire': '1', 'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json()).then(r => { picked = r; }); 1")
         panel(lambda p: (p.setDirectoryURL_(NSURL.fileURLWithPath_(str(pictures))), p.ok_(None)))
-        say(f"  chose {until(lambda: js('picked'))}")
+        say(f"  chose {until(lambda: js('picked && JSON.stringify(picked)'))}")
 
     def files():
         for accept in ("", ".epub,.azw3,.pdf", "image/*"):

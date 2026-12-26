@@ -119,8 +119,8 @@ def _listener():
             self.window.native.makeKeyAndOrderFront_(None)
             app.activateIgnoringOtherApps_(True)
 
-        def settings_(self, item):  # not on this thread, which has to be free for the page to answer
-            threading.Thread(target=self.window.evaluate_js, args=(SETTINGS,), daemon=True).start()
+        def settings_(self, item):  # not on this thread, which has to be free for the page to answer. The page's rules forbid evaluate_js
+            threading.Thread(target=self.window.run_js, args=(SETTINGS,), daemon=True).start()
 
     return QuireListener.alloc().init()
 
