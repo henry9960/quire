@@ -379,21 +379,21 @@ def test_categories(tmp_path):
     lib = Library(tmp_path / "lib")
     a, b = (lib.add_file(epub(tmp_path / f"{t}.epub", title=t, chapters=n))["book"] for n, t in ((1, "One"), (2, "Two")))
     work = lib.save_category(None, " Work ", "purple", None)
-    deep = lib.save_category(None, "Interviews", "nonsense", work)
+    deep = lib.save_category(None, "Essays", "nonsense", work)
     lib.shelve(work, [a])
     lib.shelve(deep, [a, b, 999])
     got = lib.categories()
-    assert [(c["name"], c["depth"], c["count"], c["colour"]) for c in got] == [("Work", 0, 2, "purple"), ("Interviews", 1, 2, "blue")]
+    assert [(c["name"], c["depth"], c["count"], c["colour"]) for c in got] == [("Work", 0, 2, "purple"), ("Essays", 1, 2, "blue")]
     assert lib.search(f"category:{work}")["total"] == 2 and lib.search("category:interv")["total"] == 2 and lib.search("-category:work")["total"] == 1
     assert lib.search("category:99999999999999999999999")["total"] == 0
     for bad in ((None, "work", "blue", None), (work, "Work", "blue", deep), (work, "Work", "blue", work), (None, " ", "blue", None), (None, "x", "blue", 77), (None, "x", "blue", "1")):
         with pytest.raises(QuireError):
             lib.save_category(*bad)
-    lib.save_category(deep, "Interviews", "green", work)
+    lib.save_category(deep, "Essays", "green", work)
     token = lib.delete([a])["tokens"]
     assert lib.categories()[0]["count"] == 1
     (a,) = lib.restore(token)["ids"]
     assert lib.book(a)["categories"] == [work, deep]
     lib.shelve(deep, [a], into=False)
     lib.delete_category(work)
-    assert [(c["name"], c["depth"], c["count"]) for c in lib.categories()] == [("Interviews", 0, 1)] and lib.search()["total"] == 2
+    assert [(c["name"], c["depth"], c["count"]) for c in lib.categories()] == [("Essays", 0, 1)] and lib.search()["total"] == 2
