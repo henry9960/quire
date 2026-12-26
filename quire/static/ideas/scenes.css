@@ -1,0 +1,8 @@
+.scenes-list { display: grid; gap: 8px; }
+.scenes-one { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 11px 13px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.scenes-one input { margin-top: 3px; }
+.scenes-text { display: grid; gap: 6px; color: var(--text-2); line-height: 1.55; overflow-wrap: anywhere; }
+.scenes-text b { color: var(--text); font-weight: 600; }
+.scenes-one:has(input:not(:checked)) .scenes-text { opacity: .55; }
+.scenes-note { border-left: 2px solid var(--blue-line); padding-left: 10px; color: var(--text); white-space: pre-wrap; }
+.scenes-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

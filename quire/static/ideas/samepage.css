@@ -1,0 +1,2 @@
+.samepage:not(:empty) { margin: 0 0 18px; max-width: 620px; }
+.samepage-list { display: grid; gap: 10px; max-height: 40vh; overflow-y: auto; }

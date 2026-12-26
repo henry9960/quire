@@ -106,7 +106,7 @@ def letters_at(raw: bytes, offset: int, encoding: str, count: int = 60) -> str:
     close, open_ = text.find(">"), text.find("<")
     if 0 <= close and (close < open_ or open_ < 0):  # it starts inside a tag
         text = text[close + 1:]
-    text = re.sub(r"(?s)<(style|title)\b.*?</\1>|<[^>]*>?", " ", text)
+    text = re.sub(r"(?s)<(style|title|rt|rp)\b.*?</\1>|<[^>]*>?", " ", text)
     return letters(html.unescape(text))[:count]
 
 

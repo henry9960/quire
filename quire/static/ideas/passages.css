@@ -1,0 +1,11 @@
+.passages-book { border-top: 1px solid var(--line); padding: 16px 0; max-width: 80ch; }
+.passages-book > header { display: flex; gap: 12px; align-items: center; margin-bottom: 4px; }
+.passages-book h3 { margin: 0; } .passages-book h3 .link { white-space: normal; text-align: left; font-weight: 600; }
+.passages-cover { flex: none; width: 34px; height: 50px; display: flex; align-items: center; justify-content: center; }
+.passages-cover .cover { max-height: 50px; } .passages-cover .cloth { width: 34px; height: 50px; padding: 0; } .passages-cover .cloth > * { visibility: hidden; }
+.passages-one { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 11px; align-items: start; }
+.passages-one > input { margin-top: 22px; } .passages-one .quote { max-width: none; }
+.passages-one mark { background: var(--accent-soft); color: var(--blue-fg); font-weight: 600; border-radius: 2px; }
+.passages-more, .passages-later { margin: 10px 0 0 26px; }
+.passages-bar { position: sticky; top: -20px; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 0; }
+.passages-bar[hidden] { display: none; }

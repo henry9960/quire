@@ -1,0 +1,6 @@
+.translator-all { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; align-items: start; }
+.translator-one { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); padding: 14px 16px; display: grid; gap: 10px; min-width: 0; }
+.translator-one.picked { border-color: var(--accent); }
+.translator-one h3 { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.translator-text { font-family: Georgia, serif; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; } .translator-text p + p { margin-top: .5em; }
+.translator-found:not(:empty) { margin-top: 18px; max-width: 760px; }

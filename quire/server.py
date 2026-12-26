@@ -28,6 +28,7 @@ from werkzeug.exceptions import HTTPException
 
 from . import __version__, clippings, convert, mail, online, sidecar
 from .epub import Epub, parse_html
+from .jobs import Job
 from .service import Service
 from .util import QuireError, safe_name
 from .xhtml import clean, serialise
@@ -37,7 +38,7 @@ log = logging.getLogger("quire")
 MAX_REQUEST = 1 << 30
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: "
            "https://covers.openlibrary.org https://archive.org https://*.archive.org https://books.google.com https://books.googleusercontent.com; "
-           "connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+           "media-src 'self' blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # Book content is untrusted: no scripts, no network, and a sandbox even if opened on its own.
 BOOK_CSP = ("default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
             "media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin")
@@ -72,7 +73,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST
     token = token or secrets.token_urlsafe(32)
     app.config["TOKEN"] = token
-    lib, books_open = service.lib, OpenBooks()
+    lib, books_open, agent_may = service.lib, OpenBooks(), set(AGENT_MAY)
     cookie, names = "quire_session", (host,) if host else ("127.0.0.1", "localhost")
 
     # -- access ----------------------------------------------------------------------
@@ -83,7 +84,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         if agent := request.headers.get("X-Quire-Agent"):
             # An assistant working through Quire's MCP can look, fetch free books and send. It can't change or delete.
             g.agent = bool(agent_token) and hmac.compare_digest(agent.encode(), agent_token.encode())
-            return None if g.agent and request.endpoint in AGENT_MAY else Response("Forbidden", 403)
+            return None if g.agent and request.endpoint in agent_may else Response("Forbidden", 403)
         if request.path == "/" and request.args.get("t"):
             if not hmac.compare_digest(request.args["t"].encode(), token.encode()):
                 return Response("This link has expired. Start Quire again.", 403)
@@ -154,8 +155,9 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.get("/api/books")
     def list_books():
         a = request.args
-        return jsonify(lib.search(a.get("q", ""), a.get("sort", "added"), a.get("desc") == "1",
-                                  a.get("offset", 0, int), a.get("limit", 100, int)))
+        found = lib.search(a.get("q", ""), a.get("sort", "added"), a.get("desc") == "1", a.get("offset", 0, int), a.get("limit", 100, int))
+        service.ideas.extras(found["books"])
+        return jsonify(found)
 
     @app.get("/api/ids")
     def list_ids():
@@ -171,6 +173,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         b["folder"] = str(lib.folder(i))
         b["clippings"] = lib.clippings(i)
         b["kindle"] = lib.kindle(i)
+        service.ideas.extras([b])
         return jsonify(b)
 
     @app.patch("/api/books/<int:i>")
@@ -215,7 +218,9 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         tokens = body().get("tokens")
         if not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens):
             raise QuireError("The request wasn't understood.")
-        return jsonify(lib.restore(tokens))
+        found = lib.restore(tokens)
+        service.study()
+        return jsonify(found)
 
     @app.get("/api/trash")
     def trash():
@@ -298,6 +303,11 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     def import_path():
         return started(service.import_path(str(body().get("path", ""))))
 
+    @app.post("/api/import/links")
+    def import_links():
+        d = body()
+        return started(service.add_links(str(d.get("text") or ""), d.get("category")))
+
     @app.post("/api/pick-folder")
     def pick():
         if pick_folder is None:
@@ -318,7 +328,8 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.get("/api/jobs")
     def jobs():
         wanted = request.args.get("ids")
-        return jsonify(jobs=service.jobs.views({int(n) for n in wanted.split(",") if n.isdigit()} if wanted is not None else None))
+        found = service.jobs.views({int(n) for n in wanted.split(",") if n.isdigit()} if wanted is not None else None)
+        return jsonify(jobs=[j for j in found if wanted is not None or j["kind"] != "study"])
 
     @app.post("/api/jobs/<int:n>/cancel")
     def cancel(n):
@@ -467,10 +478,37 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         os.replace(tmp, links_file)
         return jsonify(links=found)
 
+    # -- design options --------------------------------------------------------------------------------------
+    @app.get("/api/options")
+    def options():
+        return jsonify(service.ideas.view())
+
+    @app.put("/api/options")
+    def turn():
+        d = body()
+        service.ideas.turn(str(d.get("key") or ""), d.get("on") is True)
+        return options()
+
+    def offered(idea, work):
+        def answer(**values):
+            if not service.ideas.on(idea.key):
+                raise QuireError(f"Turn on \u201c{idea.label}\u201d in Design options first.")
+            found = work(**values)
+            return found if isinstance(found, Response) else started(found) if isinstance(found, Job) else jsonify(found)
+        return answer
+    for idea in service.ideas.all.values():
+        for method, rule, work, *agents in idea.routes():
+            endpoint = f"{idea.key} {method} {rule}".replace(".", "_")
+            app.add_url_rule(f"/api/ideas/{idea.key}{rule}", endpoint, offered(idea, work), methods=[method])
+            if agents and agents[0]:
+                agent_may.add(endpoint)
+
     # -- free books -------------------------------------------------------------------------------------------
     @app.get("/api/sources")
     def sources():
-        return jsonify(sources=[{"id": s.id, "name": s.name, "home": s.home, "removable": s.removable} for s in service.finder.sources()])
+        # A catalogue's address can hold a private key, so an assistant only gets to see whose it is.
+        home = (lambda s: site_of(s.home)) if g.get("agent", False) else lambda s: s.home
+        return jsonify(sources=[{"id": s.id, "name": s.name, "home": home(s), "removable": s.removable} for s in service.finder.sources()])
 
     @app.post("/api/sources")
     def add_source():
@@ -581,9 +619,21 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     return app
 
 
+def site_of(address: str) -> str:
+    """Only the website of an address. A name, password, path or query in it may be private."""
+    try:
+        u = urlsplit(address)
+        host, port = u.hostname, u.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    return f"{u.scheme}://{f'[{host}]' if ':' in host else host}{f':{port}' if port else ''}"
+
+
 def _shown(book: Epub, n: int) -> str:
     root = clean(parse_html(book.read(book.spine[n].href)))
-    return "".join(root.xpath("//*[local-name()='body']//text()"))
+    return "".join(root.xpath("//*[local-name()='body']//text()[not(ancestor::*[local-name()='rt' or local-name()='rp'])]"))
 
 
 def _links(found, strict: bool = True) -> list[dict]:

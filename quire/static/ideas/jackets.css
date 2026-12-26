@@ -1,0 +1,6 @@
+.jackets { gap: 9px; justify-content: flex-start; padding: 12px 10px 10px; }
+.jackets > span { flex: none; font-size: 14px; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.jackets-small > span { font-size: 12px; }
+.frame:has(.badge) .jackets > span { -webkit-line-clamp: 3; }
+.jackets > svg { flex: 1 1 0; width: 100%; min-height: 0; fill: var(--line); stroke: none; }
+.jackets > i { flex: none; opacity: 1; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

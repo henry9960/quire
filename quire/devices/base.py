@@ -21,6 +21,7 @@ TAG = re.compile(r"\s*\[q([0-9a-f]{8})\]")
 CLIPPINGS = "My Clippings.txt"
 SUBFOLDER = "Quire"
 SIDECAR_LIMIT = 5_000_000
+SIDECAR_DEPTH = 5
 
 
 @dataclass
@@ -82,6 +83,23 @@ class Device:
         """(the files that say how far this book has been read, the start of the book). Both empty if it was never opened."""
         return [], b""
 
+    def sidecars(self, file: DeviceFile) -> dict[str, bytes]:
+        """Everything the Kindle keeps in the .sdr folder beside a book, by name; "folder/name" for what is deeper.
+        Files over SIDECAR_LIMIT are left out. Empty if the book was never opened."""
+        return {}
+
+    def put_sidecars(self, file: DeviceFile, files: dict[str, bytes]) -> None:
+        """Write such files back beside the book, over those with the same names. Others stay."""
+        raise QuireError(f"{self.name} doesn't keep reading records beside its books.")
+
+    def screenshots(self) -> list[tuple[str, str, int | None, str]]:
+        """[(id, name, size, modified)] of the pictures a Kindle took of its own pages. Size is None and modified "" when it doesn't say."""
+        return []
+
+    def fetch_screenshot(self, file_id: str, dest: Path) -> None:
+        """Copy one that screenshots() listed."""
+        raise QuireError(f"{self.name} has no screenshots.")
+
     def thumbnail(self, name: str, data: bytes) -> bool:
         """Store a cover for the Kindle's library view. Best effort."""
         return False
@@ -93,6 +111,24 @@ class Device:
         free, total = self.space()
         return {"id": self.id, "name": self.name, "profile": self.profile, "connection": self.connection,
                 "free": free, "total": total, "can_eject": self.can_eject}
+
+
+def is_screenshot(name: str, folder: bool) -> bool:
+    """Newer Kindles keep them in a folder of their own, older ones among the files at the top."""
+    return bool(re.search(r"\.(png|jpe?g|gif|bmp)$", name, re.I)) and name[:1] != "." and (folder or name.lower().startswith("screenshot"))
+
+
+def sidecar_names(files: dict[str, bytes]) -> dict[str, list[str]]:
+    """{name: its parts}, refusing anything that could land outside the book's own .sdr folder."""
+    out = {}
+    for name, data in files.items():
+        parts = name.split("/")
+        if len(parts) > SIDECAR_DEPTH or any(not p.strip(". ") or p != p.rstrip(". ") or re.search(r'[\\:*?"<>|\x00-\x1f]', p) for p in parts):
+            raise QuireError("Those reading records have a name that isn't safe to write.")
+        if len(data) > SIDECAR_LIMIT:
+            raise QuireError("Those reading records are too large.")
+        out[name] = parts
+    return out
 
 
 def same_book(name: str, others) -> list:

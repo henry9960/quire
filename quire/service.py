@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -9,18 +10,26 @@ import shutil
 import sqlite3
 import struct
 import tempfile
+import threading
 import time
+import urllib.parse
 import uuid
+import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
-from . import clippings, convert, formats, mail, online, sidecar
+from . import articles, booktext, clippings, convert, formats, mail, online, sidecar
 from .devices.base import PROFILES, TAG
 from .devices.manager import DeviceManager
+from .dressing import Dressing
+from .epub import Epub
+from .ideas import Ideas, Sync
 from .images import to_jpeg
 from .jobs import Cancelled, Job, Jobs, each
 from .library import Library
 from .meta import Meta
 from .mobi_read import MobiFile
+from .small import SmallBooks
 from .sources import Finder
 from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_name, sha256_file, within
 
@@ -39,13 +48,229 @@ class Service:
             d.mkdir(exist_ok=True)
         shutil.rmtree(self.uploads, ignore_errors=True)
         self.uploads.mkdir(exist_ok=True)
+        self.kept = library.private / "kindle"  # copies made for the Kindle with something added, so the same one can go again
+        self.kept.mkdir(exist_ok=True)
+        self._texts: OrderedDict = OrderedDict()
+        self._texts_lock = threading.Lock()
+        self._studying = None
+        self.ideas = Ideas(self)
+        self.small = SmallBooks(self)
         self.finder = Finder(self.cache.parent, self.lib.setting, self.lib.set_setting, mail.Vault)
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
         self.synced: dict | None = None  # what the latest sync found, for the interface
+        self.jobs.after = lambda job: job.kind in ("import", "fetch", "get", "links", "addsend", "convert") and self.study()
+        self.study()
         self.devices.watch(lambda device_id: self.sync(device_id, auto=True))
         for f in self.cache.iterdir():
-            if f.is_file() and time.time() - f.stat().st_mtime > 30 * 86400:
+            # A Kindle file is needed for as long as the book is being read, to know how far into it a place is.
+            if f.is_file() and time.time() - f.stat().st_mtime > (365 if f.suffix in (".azw3", ".mobi") else 30) * 86400:
                 f.unlink(missing_ok=True)
+        for f in self.kept.iterdir():
+            if f.suffix == ".part" or "-" not in f.name:  # Quire was closed while it was making one
+                f.unlink(missing_ok=True)
+
+    # -- the text of books, for the ideas in Design options ---------------------------------
+    def text(self, book_id: int) -> booktext.BookText:
+        """The book as plain passages. Raises QuireError when it can't be read."""
+        path, kind = self.readable(book_id)
+        key = self._text_key(book_id, path)
+        with self._texts_lock:
+            if key in self._texts:
+                self._texts.move_to_end(key)
+                return self._texts[key]
+        kept = self.cache / f"{book_id}-{key}.text"
+        if kept.is_file():
+            os.utime(kept)
+            found = booktext.BookText.load(kept.read_text(encoding="utf-8"))
+        else:
+            found = booktext.read(path, kind)
+            for old in self.cache.glob(f"{book_id}-*.text"):
+                old.unlink(missing_ok=True)
+            tmp = kept.with_name(f"{uuid.uuid4().hex}.part")
+            try:
+                tmp.write_text(found.dump(), encoding="utf-8")
+                os.replace(tmp, kept)
+            except OSError:  # a full disk, or another job is reading the same one: it is only there to save time
+                tmp.unlink(missing_ok=True)
+        with self._texts_lock:
+            self._texts[key] = found
+            while len(self._texts) > 4:
+                self._texts.popitem(last=False)
+        return found
+
+    def _text_key(self, book_id: int, path: Path) -> str:
+        source = self.lib.db.execute("SELECT group_concat(format || sha256, '|') FROM (SELECT * FROM files WHERE book=? ORDER BY format)", (book_id,)).fetchone()[0]
+        return hashlib.sha256(f"t1|{source}|{path.suffix}".encode()).hexdigest()[:20]
+
+    def here(self, book_id: int) -> int | None:
+        """The passage the person has reached on their Kindle. None when it was never opened there."""
+        place = self.lib.kindle(book_id)
+        if not place or place["percent"] is None:
+            return None
+        text = self.text(book_id)
+        spot = text.find_letters(self.lib.kindle_words(book_id), place["percent"])
+        return spot.start if spot else text.at(place["percent"])
+
+    def highlights(self, book_id: int) -> list[dict]:
+        """The book's highlights in order, each with its note, and where in the text it is: passage, end, percent and chapter,
+        which are None when the words can't be found."""
+        marks = clippings.paired(self.lib.clippings(book_id))
+        try:
+            text = self.text(book_id) if marks else None
+        except QuireError:
+            text = None
+        top = max((m["at"][1] for m in marks), default=0)
+        for m in marks:
+            place = self.lib.kindle(book_id) or {}
+            reached = max(place.get("furthest") or 0, place.get("percent") or 0) or 100
+            # Locations only have to choose between repeats of the same words, so a rough guess will do.
+            near = text and m["location"] and text.at_location(m["at"][0]) or (m["at"][0] / top * reached if top else None)
+            spot = text and m["text"] and text.find(m["text"], near)
+            chapter = text.chapter(spot.start) if spot else None
+            m.update(passage=spot.start if spot else None, end=spot.end if spot else None,
+                     percent=text.percent(spot.start) if spot else None, chapter=chapter.title if chapter else None)
+        return marks
+
+    def study(self) -> None:
+        """Let the ideas that are on read any book they haven't, in the background."""
+        with self._texts_lock:
+            if self._studying and self._studying.state == "waiting":
+                return
+            self._studying = self.jobs.start("ideas", "study", "Reading your books", 0, self._study)
+
+    def _study(self, job: Job) -> None:
+        eager = [i for i in self.ideas.active() if i.studies]
+        books = [r[0] for r in self.lib.db.execute("SELECT id FROM books ORDER BY id")] if eager else []
+        job.total, changed, shown = len(books), False, time.monotonic()
+        for book_id in books:
+            job.step(self._title(book_id))
+            job.tick()
+            source = self.lib.db.execute("SELECT group_concat(sha256) FROM (SELECT sha256 FROM files WHERE book=? ORDER BY format)", (book_id,)).fetchone()[0]
+            done = dict(self.lib.db.execute("SELECT idea, source FROM studied WHERE book=?", (book_id,)).fetchall())
+            left = [i for i in eager if done.get(i.key) != f"{i.version}|{source}"]
+            if not left:
+                continue
+            try:
+                text = self.text(book_id)
+            except QuireError:
+                text = None
+            except OSError:  # in use for a moment, so it's tried again next time
+                log.info("book %s couldn't be read now", book_id, exc_info=True)
+                continue
+            except Exception:
+                log.exception("book %s couldn't be read", book_id)
+                text = None
+            for idea in left:
+                try:
+                    if text is not None:
+                        idea.study(book_id, text)
+                except Exception:
+                    log.exception("%s failed on book %s", idea.key, book_id)
+                try:
+                    with self.lib.tx() as db:
+                        db.execute("INSERT OR REPLACE INTO studied VALUES(?,?,?)", (idea.key, book_id, f"{idea.version}|{source}"))
+                except sqlite3.IntegrityError:
+                    break  # deleted meanwhile
+            changed = True
+            if time.monotonic() - shown > 20:  # the window redraws, but not for every book of a whole library
+                changed, shown = False, time.monotonic()
+                self.filled += 1
+        self.filled += changed
+
+    def dressed(self, book_id: int, there: int | None, progress=None) -> Path | None:
+        """The book's AZW3 with what the ideas add to it, or None when it goes as it is.
+        `there` is the size of the copy on the Kindle, or None without one. Only a first copy is added to. A copy with additions
+        that is on the Kindle already goes again with the same text, whatever the switches say, so its place and highlights still fit."""
+        book = self.lib.book(book_id)
+        rows = self.lib.db.execute("SELECT format, sha256, made FROM files WHERE book=? ORDER BY format", (book_id,)).fetchall()
+        # A PDF is never the source itself: that is the copy Quire made from it.
+        source = [r[1] for r in rows if not r[2] and r[0] != "pdf"] or [r[1] for r in rows if r[0] in ("epub", "pdf")]
+        stem = f"{book_id}-{hashlib.sha256('|'.join(['k2', *source]).encode()).hexdigest()[:16]}"
+        details = hashlib.sha256(book["modified"].encode()).hexdigest()[:8]
+        fresh = self.kept / f"{stem}-{details}-{uuid.uuid4().hex[:8]}.azw3"
+        if there is not None:
+            copies = sorted(self.kept.glob(f"{stem}-*.azw3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            same = next((p for p in copies if there in (0, p.stat().st_size)), None)  # 0 when the Kindle doesn't say
+            return same and self._with_new_details(same, f"{stem}-{details}-", book_id, fresh)
+        ideas, have = self.ideas.dresses(), {f["format"]: f for f in book["formats"]}
+        if not ideas or not ("epub" in have and not have["epub"]["drm"] or self.source_for(book, "azw3") not in (None, "cbz")):
+            return None
+        tmp = self.kept / uuid.uuid4().hex
+        try:
+            epub, text = self.produce(book_id, "epub"), self.text(book_id)
+            with Epub(epub) as plain:
+                plain.metadata(with_cover=False)
+                if plain.fixed_layout:
+                    return None
+            if not self._dress(ideas, book, text, epub, tmp.with_suffix(".epub")):
+                return None
+            meta = self.lib.meta(book_id)
+            meta.uid = book["uuid"]
+            convert.convert(tmp.with_suffix(".epub"), "epub", tmp.with_suffix(".azw3"), "azw3", meta, progress)
+            os.replace(tmp.with_suffix(".azw3"), fresh)
+            # Another Kindle may have an earlier one, which is needed to read the place there.
+            for old in sorted(self.kept.glob(f"{book_id}-*-*.azw3"), key=lambda p: p.stat().st_mtime)[:-4]:
+                old.unlink(missing_ok=True)
+            return fresh
+        except Cancelled:
+            raise
+        except Exception:
+            log.exception("book %s goes to the Kindle without additions", book_id)
+            return None
+        finally:
+            for end in (".epub", ".azw3"):
+                tmp.with_suffix(end).unlink(missing_ok=True)
+
+    def _dress(self, ideas: list, book: dict, text, epub: Path, dest: Path) -> bool:
+        """Write the book with what these ideas add. False when they had nothing to add."""
+        ideas = list(ideas)
+        while ideas:
+            dressing = Dressing(epub)
+            try:
+                for idea in ideas:
+                    try:
+                        idea.dress(book, text, dressing)
+                    except Cancelled:
+                        raise
+                    except Exception:
+                        log.exception("%s couldn't add to book %s", idea.key, book["id"])
+                        ideas.remove(idea)  # and what it did so far goes too: the others start again on a clean copy
+                        break
+                else:
+                    if dressing.changed:
+                        dressing.save(dest)
+                    return dressing.changed
+            finally:
+                dressing.close()
+        return False
+
+    def _with_new_details(self, path: Path, now: str, book_id: int, dest: Path) -> Path:
+        """This kept copy under the details as they are now. The text stays as it is."""
+        if path.name.startswith(now):
+            return path
+        meta, tmp = self.lib.meta(book_id), dest.with_suffix(".part")
+        try:
+            MobiFile(path).with_details(tmp, meta.title, meta.authors, meta.cover)
+            os.replace(tmp, dest)
+            return dest
+        except (QuireError, struct.error, IndexError):
+            log.info("details could not be written into %s", path.name, exc_info=True)
+            return path
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _size_there(self, device_id: str) -> dict[str, int]:
+        """{short id: size} of the books on a Kindle that Quire sent. Its Kindle file counts before any other."""
+        files = self.devices.call(device_id, lambda d: d.list_books())
+        return {f.tag: f.size for f in sorted(files, key=lambda f: f.format == "azw3") if f.tag}
+
+    def _went_home(self, book_id: int) -> int | None:
+        """The size of the copy that Bedside took off the Kindle. Its reading records fit only that copy, so that one goes back."""
+        try:
+            with zipfile.ZipFile(self.lib.private / "bedside" / f"{book_id}.zip") as z:
+                return int(json.loads(z.read("about.json"))["size"]) if self.ideas.on("bedside") else None
+        except (OSError, zipfile.BadZipFile, ValueError, KeyError, TypeError):
+            return None
 
     def close(self) -> bool:
         """False when some work wouldn't stop, in which case the program has to be ended outright."""
@@ -168,6 +393,52 @@ class Service:
                 self.fill_blanks([added["book"]])
             return added
         return self.jobs.start("online", "get", f"Getting it from {source.name}", 1, lambda job: each(job, [book], lambda b: b.title, lambda b: one(job)))
+
+    def add_links(self, text: str, category: int | None = None) -> Job:
+        """Turn the web pages somebody pasted links to into books, in one of their categories, or in Essays."""
+        links = articles.links_in(text)
+        if not links:
+            raise QuireError("Paste a link to a page, such as https://example.com/essay.")
+        if len(links) > articles.MOST:
+            raise QuireError(f"That's {len(links)} links. Quire takes up to {articles.MOST} at a time.")
+
+        def shelf() -> tuple[int, str]:
+            all_of = self.lib.categories()
+            found = next((c for c in all_of if c["id"] == category), None) or next((c for c in all_of if c["name"].casefold() == "essays"), None)
+            return (found["id"], found["name"]) if found else (self.lib.save_category(None, "Essays", "green", None), "Essays")
+
+        def known(url):
+            page = articles.same_page(url)
+            for book, value in self.lib.db.execute("SELECT book, value FROM identifiers WHERE kind='url'").fetchall():
+                if re.match(r"https?://", value) and articles.same_page(value) == page:
+                    return {"result": "duplicate", "book": book, "title": self._title(book)}
+            return None
+
+        def one(job, url):
+            if found := known(url):
+                return found
+            folder = self.uploads / uuid.uuid4().hex
+            folder.mkdir()
+            try:
+                path, article, said = articles.fetch(url, folder, job.progress)
+                if article:  # a shortened link leads to an address of its own
+                    if article.url != url and (found := known(article.url)):
+                        return found
+                    url = article.url
+                name = Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)).stem
+                added = self.lib.add_file(path, None if article else f"{safe_name(name, 80)}{path.suffix}", alone=bool(article))
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+            if added["result"] == "added":
+                self.lib.update(added["book"], {"identifiers": {**self.lib.book(added["book"])["identifiers"], "url": url}})
+                where, added["where"] = shelf()
+                self.lib.shelve(where, [added["book"]])
+                if not article:
+                    self.fill_blanks([added["book"]])
+            # A second page with the same title and author is quite usual on a website, so that isn't worth a word.
+            added["message"] = said or ("" if article else added.get("message", ""))
+            return added
+        return self.jobs.start("online", "links", "Getting pages", len(links), lambda job: each(job, links, lambda u: u, lambda u: one(job, u)))
 
     def import_path(self, text: str) -> Job:
         path = Path(text.strip().strip('"')).expanduser()
@@ -420,17 +691,28 @@ class Service:
         if info is None:
             raise QuireError("That device is no longer connected.")
 
+        there: dict | None = None  # what is on it already
+
         def one(job, book_id):
             """Convert if needed and copy one book."""
+            nonlocal there
             if not self.devices.connected(device_id):  # don't convert a whole shelf for a Kindle that has gone
                 now = next((d for d in self.devices.list() if d["id"] == device_id), {})
                 raise QuireError(now.get("problem") or f"{info['name']} was disconnected.")
             book = self.lib.book(book_id)
-            path, fmt, note = self.best_for(book_id, info["profile"], lambda f: job.progress(f * 0.5))
+            path = None
+            if info["profile"] == "kindle" and (self.ideas.dresses() or any(self.kept.glob(f"{book_id}-*.azw3"))):
+                if there is None:
+                    there = self._size_there(device_id)
+                size = there.get(book["uuid"][:8])
+                path = self.dressed(book_id, self._went_home(book_id) if size is None else size, lambda f: job.progress(f * 0.5))
+            path, fmt, note = (path, "azw3", "") if path else self.best_for(book_id, info["profile"], lambda f: job.progress(f * 0.5))
             name = self.device_name(book, fmt)
             self.devices.call(device_id, lambda d: d.send(path, name, lambda f: job.progress(0.5 + f * 0.5)), transfer=True)
             if info["profile"] == "kindle" and fmt in ("azw3", "mobi", "azw", "prc"):
                 self._send_cover(device_id, book, path)
+            if info["profile"] == "kindle":
+                self.ideas.each("sent", device_id, book, name, path)
             if any(f["format"] == fmt and f["drm"] for f in book["formats"]):
                 note = ("Locked with DRM. Kindle books in this format need more than the file, so if it doesn't open, "
                         "download it again from Amazon" if fmt == "kfx" else "Locked with DRM: opens only on the account that bought it")
@@ -451,12 +733,12 @@ class Service:
 
     def device_books(self, device_id: str) -> list[dict]:
         files = self.devices.call(device_id, lambda d: d.list_books())
-        sure = self._match(files)
+        sure, own = self._match(files), self.small.names()
         out = []
         for f in files:
             maybe = sure.get(f.id)
             out.append({"id": f.id, "name": f.name, "title": f.title, "path": f.path, "size": f.size, "format": f.format,
-                        "modified": f.modified, "book": f.book or maybe, "sure": bool(f.book) or not maybe, "sent": bool(f.tag)})
+                        "modified": f.modified, "book": f.book or maybe, "sure": bool(f.book) or not maybe, "sent": bool(f.tag), "small": f.name in own})
         out.sort(key=lambda f: match_key(f["title"]))
         return out
 
@@ -466,8 +748,10 @@ class Service:
         for book_id, uid in self.lib.db.execute("SELECT id, uuid FROM books"):
             tags[uid[:8]] = book_id
             ids.add(book_id)
-        came = self.lib.setting("fetched", {})  # Amazon's own files often have names that say nothing
+        came, own = self.lib.setting("fetched", {}), self.small.names()  # Amazon's own files often have names that say nothing
         for f in files:
+            if f.name in own:  # one of Quire's small books, even if a copy of it is in the library
+                continue
             book, sure = came.get(f"{f.size}|{f.name}"), True
             if f.tag in tags:
                 book = tags[f.tag]
@@ -517,19 +801,32 @@ class Service:
         def attempt(job):
             job.done = 0
             data = self.devices.call(device_id, lambda d: d.clippings(), transfer=True)
-            new = self.lib.add_clippings(clippings.parse(data)) if data else 0
-            files = [f for f in self.devices.call(device_id, self._matched, transfer=True) if f.book]
-            job.total, moved = len(files) + 1, []
+            # Kept until the ideas have been told, because a sync can stop half-way and the next one finds nothing new.
+            untold = self.lib.setting("untold") or {
+                "after": self.lib.db.execute("SELECT coalesce(max(id), 0) FROM clippings").fetchone()[0], "moved": {}}
+            self.lib.set_setting("untold", untold)
+            rest, answers = self.small.split(clippings.parse(data) if data else [])
+            self.lib.add_clippings(rest)
+            found = self.devices.call(device_id, self._matched, transfer=True)
+            files = [f for f in found if f.book]
+            sync = Sync(self, job, device_id, found, [dict(r) for r in self.lib.db.execute(
+                "SELECT * FROM clippings WHERE id>? ORDER BY id", (untold["after"],))])
+            job.total, new = len(files) + 1, len(sync.new)
             job.tick()
             for f in files:
                 job.step(f.title)
+                before = self.lib.kindle(f.book)
                 try:
                     if self._save_place(f.book, *self.devices.call(device_id, lambda d: d.reading(f), transfer=True)):
-                        moved.append(f.book)
+                        untold["moved"].setdefault(str(f.book), before)
+                        self.lib.set_setting("untold", untold)
                 finally:
                     job.tick()
-            self.synced = {"id": job.id, "device": device_id, "at": time.time(), "highlights": new, "books": len(moved)}
-            job.results = [{"title": "", "ok": True, "message": "", "highlights": new, "books": len(moved)}]
+            sync.moved = {int(i): (before, now) for i, before in untold["moved"].items() if (now := self.lib.kindle(int(i)))}
+            self._tell_ideas(sync, answers)
+            self.lib.set_setting("untold", None)
+            self.synced = {"id": job.id, "device": device_id, "at": time.time(), "highlights": new, "books": len(sync.moved), "said": sync.said}
+            job.results = [{"title": "", "ok": True, "message": "", "highlights": new, "books": len(sync.moved), "said": sync.said}]
 
         def work(job):
             for left in (2, 1, 0) if auto else (0,):
@@ -543,6 +840,28 @@ class Service:
                     time.sleep(1)  # just plugged in, and still waking up
         return self.jobs.start("device", "sync", "Syncing with your Kindle", 1, work)
 
+    def _tell_ideas(self, sync: Sync, answers: dict[int, list]) -> None:
+        for small_id, items in answers.items():
+            small = self.small.get(small_id)
+            try:
+                self.ideas.all[small.idea].answered(small, items, sync)
+                self.small.answered(small_id, items)
+            except QuireError as e:
+                sync.say(str(e))
+            except Cancelled:
+                raise
+            except Exception:
+                log.exception("%s couldn't handle an answer", small and small.idea)
+        self.ideas.each("synced", sync)
+        try:
+            self.small.deliver(sync.device_id)
+        except QuireError as e:  # they go next time
+            log.info("small books weren't sent: %s", e)
+        except Cancelled:
+            raise
+        except Exception:
+            log.exception("small books weren't sent")
+
     def _matched(self, device) -> list:
         """The device's books that are certainly in the library, with .book filled in."""
         files = device.list_books()
@@ -554,31 +873,45 @@ class Service:
         if not places:
             return False
         here = max(places, key=lambda p: p.read_at)
-        length, words = self._own_copy(book_id, here.last, sidecar.text_length(head))
+        length, words, notes = self._own_copy(book_id, here.last, sidecar.text_length(head))
+        if notes and here.last >= notes:
+            return False  # one of the notes that an idea added is open, which isn't a place in the book
         percent = lambda offset: round(min(100.0, 100 * offset / length), 2) if length else None  # noqa: E731
-        return self.lib.set_kindle(book_id, percent(here.last), percent(here.furthest), here.read_at, words)
+        self.ideas.words = words  # for a judge that wants to know the page itself
+        furthest = percent(here.furthest)
+        if notes and here.furthest >= notes:  # so was one before
+            furthest = max(percent(here.last), (self.lib.kindle(book_id) or {}).get("furthest") or 0)
+        last, furthest = self.ideas.judge(book_id, percent(here.last), furthest, here.read_at)
+        if last != percent(here.last):  # the words have to belong to the place that is kept
+            words = self.lib.kindle_words(book_id)
+        return self.lib.set_kindle(book_id, last, furthest, here.read_at, words)
 
-    def _own_copy(self, book_id: int, offset: int, length: int | None) -> tuple[int | None, str]:
-        """(where the text ends, the letters that begin the page), from Quire's own copy of the file on the Kindle.
-        The length a Kindle book states counts its styles too, so on its own it makes every place look too early."""
+    def _own_copy(self, book_id: int, offset: int, length: int | None) -> tuple[int | None, str, int | None]:
+        """(where the text ends, the letters that begin the page, where notes added by an idea begin), from Quire's own copy
+        of the file on the Kindle. The length a Kindle book states counts its styles too, so on its own it makes every place look too early."""
         own = [self.lib.folder(book_id) / f"*{e}" for e in (".azw3", ".azw", ".mobi", ".prc")]
-        for path in [p for g in own for p in g.parent.glob(g.name)] + [*self.cache.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.mobi")]:
+        for path in [p for g in own for p in g.parent.glob(g.name)] + [*self.kept.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.mobi")]:
             try:
                 with open(path, "rb") as f:
                     if not length or sidecar.text_length(f.read(sidecar.HEAD)) != length:
                         continue
                 book = MobiFile(path)
                 raw = book.raw_text(book.main)[:book.text_end(book.main)]
-                return len(raw), sidecar.letters_at(raw, offset, book.main.codec)
+                if path.parent == self.cache:
+                    os.utime(path)  # still in use
+                back = raw.find(b'id="quire-back"')  # notes that an idea added after the last page aren't part of the book
+                notes = raw.find(b'class="quire-note"', back) if back > 0 else -1  # turning the last page leads only to their heading
+                return back if back > 0 else len(raw), sidecar.letters_at(raw, offset, book.main.codec), notes if notes > 0 else None
             except (OSError, QuireError, struct.error, IndexError):
                 log.info("the place in %s couldn't be read", path.name, exc_info=True)
-        return length, ""
+        return length, "", None
 
     def add_clippings(self, data: bytes) -> dict:
         items = clippings.parse(data)
         if not items:
             raise QuireError("Quire found no highlights in that file.")
-        return {"found": len(items), "added": self.lib.add_clippings(items)}
+        rest, _ = self.small.split(items)  # answers count only when they come from the Kindle itself
+        return {"found": len(items), "added": self.lib.add_clippings(rest)}
 
     # -- Send to Kindle ------------------------------------------------------------------------
     def for_amazon(self, book_id: int, progress=None) -> tuple[Path, str]:

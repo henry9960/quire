@@ -1,0 +1,1 @@
+.notme { display: grid; justify-items: start; gap: 9px; margin-top: 12px; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }

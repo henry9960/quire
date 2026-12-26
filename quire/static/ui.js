@@ -1,3 +1,4 @@
+import { first } from './ideas.js';
 // Small building blocks. Book data only ever reaches the page as text, never as HTML.
 export function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -107,6 +108,8 @@ export const field = (label, input, hint) => h('label', { class: 'field' }, h('s
 const CLOTH = [['#172a42', '#23406a', '#a9d0ff'], ['#1e2f24', '#2b4a35', '#a4dfb8'], ['#33291a', '#4d3c1f', '#efd09a'], ['#3a2220', '#5a302b', '#f6b8ac'], ['#303030', '#444', '#d6d6d6']];
 export function coverOf(book, large) {
   if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: 'lazy', draggable: 'false' });
+  const drawn = first('cover', book, large);
+  if (drawn) return drawn;
   let n = 0;
   for (const c of book.title) n = (n * 31 + c.codePointAt(0)) >>> 0;
   const [background, borderColor, color] = CLOTH[n % CLOTH.length];

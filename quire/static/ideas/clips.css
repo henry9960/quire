@@ -1,0 +1,12 @@
+.clips { margin: 16px 0; }
+.clips h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.clips-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; margin-top: 8px; }
+#detail .clips-strip { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.clips-one { display: grid; gap: 6px; padding: 6px; white-space: normal; text-align: left; align-content: start; justify-content: stretch; }
+.clips-one img { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: var(--side); border-radius: 3px; }
+.clips-one small { color: var(--muted); font-size: 12px; }
+.clips-ask { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.clips-ask .row-of { margin-top: 10px; } .clips-ask .row-of button { max-width: 100%; white-space: normal; text-align: left; }
+.clips-large img { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; min-height: 120px; }
+.clips-books { display: grid; gap: 6px; } .clips-books button { display: grid; justify-content: start; justify-items: start; text-align: left; white-space: normal; gap: 0; }
+.clips-books b { font-weight: 500; } .clips-books small { color: var(--muted); }

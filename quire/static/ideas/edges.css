@@ -1,0 +1,8 @@
+/* The pages stand beside the cover inside the same frame, so the cover gives up a little width and nothing else moves. */
+.frame:has(> .edges) { display: flex; align-items: stretch; }
+.frame:has(> .edges) > :is(.cover, .cloth) { flex: 0 1 auto; min-width: 0; align-self: flex-end; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.edges { order: 1; flex: none; position: relative; width: var(--thick); margin: 2px 0; background: repeating-linear-gradient(90deg, #cdc7b9 0 1px, #a19b8e 1px 2px); }
+.edges i { position: absolute; }
+/* It hangs from the top of the book down to the reader's place. */
+.edges-ribbon { left: 1px; top: 0; width: 3px; min-height: 5px; background: var(--fill); }
+.edges-flag { right: -2px; width: 5px; height: 3px; background: #d98a1f; }

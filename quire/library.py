@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS positions(book INTEGER PRIMARY KEY REFERENCES books(i
   spine INTEGER NOT NULL, fraction REAL NOT NULL, percent REAL NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kindle(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
   percent REAL, furthest REAL, read_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY AUTOINCREMENT, book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  percent REAL, furthest REAL, read_at TEXT NOT NULL, words TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
   parent INTEGER REFERENCES categories(id), colour TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS shelved(category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
@@ -67,7 +69,9 @@ VERSION = 2
 log = logging.getLogger("quire")
 # Windows allows 259 characters in a path, and Quire adds up to about 155 below the library folder.
 MAX_ROOT = 100
-STATUSES = ("", "reading", "read")
+# Tables that _delete and _restore look after themselves. A restored book is studied again, which fills "studied".
+OWN = {"authors", "tags", "identifiers", "files", "positions", "kindle", "shelved", "once_called", "clippings", "studied"}
+STATUSES = ("", "reading", "read", "paused")
 COLOURS = ("blue", "purple", "pink", "red", "orange", "yellow", "green", "grey")
 FINISHED = 98  # percent; few people page through the notices at the very end
 SORTS = {
@@ -386,7 +390,7 @@ class Library:
                     "message": "Its file had gone missing, so this copy took its place"}
         return {"result": "duplicate", "book": row["book"], "title": row["title"]}
 
-    def add_file(self, path: str | Path, name: str | None = None, title_first: bool = False) -> dict:
+    def add_file(self, path: str | Path, name: str | None = None, title_first: bool = False, alone: bool = False) -> dict:
         """Copy a file into the library.
 
         Returns {"result": "added" | "format" | "duplicate", "book": id, "title": ...}.
@@ -405,7 +409,7 @@ class Library:
                 # Files Quire itself put on a device carry the book's short id.
                 tagged = re.search(r"\[q([0-9a-f]{8})\]", name or path.name)
                 mine = self.db.execute("SELECT id FROM books WHERE uuid LIKE ?", (tagged.group(1) + "%",)).fetchall() if tagged else []
-                target, like = (mine[0][0], None) if len(mine) == 1 else self._same_book(m, fmt)
+                target, like = (mine[0][0], None) if len(mine) == 1 else (None, None) if alone else self._same_book(m, fmt)
                 if target is not None:
                     title = self.book(target)["title"]
                     if self.db.execute("SELECT 1 FROM files WHERE book=? AND format=?", (target, fmt)).fetchone():
@@ -459,13 +463,16 @@ class Library:
         return book_id
 
     def _create(self, m: Meta, added: str | None = None, status: str = "", rating: int = 0,
-                sorts: tuple[str, str] | None = None, uid: str | None = None) -> int:
+                sorts: tuple[str, str] | None = None, uid: str | None = None, ident: int | None = None) -> int:
+        """`ident` is the number a restored book had, which copies made for the Kindle are filed under."""
         stamp = now()
         with self.tx() as db:
+            if ident is not None and db.execute("SELECT 1 FROM books WHERE id=?", (ident,)).fetchone():
+                ident = None
             cur = db.execute(
-                "INSERT INTO books(uuid,title,title_sort,author_sort,series,series_index,publisher,pubdate,language,"
-                "description,rating,status,added,modified,folder) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')",
-                (uid or str(uuidlib.uuid4()), m.title or "Untitled", "", "", m.series, sound_number(m.series_index), m.publisher,
+                "INSERT INTO books(id,uuid,title,title_sort,author_sort,series,series_index,publisher,pubdate,language,"
+                "description,rating,status,added,modified,folder) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')",
+                (ident, uid or str(uuidlib.uuid4()), m.title or "Untitled", "", "", m.series, sound_number(m.series_index), m.publisher,
                  m.pubdate, m.language, m.description, rating, status, added or stamp, stamp))
             book_id = cur.lastrowid
             self._set_lists(db, book_id, m.authors, m.tags, m.identifiers)
@@ -692,6 +699,7 @@ class Library:
             b["kindle"], b["words"] = self.kindle(book_id), self.kindle_words(book_id)
             b["once_called"] = [r[0] for r in db.execute("SELECT match FROM once_called WHERE book=?", (book_id,))]
             b["clippings"] = [r[0] for r in db.execute("SELECT id FROM clippings WHERE book=?", (book_id,))]
+            b["attached"] = self._attached(db, book_id)
             token = f"{book_id}-{time.time_ns()}"
             bin_dir, src = self.trash / token, self.folder(book_id)
             db.execute("DELETE FROM books WHERE id=?", (book_id,))
@@ -706,6 +714,39 @@ class Library:
                                  "and try again.") from e
             self._prune(src.parent)
         return token
+
+    @staticmethod
+    def _attached(db, book_id: int) -> list[dict]:
+        """What the ideas in Design options keep about a book, in the order it can be put back."""
+        links: dict[str, list] = {}
+        for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            for r in db.execute(f'PRAGMA foreign_key_list("{table}")') if table not in OWN else ():
+                links.setdefault(r["table"], []).append((table, r["from"], r["on_delete"] == "SET NULL"))
+        out, todo = [], [("books", [book_id])]
+        for above, ids in todo:  # grows on the way
+            for table, column, stays in links.get(above, ()):
+                rows = [dict(r) for i in ids for r in db.execute(f'SELECT rowid AS row_id, * FROM "{table}" WHERE "{column}"=?', (i,))]
+                if rows:
+                    kept = [{"row_id": r["row_id"], column: r[column]} for r in rows] if stays else rows
+                    out.append({"table": table, "column": column, "stays": stays, "rows": kept})
+                if table in links and not stays:
+                    todo.append((table, [r["id"] for r in rows]))
+        return out
+
+    @staticmethod
+    def _reattach(db, book_id: int, b: dict) -> None:
+        for part in b.get("attached", []):
+            table, column = part["table"], part["column"]
+            known = {r["name"] for r in db.execute(f'PRAGMA table_info("{table}")')}
+            for r in part["rows"] if column in known else ():
+                row_id = r.pop("row_id")
+                if column == "book":
+                    r["book"] = book_id
+                if part["stays"]:
+                    db.execute(f'UPDATE "{table}" SET "{column}"=? WHERE rowid=? AND "{column}" IS NULL', (r[column], row_id))
+                    continue
+                r = {k: v for k, v in r.items() if k in known}
+                db.execute(f'INSERT OR IGNORE INTO "{table}"({",".join(f'"{k}"' for k in r)}) VALUES({",".join("?" * len(r))})', list(r.values()))
 
     def restore(self, tokens: list[str]) -> dict:
         """Bring items back from the trash. Returns {"ids": [...], "errors": [...]}."""
@@ -744,7 +785,7 @@ class Library:
         with self.tx() as db:
             taken = db.execute("SELECT 1 FROM books WHERE uuid=?", (b["uuid"],)).fetchone()
             book_id = self._create(m, b["added"], b["status"], b["rating"], (b["title_sort"], b["author_sort"]),
-                                   None if taken else b["uuid"])
+                                   None if taken else b["uuid"], b.get("id"))
             files, dest, note = bin_dir / "files", self.folder(book_id), bin_dir / "moved-to"
             if not files.is_dir() and note.is_file():  # an earlier attempt was cut off after the move
                 earlier = self.root / note.read_text(encoding="utf-8")
@@ -771,6 +812,7 @@ class Library:
             db.executemany("INSERT OR IGNORE INTO once_called VALUES(?,?)", [(book_id, x) for x in b.get("once_called", [])])
             db.executemany("UPDATE clippings SET book=? WHERE id=? AND book IS NULL", [(book_id, c) for c in b["clippings"]])
             db.executemany("INSERT OR IGNORE INTO shelved SELECT id,? FROM categories WHERE id=?", [(book_id, c) for c in b.get("categories", [])])
+            self._reattach(db, book_id, b)
             self._write_opf(book_id)
         shutil.rmtree(bin_dir, ignore_errors=True)
         return book_id
@@ -915,9 +957,14 @@ class Library:
                 return False  # the same place, or an older one from another Kindle
             db.execute("INSERT OR REPLACE INTO kindle(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)",
                        (book_id, percent, furthest, read_at, words))
+            db.execute("INSERT INTO reads(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)", (book_id, percent, furthest, read_at, words))
             db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
                        ("read" if (percent or 0) >= FINISHED else "reading", book_id))
         return True
+
+    def reads(self, book_id: int) -> list[dict]:
+        """Every place a Kindle has reported for this book, oldest first."""
+        return [dict(r) for r in self.db.execute("SELECT percent,furthest,read_at,words FROM reads WHERE book=? ORDER BY id", (book_id,))]
 
     # -- highlights ------------------------------------------------------------------------
     def add_clippings(self, items) -> int:
@@ -934,12 +981,13 @@ class Library:
         return added
 
     def match_book(self, title: str, authors: list[str]) -> tuple[int | None, bool]:
-        """(book, certain). Without an author, one book of that title is a likely match but not a certain one."""
+        """(book, certain). Without an author, one book of that title is a likely match but not a certain one.
+        Two books with the same title and author, such as two translations, are no match: nothing says which it is."""
         if authors:
             for name in split_authors(authors[0]) or authors:
-                row = self.db.execute("SELECT id FROM books WHERE match=?", (self._match(title, [name]),)).fetchone()
-                if row:
-                    return row[0], True
+                rows = self.db.execute("SELECT id FROM books WHERE match=? LIMIT 2", (self._match(title, [name]),)).fetchall()
+                if rows:
+                    return (rows[0][0], True) if len(rows) == 1 else (None, False)
             return None, False
         rows = self.db.execute("SELECT id FROM books WHERE match LIKE ? ESCAPE '\\'",
                                (_like(match_key(title)) + "|%",)).fetchall()

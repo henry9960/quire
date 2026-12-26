@@ -1,0 +1,9 @@
+.copies { max-width: 72ch; }
+.copies > p { margin-top: 8px; overflow-wrap: anywhere; }
+.copies h3 + * { margin-top: 8px; }
+.copies-line { font-size: 16px; }
+.copies-line.warn { padding: 11px 14px; border: 1px solid var(--amber-line); border-radius: var(--radius); background: var(--amber-bg); }
+.copies-line b { font-weight: 500; color: var(--amber-fg); }
+.copies-list { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.copies-command { margin: 0; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--side); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.copies-banner:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 20px; padding: 10px 14px; border: 1px solid var(--amber-line); border-radius: var(--radius); background: var(--amber-bg); }

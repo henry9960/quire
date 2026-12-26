@@ -1,0 +1,5 @@
+.words-one { border-top: 1px solid var(--line); padding: 14px 0; max-width: 72ch; overflow-wrap: anywhere; }
+.page .words-one h3 { margin: 0; }
+.words-said { color: var(--text-2); margin: 3px 0; }
+.words-row { display: flex; gap: 8px; margin-top: 8px; }
+.words-row input { flex: 1; }

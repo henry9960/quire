@@ -6,6 +6,11 @@ They come from 12 separate reviews on 26 Dec 2026, with overlaps merged.
 **Size** is S, M or L. **Unproven** means it relies on something not yet confirmed on this Kindle, so that part gets checked first,
 before anything is built on it.
 
+## Built
+On 26 Dec 2026 everything here was built except 7 and 21, which are about reading inside Quire. Each one is a switch in
+**Design options**, at the bottom of the sidebar. The ones that put something new on the Kindle start off, because none of them
+has been tried on a real Kindle yet. The panel says so under each. The text below is as it was written before building.
+
 ## The big finding
 **A highlight is a button.** Quire can put a page on the Kindle and read back what you highlighted on it. So you can choose
 something or ask something while reading, and Quire acts on it at the next plug-in. None of the reviewers found an app that does this.

@@ -62,10 +62,11 @@ class Job:
 
 class Jobs:
     def __init__(self):
-        self._pools = {name: ThreadPoolExecutor(1, thread_name_prefix=name) for name in ("library", "device", "mail", "online", "lookup")}
+        self._pools = {name: ThreadPoolExecutor(1, thread_name_prefix=name) for name in ("library", "device", "mail", "online", "lookup", "ideas")}
         self._jobs: dict[int, Job] = {}
         self._numbers = itertools.count(1)
         self._lock = threading.Lock()
+        self.after = lambda job: None  # told of every job that ran
 
     def start(self, pool: str, kind: str, label: str, total: int, work, unused=None) -> Job:
         """Queue work(job). unused() runs instead if it is cancelled before it begins."""
@@ -96,6 +97,7 @@ class Jobs:
                 state, job.error = "failed", f"Something went wrong ({type(e).__name__}: {e})."
             job.current, job.finished = "", time.monotonic()
             job.state = state
+            self.after(job)
         self._pools[pool].submit(run)
         return job
 

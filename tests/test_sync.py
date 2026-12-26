@@ -113,7 +113,7 @@ def test_plugging_in_saves_highlights_and_progress(service):
     assert before == {p: p.read_bytes() for p in service.kindle.rglob("*") if p.is_file()}  # nothing on it changed
 
     service.sync(device)
-    assert wait(service, "sync")["results"][0] == {"title": "", "ok": True, "message": "", "highlights": 0, "books": 0}
+    assert wait(service, "sync")["results"][0] == {"title": "", "ok": True, "message": "", "highlights": 0, "books": 0, "said": []}
     read_to(service, .10, 1700000000000)  # an older Kindle that was left behind
     service.sync(device)
     wait(service, "sync")

@@ -178,3 +178,15 @@ def test_old_kindle_layout_becomes_styles():
     _mobi_layout(tree)
     assert [p.get("style") for p in tree.iter("p")] == ["margin-top: 14em; text-indent: 0pt; text-align: center", "margin-top: 0pt; text-indent: 1em; text-align: left",
                                                          "text-indent: -14pt; margin-left: 14pt", None]
+
+
+@pytest.mark.parametrize("name, title, authors", [
+    ("Mending Nets - A Life at Sea (Ada Quill, tom pell) (z-library.sk, 1lib.sk, z-lib.sk)", "Mending Nets - A Life at Sea", ["Ada Quill", "Tom Pell"]),
+    ("Mending Nets (Ada Quill etc.) (books.example.org)", "Mending Nets", ["Ada Quill"]),
+    ("Mending Nets (Z-Library)", "Mending Nets", []),
+    ("Mending Nets (Revised Edition)", "Mending Nets (Revised Edition)", []),
+    ("Mending Nets (2nd ed.)", "Mending Nets (2nd ed.)", []),
+])
+def test_names_that_download_sites_give(name, title, authors):
+    m = formats.guess_from_name(name)
+    assert (m.title, m.authors) == (title, authors)

@@ -102,6 +102,13 @@ class Epub:
             self.zip.close()
             raise
 
+    def spelling(self):
+        """What to call each entry in a copy. A name written by an old zip tool is garbled when read, so there it is spelt as the
+        book's own list of files has it."""
+        hrefs = [resolve_href(self.opf_path, el.get("href") or "")[0] for el in self.opf.iter() if local(el) == "item"]
+        listed = {self.real_name(h): h for h in hrefs if h}
+        return lambda i: i.filename if i.filename.isascii() or i.flag_bits & 0x800 else listed.get(i.filename, i.filename)
+
     def __enter__(self):
         return self
 
@@ -483,6 +490,7 @@ def write_metadata(source: str | Path, dest: str | Path, meta: Meta) -> None:
         opf = deepcopy(book.opf)
         replaced = _update_opf(book, opf, meta)
         opf_bytes = etree.tostring(opf, xml_declaration=True, encoding="utf-8")
+        spelt = book.spelling()
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
             out.writestr(zipfile.ZipInfo("mimetype"), b"application/epub+zip", zipfile.ZIP_STORED)
             written = {"mimetype"}
@@ -492,12 +500,12 @@ def write_metadata(source: str | Path, dest: str | Path, meta: Meta) -> None:
                     continue
                 written.add(name)
                 if name == book.opf_path:
-                    out.writestr(name, opf_bytes)
+                    out.writestr(spelt(info), opf_bytes)
                 elif name in replaced:
-                    out.writestr(name, replaced.pop(name))
+                    out.writestr(spelt(info), replaced.pop(name))
                 else:
                     kind = zipfile.ZIP_STORED if info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
-                    out.writestr(name, book.read(name), kind)
+                    out.writestr(spelt(info), book.read(name), kind)
             for name, data in replaced.items():
                 out.writestr(name, data)
 

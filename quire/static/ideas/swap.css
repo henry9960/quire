@@ -1,0 +1,6 @@
+.swap-marks { display: grid; gap: 8px; } .swap-marks b { font-weight: 600; }
+.swap-marks summary { cursor: pointer; color: var(--link); }
+.swap-odd { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0 10px; align-items: start; }
+.swap-warn { background: var(--amber-bg); border: 1px solid var(--amber-line); border-radius: var(--radius); padding: 9px 12px; }
+.swap-list .cover, .swap-list .cloth { width: 48px; height: 70px; object-fit: contain; font-size: 7px; padding: 5px 4px; }
+.swap-list .cloth i { display: none; }

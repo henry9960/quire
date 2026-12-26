@@ -31,6 +31,15 @@ service no longer takes MOBI.
 From a Kindle you can copy books into the library.
 Kobo readers, memory cards and plain folders work too.
 
+## Essays and articles from links
+
+Copy a link and press **Ctrl+V** in the library, or paste up to 30 into *Add books*. Quire fetches each page, leaves out the
+menus, adverts and comments, and makes a book with its title, author, date, description, headings, pictures and a cover.
+It goes into the category you have open, or into *Essays*. A link straight to an EPUB or PDF adds that file.
+
+Quire reads what the page gives to anyone. It doesn't sign in or get past a paywall, and pages that only show their words
+through a program in the browser can't be read. Drawings in SVG are left out.
+
 ## Your place, highlights and notes
 
 Whenever a Kindle is plugged in and unlocked, Quire saves your highlights, your notes and your place in each book it
@@ -43,6 +52,19 @@ It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen
 
 Press the plus beside *Categories* to make one. They can go inside each other, have colours, and take books dragged
 onto them. A book can be in several. Deleting a category never deletes books.
+
+## Design options
+
+*Design options*, at the bottom of the sidebar, has a switch for everything beyond the basics, with a line saying what it is like
+turned off. Some have a *Set up* button. Those marked "Not yet tried on a real Kindle" start off. Turn one on, send one
+book, and see how it looks before using it for the rest.
+
+- **Covers and shelves:** covers with page edges and a ribbon at your place, drawn jackets, shelves for categories, *Not for now*.
+- **While you read:** notes on who's who, questions asked in the margin, reminders, good places to stop, audio for a walk, scenes from your highlights.
+- **Finding and choosing:** search inside every book, a blind tasting, a reading list from your own books, translations side by side.
+- **Looking after books:** a checked second copy, comparing and swapping copies, typo fixes, corrections that carry over.
+
+Reading aids go into a book only the first time it's sent. Quire never rewrites a book that is already on the Kindle by itself.
 
 ## Missing details
 
@@ -61,14 +83,36 @@ and listing it in `Finder`. Use sources you have the right to download from.
 ## Use it from an assistant
 
 Quire has an MCP server, so Claude can search your library, find free books, add them and send them to the Kindle.
-It can't change or delete anything. To add it to Claude Code, run this once with the path of this folder:
+It can't change or delete anything. With Sealed notes on in Design options, it can also read the books you choose and leave
+notes in them. To add it to Claude Code, run this once in PowerShell with the path of this folder (Sealed notes in Design options has the line ready to copy):
 
 ```
-claude mcp add quire --scope user -- "%USERPROFILE%\.quire\env\Scripts\python.exe" "C:\path\to\quire-app\quire_mcp.py"
+claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire-app\quire_mcp.py"
 ```
 
 It opens Quire if it's closed. Standard Ebooks asks AI assistants not to download, so its books come only through
 Quire's own window.
+
+### Settings for the server and the sources
+
+These are environment variables. All of them are optional, and Quire reads them when it starts.
+
+| Name | What it does | Normally |
+|---|---|---|
+| `QUIRE_LIBRARY` | The library the MCP server works with | `Quire Library` in your user folder |
+| `QUIRE_MCP_TIMEOUT` | Seconds the MCP server waits for each answer from Quire | 120 |
+| `QUIRE_MCP_WAIT` | Seconds it waits for a download or a send to finish | 240 |
+| `QUIRE_TIMEOUT` | Seconds to wait for a website | 25 |
+| `QUIRE_RETRIES` | Tries after a dropped connection | 1 |
+| `HTTPS_PROXY`, `HTTP_PROXY` | A proxy for websites | none |
+| `QUIRE_CATALOGUES` | A JSON file with more catalogues, which can have headers of their own | none |
+
+```json
+[{"name": "Mine", "address": "https://example.org/opds", "headers": {"X-Api-Key": "..."}}]
+```
+
+Headers go only to the catalogue they belong to. Passwords for catalogues added in the window are kept in Windows Credential
+Manager, and so is an address that seems to hold a private key.
 
 ## Formats
 

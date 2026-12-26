@@ -1,0 +1,23 @@
+.walkin { min-height: 60vh; display: grid; align-content: start; gap: 34px; }
+body:has(.walkin) #chips .sub { display: none; } /* the folders are right below */
+.walkin-head { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin: 0 -8px 16px; padding: 2px 8px 2px 0; border-radius: 7px; }
+.walkin-loose { padding-left: 8px; }
+.walkin-head h3 { font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.walkin-head h3 button { padding: 4px 8px; white-space: normal; text-align: left; font-weight: 600; } .walkin-head h3 svg { color: var(--c); fill: color-mix(in srgb, var(--c) 35%, transparent); }
+.walkin-books { display: contents; }
+.walkin-more { margin-top: 18px; }
+.walkin-moves { display: inline-flex; opacity: 0; } .walkin-moves button:disabled { opacity: .3; }
+.walkin-head:hover .walkin-moves, .walkin-folder:hover .walkin-moves, .walkin-moves:focus-within { opacity: 1; }
+@media (hover: none) { .walkin-moves { opacity: 1; } }
+.walkin-head.over, .walkin-folder.over { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.walkin-folder { position: relative; padding: 10px; margin: -10px; border-radius: var(--radius); min-width: 0; } .walkin-folder:hover { background: var(--hover); }
+.walkin-open { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; white-space: normal; } .walkin-open:hover { background: none; }
+.walkin-open b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 13.500px; font-weight: 500; line-height: 1.35; margin-top: 12px; }
+.walkin-folder .walkin-moves { position: absolute; right: 6px; top: 6px; background: var(--hover); border-radius: 6px; } .walkin-moves .icon { padding: 4px; }
+/* As tall as a book's place on the shelf, with the pocket in front and the covers behind it. */
+.walkin-peep { display: block; position: relative; height: calc(var(--cover, 136px) * 1.56); overflow: hidden; }
+.walkin-peep > span { position: absolute; width: 52%; height: 62%; bottom: 22%; left: 6%; border-radius: 3px; overflow: hidden; border: 1px solid var(--bg); }
+.walkin-peep > span:nth-of-type(2) { left: 24%; bottom: 15%; } .walkin-peep > span:nth-of-type(3) { left: 42%; bottom: 8%; }
+.walkin-peep .cover, .walkin-peep .cloth { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border-radius: 0; }
+.walkin-peep .cloth { padding: 6px; font-size: 9px; gap: 4px; } .walkin-peep .cloth > span { font-size: 9px; } .walkin-peep .cloth > i { display: none; }
+.walkin-peep > i { position: absolute; left: 0; right: 0; bottom: 0; height: 48%; border-radius: 4px; background: color-mix(in srgb, var(--c) 24%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c) 50%, var(--surface)); }

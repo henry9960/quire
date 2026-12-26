@@ -20,7 +20,8 @@ from comtypes import CLSCTX_INPROC_SERVER, COMError, GUID
 from ..jobs import Cancelled
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size
-from .base import CLIPPINGS, LISTED, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, NotReady, Progress, same_book, settle_name
+from .base import (CLIPPINGS, LISTED, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, NotReady, Progress, is_screenshot, same_book,
+                   settle_name, sidecar_names)
 
 api = comtypes.client.GetModule("portabledeviceapi.dll")
 types = comtypes.client.GetModule("portabledevicetypes.dll")
@@ -491,6 +492,69 @@ class MtpKindle(Device):
             return found, head.getvalue()
         except COMError as e:
             raise _friendly(e, self.name) from e
+
+    def sidecars(self, file):
+        import io
+        out = {}
+
+        def walk(folder, before, depth):
+            for o in self._children(folder, strict=False):
+                if o.folder:
+                    if o.name and depth < SIDECAR_DEPTH:
+                        walk(o.id, f"{before}{o.name}/", depth + 1)
+                    continue
+                self._seen.pop(o.id, None)  # rewritten as the person reads, so ask for its size again
+                v = self._values_of(o.id)
+                size = _big(v, OBJECT_SIZE) if v is not None else None
+                if v is None or not o.name or (size or 0) > SIDECAR_LIMIT:
+                    continue
+                data = io.BytesIO()
+                self._read(o.id, size, data, lambda _: None)
+                out[before + o.name] = data.getvalue()
+        e = self._known(file.id, file.name)
+        try:
+            beside = self._find(e.parent, e.name.rpartition(".")[0] + ".sdr", True)
+            if beside:
+                walk(beside.id, "", 1)
+        except COMError as x:
+            raise _friendly(x, self.name) from x
+        return out
+
+    def put_sidecars(self, file, files):
+        import io
+        names, e = sidecar_names(files), self._known(file.id, file.name)
+        try:
+            root = self._folder(e.parent, e.name.rpartition(".")[0] + ".sdr") if names else ""
+            for name, (*folders, last) in names.items():
+                parent = root
+                for f in folders:
+                    parent = self._folder(parent, f)
+                old = self._find(parent, last, False)
+                if old:  # the Kindle has no way to swap a file in one step
+                    self._delete([old.id])
+                self._upload(parent, last, io.BytesIO(files[name]), len(files[name]), lambda _: None)
+                self._confirm(parent, last, len(files[name]))
+        except COMError as x:
+            raise _friendly(x, self.name) from x
+
+    def screenshots(self):
+        try:
+            top = self._storage()[0]
+            folder = self._find(top, "screenshots", True)
+            found = [(e, False) for e in self._children(top, strict=False)] + [(e, True) for e in (self._children(folder.id, strict=False) if folder else [])]
+            return [(e.id, e.name, e.size, "") for e, inside in found if not e.folder and is_screenshot(e.name, inside)]
+        except COMError as e:
+            raise _friendly(e, self.name) from e
+
+    def fetch_screenshot(self, file_id, dest):
+        e = self._seen.get(file_id)
+        if e is None or e.folder or not is_screenshot(e.name, True):
+            raise QuireError("That file is no longer on the device.")
+        try:
+            with open(dest, "wb") as out:
+                self._read(file_id, e.size, out, lambda _: None)
+        except COMError as x:
+            raise _friendly(x, self.name) from x
 
     def thumbnail(self, name, data):
         """2024 models are reported to hide the folder this needs, so failure is normal."""

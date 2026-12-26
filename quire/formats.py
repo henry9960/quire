@@ -118,6 +118,15 @@ def guess_from_name(stem: str, title_first: bool = False) -> Meta:
     stem = re.sub(r"\s*\[q[0-9a-f]{8}\]", "", stem)
     stem = re.sub(r"_[0-9A-Z]{32}$|_B[0-9A-Z]{9}$|-asin_.*$", "", stem)
     stem = " ".join(stem.replace("_", " ").split())
+    # 'Title (Author, Author) (site.org, site.com)', the way download sites name files
+    if site := re.search(r"\s*\((?:[\w-]+(?:\.[\w-]+)+(?:,\s*)?|z-?library(?:,\s*)?)+\)$", stem, re.I):
+        stem = stem[:site.start()]
+        by = re.search(r"\s*\(([^()]*[^()\d\s][^()]*)\)$", stem)
+        if by and by.start():
+            shown = re.sub(r",?\s*\betc\.?$", "", by[1])
+            each = [n.strip() for n in shown.split(",")]  # but in 'Quill, Ada' the comma turns one name round
+            names = each if all(" " in n for n in each) else split_authors(shown)
+            return Meta(title=stem[:by.start()], authors=[n.title() if n.islower() else n for n in names])
     parts = [p.strip() for p in re.split(r"\s+[-–—]\s+", stem) if p.strip()]
     if len(parts) == 3:
         s = re.match(r"^(.*?)[\s#\[]*(\d+(?:\.\d+)?)\]?$", parts[1].strip("[]"))
@@ -154,8 +163,6 @@ def _pdf(path: Path) -> Meta:
             m.title = (info.get("Title") or "").strip()
             m.authors = split_authors(info.get("Author") or "")
             m.tags = [t.strip() for t in re.split(r"[;,]", info.get("Keywords") or "") if t.strip()][:12]
-            date = re.match(r"D?:?(\d{4})(\d\d)?(\d\d)?", info.get("CreationDate") or "")
-            m.pubdate = clean_date("-".join(g for g in date.groups() if g)) if date else ""
             if len(doc):
                 page = doc[0]
                 w, h = page.get_size()

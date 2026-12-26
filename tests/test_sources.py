@@ -1,19 +1,23 @@
 """Finding free books, filling in blanks, and what an assistant may do."""
 import base64
 import gzip
+import email.utils
 import json
 import socket
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from helpers import epub
 
-from quire import mcp, online
+from quire import mcp, online, sources
 from quire.library import Library
 from quire.meta import Meta
-from quire.server import create_app
+from quire.server import create_app, site_of
 from quire.service import Service
 from quire.sources import BookSource, Found, Gutenberg, StandardEbooks, Web, _people
 from quire.util import QuireError
@@ -265,9 +269,6 @@ def test_an_assistant_can_do_no_more_than_that(service):
 
 
 def test_mcp_over_a_pipe(tmp_path):
-    import subprocess
-    import sys
-    from pathlib import Path
     asks = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}, {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_sources"}},
             {"jsonrpc": "2.0", "id": 4, "method": "nope"}]
@@ -275,8 +276,10 @@ def test_mcp_over_a_pipe(tmp_path):
     p = subprocess.run([sys.executable, str(script), "--no-start", "--library", str(tmp_path / "none")], cwd=tmp_path,
                        input="not json\n" + "\n".join(map(json.dumps, asks)) + "\n", capture_output=True, text=True, encoding="utf-8", timeout=30)
     got = [json.loads(x) for x in p.stdout.splitlines()]
+    assert got.pop(0)["error"]["code"] == -32700
+    got.sort(key=lambda g: g["id"])  # a tool may take its time, so the answers come as they are ready
     assert [g["id"] for g in got] == [1, 2, 3, 4], p.stderr
-    assert got[0]["result"]["protocolVersion"] == "2025-03-26" and len(got[1]["result"]["tools"]) == 7
+    assert got[0]["result"]["protocolVersion"] == "2025-03-26" and len(got[1]["result"]["tools"]) == 9
     assert got[2]["result"]["isError"] and "isn't open" in got[2]["result"]["content"][0]["text"] and got[3]["error"]["code"] == -32601
 
 
@@ -290,3 +293,183 @@ def test_web_routes(service, site):
     assert web.post("/api/get", headers=h, json={"key": key}).status_code == 202
     assert web.put("/api/settings/lookup", headers=h, json={"on": False}).json == {"on": False}
     assert web.get("/api/settings", headers=h).json["lookup"] is False
+
+
+def test_odd_messages_dont_end_the_mcp_server(tmp_path):
+    asks = [b"{oops", b"[" * 200_000, b"\xff\xfe", b"7", b"[]", b"", b'{"id":1,"method":"tools/call","params":[1]}', b'{"id":2,"method":["x"]}', b'{"id":3,"method":"tools/call","params":{"name":["x"]}}',
+            b'[{"id":4,"method":"ping"},{"method":"notifications/x"},{"id":5,"method":"ping"}]', b'{"id":6,"method":"ping"}']
+    p = subprocess.run([sys.executable, str(Path(__file__).parent.parent / "quire_mcp.py"), "--no-start", "--library", str(tmp_path)], input=b"\n".join(asks), capture_output=True, timeout=30)
+    got = [json.loads(x) for x in p.stdout.splitlines()]
+    (both,) = [g for g in got if isinstance(g, list)]  # a batch gets one answer
+    assert p.returncode == 0 and [g["id"] for g in both] == [4, 5]
+    codes = {(g["id"], g.get("error", {}).get("code")) for g in got if g is not both}
+    assert codes == {(None, -32700), (None, -32600), (1, -32602), (2, -32600), (3, -32602), (6, None)}
+
+
+def test_values_have_to_fit_the_schema(running, monkeypatch):
+    monkeypatch.setattr(running, "ask", lambda *_: 1 / 0)
+    for name, given, said in (("get_book", {"key": "k", "send_to_kindle": "false"}, "true or false"), ("send_to_kindle", {"book_ids": "12"}, "a list"), ("send_to_kindle", {"book_ids": []}, "1 to 50"),
+                              ("send_to_kindle", {"book_ids": [True]}, "whole number"), ("book_details", {"book_id": "abc"}, "whole number"), ("read_ahead", {"book_id": 1, "start": -1}, "0 or more")):
+        bad, text = call(running, name, **given)
+        assert bad and said in text, text
+    for t in mcp.TOOLS:
+        assert all(p.get("description") for p in t["inputSchema"]["properties"].values()), t["name"]
+
+
+def test_a_slow_answer_is_not_asked_for_twice(running, monkeypatch, capsys):
+    asked = []
+
+    def slow(method, path, data):
+        asked.append((method, path))
+        raise TimeoutError
+    monkeypatch.setattr(running, "_ask", slow)
+    bad, text = call(running, "get_book", key="k")
+    assert bad and "may still be doing this" in text and asked == [("POST", "/api/get")]
+    monkeypatch.setattr(running, "ask", lambda *_: {}["https://example.org/opds/private-key"])
+    bad, text = call(running, "list_sources")
+    said = capsys.readouterr()
+    assert bad and "private-key" not in text and "KeyError" in said.err and not said.out
+
+
+@pytest.fixture
+def shaky():
+    """A website that fails in the way its address says, as often as `left` says."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, dict(self.headers)))
+            how = self.path.strip("/")
+            if how == "session":
+                ok = "Cookie" not in self.headers
+                self.send_response(200 if ok else 401)
+            elif how == "away":
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{server.server_port}/fine")
+            elif how != "fine" and server.left:
+                server.left -= 1
+                if how == "drop":
+                    return self.connection.close()
+                if how in ("busy", "502"):
+                    self.send_response(429 if how == "busy" else 502)
+                    self.send_header("Retry-After", server.after)
+                else:
+                    self.send_response(200)
+                    self.send_header(*(("Content-Length", "99") if how == "short" else ("Transfer-Encoding", "chunked")))
+                    self.end_headers()
+                    self.wfile.write(b"3\r\nab")
+                    return self.connection.shutdown(2)
+            else:
+                self.send_response(200)
+            self.send_header("Set-Cookie", "session=old")
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"book")
+
+        def log_message(self, *a):
+            pass
+    seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    server.address, server.seen, server.left, server.after = f"http://127.0.0.1:{server.server_port}", seen, 1, ""
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("how", ["drop", "502", "short", "chunked"])
+def test_a_dropped_connection_is_tried_again(shaky, tmp_path, monkeypatch, how):
+    monkeypatch.setattr(Web, "pause", 0)
+    w = Web(shaky.address, 0)
+    assert w.read(f"{shaky.address}/{how}") == b"book"
+    shaky.left = 1
+    w.save(f"{shaky.address}/{how}", tmp_path / "b")
+    assert (tmp_path / "b").read_bytes() == b"book" and len(shaky.seen) == 4
+    shaky.left = 9
+    with pytest.raises(QuireError):
+        w.save(f"{shaky.address}/{how}", tmp_path / "b")
+    assert len(shaky.seen) == 6  # once more, and no more than that
+    monkeypatch.setenv("QUIRE_RETRIES", "0")
+    with pytest.raises(QuireError):
+        Web(shaky.address, 0).read(f"{shaky.address}/{how}")
+    assert len(shaky.seen) == 7
+
+
+def test_slowing_down_and_signing_in_again(shaky):
+    later = email.utils.formatdate(time.time() + 600, usegmt=True)
+    for after, least, most in (("5", 3, 5), (later, 590, 601), ("soon", 55, 60), ("999999", 3590, 3600)):
+        shaky.left, shaky.after, w = 1, after, Web(shaky.address, 0)
+        with pytest.raises(QuireError, match="busy"):
+            w.read(f"{shaky.address}/busy")
+        assert least <= w._rest - time.monotonic() <= most, after
+    w = Web(shaky.address, 0, ("me", "pw"))
+    w.read(f"{shaky.address}/fine")  # leaves a cookie, which the site then forgets
+    assert w.read(f"{shaky.address}/session") == b"book"
+    w = Web(shaky.address, 0)
+    w.read(f"{shaky.address}/fine")
+    with pytest.raises(QuireError, match="needs a sign-in"):
+        w.read(f"{shaky.address}/session")
+
+
+def test_a_full_disk_is_not_the_websites_fault(shaky, tmp_path):
+    with pytest.raises(QuireError, match="couldn't be saved on this computer"):
+        Web(shaky.address, 0).save(f"{shaky.address}/fine", tmp_path / "nowhere" / "b")
+
+
+def test_catalogues_from_a_file(shaky, tmp_path, monkeypatch, caplog):
+    file = tmp_path / "c.json"
+    monkeypatch.setenv("QUIRE_CATALOGUES", str(file))
+    file.write_text(json.dumps([{"name": "Mine", "address": f"{shaky.address}/opds", "headers": {"X-Api-Key": "hush"}}, {"address": "https://libgen.example/opds"}]))
+    (mine,) = sources._from_file()
+    assert mine.name == "Mine" and not mine.removable and mine.web.headers == {"X-Api-Key": "hush"}
+    mine.web.read(f"{shaky.address}/fine")
+    assert shaky.seen[-1][1]["X-Api-Key"] == "hush"
+    monkeypatch.setattr(sources, "_public", lambda a: True)
+    mine.web.read(f"{shaky.address}/away")
+    assert shaky.seen[-1][0] == "/fine" and "X-Api-Key" not in shaky.seen[-1][1]  # the key stays with its own site
+    file.write_text('[{"address": "https://example.org/opds", "headers": {"X-Api-Key": "hush\\r\\nHost: x"}}]')
+    assert not sources._from_file() and "hush" not in caplog.text
+    monkeypatch.setenv("QUIRE_TIMEOUT", "nonsense")
+    assert Web(shaky.address).timeout == 25
+
+
+def test_an_address_that_holds_a_key(service, site, running, monkeypatch):
+    service.finder.add("Mine", f"{site.address}/opds?apikey=hush123")
+    kept = json.dumps(service.lib.setting("catalogues"))
+    assert "hush123" not in kept and any("hush123" in v for v in Vault.kept.values())
+    assert "hush123" not in json.dumps(call(running, "list_sources")[1])
+    service.finder._made.clear()
+    assert service.finder.sources()[1].home.endswith("apikey=hush123")  # and it still works after a restart
+    with pytest.raises(QuireError, match="already"):
+        service.finder.add("Again", f"{site.address}/opds?apikey=hush123")
+    service.finder.remove(service.finder.sources()[1].id)
+    assert not any("hush123" in v for v in Vault.kept.values())
+    monkeypatch.setattr(sources, "_open_to_all", lambda host: True)
+    with pytest.raises(QuireError, match="https"):
+        service.finder.add("x", f"{site.address}/opds", "me", "pw")
+
+
+@pytest.mark.parametrize("address, shown", [
+    ("https://me:hush@Example.org:8443/opds/hush?key=hush#hush", "https://example.org:8443"),
+    ("https://:hush@example.org/opds", "https://example.org"),
+    ("http://hush@[2001:db8::1]:8080/opds", "http://[2001:db8::1]:8080"),
+    ("https://example.org:hush/opds", ""),
+    ("https://[hush/opds", ""),
+])
+def test_only_the_website_is_shown(service, address, shown):
+    assert site_of(address) == shown
+    with pytest.raises(QuireError):
+        service.finder.add("x", address)
+
+
+def test_only_the_website_is_shown_of_a_fair_address():
+    assert site_of("https://example.org?apikey=hush") == "https://example.org"
+
+
+def test_a_catalogue_whose_address_changes(shaky, monkeypatch):
+    """Another website's name can be public when it is checked, and lead to this computer when it is used."""
+    w = Web(shaky.address, 0)
+    assert w.read(f"{shaky.address}/fine") == b"book"  # the person's own choice may be on their own network
+    monkeypatch.setattr(Web, "allow", lambda self, url: None)
+    before = len(shaky.seen)
+    with pytest.raises(QuireError, match="private address"):
+        w.read(f"{shaky.address.replace('127.0.0.1', 'localhost')}/fine")
+    assert len(shaky.seen) == before

@@ -25,6 +25,14 @@ class QuireError(Exception):
     """An error whose message is written for the person using the app."""
 
 
+def from_env(name: str, normal: float, least: float, most: float) -> float:
+    """A number from an environment variable, kept within reason. Anything else counts as not set."""
+    try:
+        return min(most, max(least, float(os.environ[name])))
+    except (KeyError, ValueError):
+        return normal
+
+
 def safe_name(text: str, limit: int = 80, fallback: str = "Untitled") -> str:
     """Turn any text into one legal Windows/FAT32 path component."""
     text = unicodedata.normalize("NFC", text or "")

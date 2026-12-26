@@ -125,7 +125,7 @@ async function show(spine, where = {}) {
 
 // The letter that has this many letters and digits before it, counted as sidecar.py does.
 function letter(doc, before) {
-  const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, t => t.parentElement.closest('rt, rp') ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT);
   while (walk.nextNode()) {
     for (const m of walk.currentNode.data.matchAll(/[\p{L}\p{N}]/gu)) {
       if (before-- > 0) continue;

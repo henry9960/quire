@@ -239,6 +239,8 @@ def test_a_namesake_on_the_device_is_not_ours(lib, tmp_path):
     assert lib.match_book("The Complete Stories", ["Franz Kafka"]) == (None, False)
     assert lib.match_book("The Complete Stories", ["O'Connor, Flannery"]) == (i, True)
     assert lib.match_book("The Complete Stories", []) == (i, False)
+    lib._create(lib.meta(i))  # another translation
+    assert lib.match_book("The Complete Stories", ["O'Connor, Flannery"]) == (None, False)
 
 
 def test_undo_in_awkward_orders(lib, tmp_path):

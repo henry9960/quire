@@ -3,14 +3,21 @@
 Built in: Project Gutenberg and Standard Ebooks, whose books are out of copyright. People can add any OPDS catalogue they
 may download from, such as a library's or their own calibre server. OPDS is the feed format that describes its own search
 and downloads, so an address is all it takes.
+
+Environment variables: QUIRE_TIMEOUT (seconds to wait for a website, normally 25), QUIRE_RETRIES (after a dropped connection,
+normally 1), HTTPS_PROXY and HTTP_PROXY (as other programs use them), and QUIRE_CATALOGUES, a JSON file with more catalogues:
+[{"name": "Mine", "address": "https://example.org/opds", "headers": {"X-Api-Key": "..."}}]
 """
 from __future__ import annotations
 
 import base64
 import csv
+import email.utils
 import gzip
 import hashlib
+import http.client
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -24,11 +31,12 @@ import urllib.request
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from http.cookiejar import CookieJar
 from pathlib import Path
 
 from .epub import parse_html
-from .util import QuireError, fold, human_size, local, match_key, parse_xml, text_of
+from .util import QuireError, fold, from_env, human_size, local, match_key, parse_xml, text_of
 
 log = logging.getLogger("quire")
 AGENT = {"User-Agent": "Quire/0.1 (desktop ebook library)"}
@@ -57,14 +65,51 @@ class Found:
     where: str = field(default="", repr=False)  # the source's own handle for the download
 
 
+class Dropped(QuireError):
+    """A connection that broke off, which may well work the next time."""
+
+
+def _public(address: str) -> bool:
+    """Whether an address is out on the internet, also when it is an older one wrapped in a newer one."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    if ip.version == 6:
+        if ip in ipaddress.ip_network("64:ff9b::/96") or not int(ip) >> 32:
+            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+        elif ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.is_site_local:
+            return False
+    return ip.is_global and not ip.is_multicast
+
+
+def _passing(e: Exception) -> bool:
+    why = getattr(e, "reason", e)
+    return isinstance(why, (TimeoutError, ConnectionResetError, ConnectionAbortedError, http.client.HTTPException)) and not isinstance(why, http.client.InvalidURL)
+
+
+def _rest(after: str) -> float:
+    """How long a Retry-After asks to wait, which is given in seconds or as a date. A minute when it says nothing useful."""
+    try:
+        wait = float(after) if re.fullmatch(r"[0-9]{1,9}", after.strip()) else email.utils.parsedate_to_datetime(after).timestamp() - time.time()
+    except (ValueError, TypeError, OverflowError):
+        return 60
+    return min(max(wait, 1), 3600)
+
+
 class Web:
     """Requests for one source: spaced out, signed in once, and stopped for a while when the site says to slow down."""
 
-    def __init__(self, origin: str, gap: float = 1.0, login: tuple[str, str] | None = None):
-        self.origin, self.gap, self.login = origin, gap, login
+    pause = 1.0  # seconds before trying again
+    answer = http.client.HTTPResponse
+    own = "That catalogue pointed at a private address, so Quire didn't follow it."
+
+    def __init__(self, origin: str, gap: float = 1.0, login: tuple[str, str] | None = None, headers: dict[str, str] | None = None):
+        self.origin, self.gap, self.login, self.headers = origin, gap, login, headers or {}
+        self.timeout, self.retries = from_env("QUIRE_TIMEOUT", 25, 2, 600), int(from_env("QUIRE_RETRIES", 1, 0, 5))
+        self._cookies = CookieJar()  # only in memory, so a session ends with Quire
         self.home = urllib.parse.urlsplit(origin)
         self._next, self._rest, self._lock = 0.0, 0.0, threading.Lock()
-        self._opener = urllib.request.build_opener(_Follow(self), urllib.request.HTTPCookieProcessor(CookieJar()))
+        self._opener = urllib.request.build_opener(_Follow(self), urllib.request.HTTPCookieProcessor(self._cookies), _Http(self), _Https(self))
 
     def allow(self, url: str) -> None:
         """A catalogue may send Quire to another website, but not into the person's own network."""
@@ -77,20 +122,65 @@ class Web:
             return
         try:
             found = {a[4][0] for a in socket.getaddrinfo(parts.hostname, None)}
+        except UnicodeError as e:  # such as a name with nothing between two of its dots
+            raise QuireError("That isn't an address Quire can open. Check it.") from e
         except OSError as e:
             raise QuireError(f"{parts.hostname} couldn't be found. Check your internet connection.") from e
-        if not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found):
-            raise QuireError("That catalogue pointed at a private address, so Quire didn't follow it.")
+        if not all(map(_public, found)):
+            raise QuireError(self.own)
+
+    def reach(self, address, timeout=None, source_address=None):
+        """Connect, but only to a public address. A name may give another answer now than when it was checked."""
+        if address[0].lower() == self.home.hostname:  # the person's own choice, which may be on their own network
+            return socket.create_connection(address, timeout)
+        problem: OSError = OSError("no address")
+        for family, kind, proto, _, where in socket.getaddrinfo(*address, 0, socket.SOCK_STREAM):
+            if not _public(where[0]):
+                raise QuireError(self.own)
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.settimeout(timeout)
+                sock.connect(where)
+                return sock
+            except OSError as e:
+                sock.close()
+                problem = e
+        raise problem
+
+    def connection(self, kind, *args, **more):
+        c = kind(*args, **more)
+        c.response_class, c._create_connection = self.answer, self.reach
+        return c
 
     def request(self, url: str) -> urllib.request.Request:
         self.allow(url)
         r = urllib.request.Request(url, headers=AGENT)
         parts = urllib.parse.urlsplit(url)
-        if self.login and (parts.scheme, parts.netloc) == (self.home.scheme, self.home.netloc):
-            r.add_unredirected_header("Authorization", "Basic " + base64.b64encode(":".join(self.login).encode()).decode())
+        if (parts.scheme, parts.netloc) == (self.home.scheme, self.home.netloc):  # secrets go to nobody else
+            for name, value in self.headers.items():
+                r.add_unredirected_header(name, value)
+            if self.login:
+                r.add_unredirected_header("Authorization", "Basic " + base64.b64encode(":".join(self.login).encode()).decode())
         return r
 
-    def open(self, url: str, timeout: float = 25):
+    def open(self, url: str, timeout: float | None = None):
+        left, fresh = self.retries, False
+        while True:
+            try:
+                return self._open(url, timeout or self.timeout)
+            except Dropped:
+                if not left:
+                    raise
+                left -= 1
+                time.sleep(self.pause)
+            except QuireError as e:
+                # The site may have forgotten the session that its cookie stands for. Signing in afresh settles it.
+                if fresh or not self.login or getattr(e.__cause__, "code", 0) not in (401, 403) or not len(self._cookies):
+                    raise
+                self._cookies.clear()
+                fresh = True
+
+    def _open(self, url: str, timeout: float):
         request = self.request(url)
         with self._lock:
             now = time.monotonic()
@@ -105,43 +195,89 @@ class Web:
         except urllib.error.HTTPError as e:
             e.close()
             if e.code in (429, 503):
-                after = e.headers.get("Retry-After") or ""
-                self._rest = time.monotonic() + (min(int(after), 3600) if after.isdigit() else 60)
+                self._rest = time.monotonic() + _rest(e.headers.get("Retry-After") or "")
                 raise QuireError(f"{self.home.hostname} is busy or your limit there is used up. Try again later.") from e
             if e.code in (401, 403):
                 raise QuireError(f"{self.home.hostname} needs a sign-in, or refused the one it was given.") from e
-            raise QuireError(f"{self.home.hostname} answered with an error ({e.code}).") from e
+            raise (Dropped if e.code in (500, 502, 504) else QuireError)(f"{self.home.hostname} answered with an error ({e.code}).") from e
         except QuireError:
             raise
-        except (OSError, ValueError) as e:
-            raise QuireError(f"{self.home.hostname} couldn't be reached. Check your internet connection.") from e
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise (Dropped if _passing(e) else QuireError)(f"{self.home.hostname} couldn't be reached. Check your internet connection.") from e
+
+    def _again(self, work):
+        """Do this, and once more from the start if the connection drops half-way."""
+        for left in range(self.retries, -1, -1):
+            try:
+                return work()
+            except Dropped as e:
+                if not left or getattr(e.__cause__, "code", 0) or "couldn't be reached" in str(e):  # open() has tried those again
+                    raise
+                time.sleep(self.pause)
+
+    def _dropped(self) -> Dropped:
+        return Dropped(f"The connection to {self.home.hostname} dropped. Try again.")
 
     def read(self, url: str, limit: int = 20_000_000) -> bytes:
+        return self._again(lambda: self._read(url, limit))
+
+    def _read(self, url: str, limit: int) -> bytes:
         with self.open(url) as r:
             try:
                 data = r.read(limit + 1)
-            except OSError as e:
-                raise QuireError(f"The connection to {self.home.hostname} dropped. Try again.") from e
+            except (OSError, http.client.HTTPException) as e:
+                raise self._dropped() from e
+            if len(data) <= limit and r.length:  # it promised more than it sent
+                raise self._dropped()
         if len(data) > limit:
             raise QuireError(f"{self.home.hostname} sent more than Quire expected, so it was ignored.")
         return data
 
     def save(self, url: str, dest: Path, progress=lambda f: None) -> None:
-        with self.open(url, 60) as r, open(dest, "wb") as out:
-            size, done = int(r.headers.get("Content-Length") or 0), 0
+        self._again(lambda: self._save(url, dest, progress))
+
+    def _save(self, url: str, dest: Path, progress) -> None:
+        with self.open(url, max(60, self.timeout)) as r:
+            size, done = r.length or 0, 0
             if size > MAX_BOOK:
                 raise QuireError(f"That file is {human_size(size)}, which is too large.")
             try:
-                while chunk := r.read(1 << 16):
-                    out.write(chunk)
-                    done += len(chunk)
-                    if done > MAX_BOOK:
-                        raise QuireError("That file is too large.")
-                    progress(min(1.0, done / size) if size else 0)
+                with open(dest, "wb") as out:
+                    while True:
+                        try:
+                            chunk = r.read(1 << 16)
+                        except (OSError, http.client.HTTPException) as e:
+                            raise self._dropped() from e
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        if done > MAX_BOOK:
+                            raise QuireError("That file is too large.")
+                        progress(min(1.0, done / size) if size else 0)
             except OSError as e:
-                raise QuireError(f"The connection to {self.home.hostname} dropped. Try again.") from e
+                raise QuireError(f"The download couldn't be saved on this computer ({e.strerror or type(e).__name__}).") from e
         if size and done != size:
-            raise QuireError("The download was cut short. Try again.")
+            raise Dropped("The download was cut short. Try again.")
+
+
+class _Http(urllib.request.HTTPHandler):
+    def __init__(self, web: Web):
+        super().__init__()
+        self.web = web
+
+    def http_open(self, req):
+        # Through a proxy, the connection is to the proxy, which may well be on this network.
+        return super().http_open(req) if req.has_proxy() else self.do_open(partial(self.web.connection, http.client.HTTPConnection), req)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    def __init__(self, web: Web):
+        super().__init__()
+        self.web = web
+
+    def https_open(self, req):
+        return super().https_open(req) if req._tunnel_host else self.do_open(partial(self.web.connection, http.client.HTTPSConnection), req, context=self._context)
 
 
 class _Follow(urllib.request.HTTPRedirectHandler):
@@ -282,9 +418,10 @@ class Opds(BookSource):
 
     removable = True
 
-    def __init__(self, id: str, name: str, address: str, login: tuple[str, str] | None = None, web: Web | None = None):
+    def __init__(self, id: str, name: str, address: str, login: tuple[str, str] | None = None, web: Web | None = None,
+                 headers: dict[str, str] | None = None):
         self.id, self.name, self.home = id, name, address
-        self.web = web or Web(address, 1.0, login)
+        self.web = web or Web(address, 1.0, login, headers)
         self._search = ""
 
     def _feed(self, url: str):
@@ -345,12 +482,57 @@ class Opds(BookSource):
         self.web.save(book.where, dest, progress)
 
 
+def _address(text: str) -> urllib.parse.SplitResult:
+    """A catalogue's address, if Quire can use it."""
+    try:
+        parts = urllib.parse.urlsplit(text)
+        sound = parts.scheme in ("http", "https") and parts.hostname and "@" not in parts.netloc and parts.port != 0
+    except ValueError:  # a port that isn't a number, or half an IPv6 address
+        sound = False
+    if not sound:
+        raise QuireError("Enter the address of the catalogue, such as https://example.org/opds.")
+    if UNLICENSED.search(parts.hostname):
+        raise QuireError("Quire doesn't download from that site.")
+    return parts
+
+
+def _holds_key(parts: urllib.parse.SplitResult) -> bool:
+    """Some servers, such as Kavita, put a private key in the address itself."""
+    return bool(re.search(r"(?i)key|token|auth|pass|secret", parts.query) or re.search(r"(?=[\w-]*\d)[\w-]{16,}", f"{parts.path}?{parts.query}"))
+
+
+def _open_to_all(host: str) -> bool:
+    """Whether this host is out on the internet, not on this computer or the person's own network."""
+    try:
+        return any(_public(a[4][0]) for a in socket.getaddrinfo(host, None))
+    except OSError:
+        return True
+
+
+def _from_file() -> list[Opds]:
+    """The catalogues in the file that QUIRE_CATALOGUES names."""
+    file, out = os.environ.get("QUIRE_CATALOGUES"), []
+    if not file:
+        return out
+    try:
+        for one in json.loads(Path(file).read_text(encoding="utf-8")):
+            address, headers = one["address"], {str(k): str(v) for k, v in (one.get("headers") or {}).items()}
+            host = _address(address).hostname
+            if any(not re.fullmatch(r"[\w-]+", k) or k.lower() in ("host", "user-agent", "content-length") or re.search(r"[\r\n]", v) for k, v in headers.items()):
+                raise ValueError
+            out.append(Opds("file-" + hashlib.sha256(address.encode()).hexdigest()[:10], str(one.get("name") or host)[:60], address, headers=headers))
+            out[-1].removable = False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, QuireError) as e:
+        log.warning("the file in QUIRE_CATALOGUES can't be used from entry %d on (%s)", len(out) + 1, type(e).__name__)  # it may hold keys
+    return out
+
+
 class Finder:
     """All the sources, searched together. One that fails is reported and the rest still answer."""
 
     def __init__(self, folder: Path, setting, save_setting, vault, built_in: list[BookSource] | None = None):
         self._setting, self._save, self._vault = setting, save_setting, vault
-        self._built_in = [Gutenberg(folder), StandardEbooks()] if built_in is None else built_in
+        self._built_in = [Gutenberg(folder), StandardEbooks(), *_from_file()] if built_in is None else built_in
         self._made: dict[str, Opds] = {}
         self._results: OrderedDict[str, Found] = OrderedDict()
         self._lock = threading.Lock()
@@ -360,7 +542,8 @@ class Finder:
         for s in self._setting("catalogues", []):
             if s["id"] not in self._made:
                 password = self._vault.load(f"Quire/catalogue/{s['id']}") if s.get("user") else None
-                self._made[s["id"]] = Opds(s["id"], s["name"], s["address"], (s["user"], password or "") if s.get("user") else None)
+                address = s.get("hidden") and self._vault.load(f"Quire/address/{s['id']}") or s["address"]
+                self._made[s["id"]] = Opds(s["id"], s["name"], address, (s["user"], password or "") if s.get("user") else None)
             out.append(self._made[s["id"]])
         return out
 
@@ -368,26 +551,29 @@ class Finder:
         address, name, user = address.strip(), " ".join(name.split())[:60], user.strip()
         if "://" not in address:
             address = "https://" + address
-        parts = urllib.parse.urlsplit(address)
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
-            raise QuireError("Enter the address of the catalogue, such as https://example.org/opds.")
-        if UNLICENSED.search(parts.hostname):
-            raise QuireError("Quire doesn't download from that site.")
+        parts, hidden = _address(address), _holds_key(_address(address))
+        if user and parts.scheme == "http" and _open_to_all(parts.hostname):
+            raise QuireError("That address would send your password where others can read it. Use one that starts with https.")
         have = self._setting("catalogues", [])
-        if any(s["address"].casefold() == address.casefold() for s in have):
-            raise QuireError("That catalogue is already in the list.")
         ident = "opds-" + hashlib.sha256(address.encode()).hexdigest()[:10]
+        if any(s["id"] == ident or s["address"].casefold() == address.casefold() for s in have):
+            raise QuireError("That catalogue is already in the list.")
         source = Opds(ident, name or parts.hostname, address, (user, password) if user else None)
         source.template()  # proves that it answers and can be searched
         if user:
             self._vault.save(user, password, f"Quire/catalogue/{ident}")
+        if hidden:  # it's as good as a password, and the catalogue of books gets copied to other places
+            self._vault.save("Quire", address, f"Quire/address/{ident}")
         self._made[ident] = source
-        self._save("catalogues", [*have, {"id": ident, "name": source.name, "address": address, "user": user}])
+        self._save("catalogues", [*have, {"id": ident, "name": source.name, "address": f"{parts.scheme}://{parts.netloc}" if hidden else address,
+                                          "user": user, "hidden": hidden}])
 
     def remove(self, ident: str) -> None:
         have = self._setting("catalogues", [])
         if any(s["id"] == ident and s.get("user") for s in have):
             self._vault.forget(f"Quire/catalogue/{ident}")
+        if any(s["id"] == ident and s.get("hidden") for s in have):
+            self._vault.forget(f"Quire/address/{ident}")
         self._made.pop(ident, None)
         self._save("catalogues", [s for s in have if s["id"] != ident])
 

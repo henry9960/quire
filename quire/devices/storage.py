@@ -11,7 +11,8 @@ from pathlib import Path
 
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size, within
-from .base import CLIPPINGS, LISTED, PROFILES, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, Progress, same_book, settle_name
+from .base import (CLIPPINGS, LISTED, PROFILES, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, Progress, is_screenshot, same_book, settle_name,
+                   sidecar_names)
 
 SKIP_DIRS = {"system", ".kobo", ".adobe-digital-editions", "system volume information", "$recycle.bin", ".trashes",
              ".fseventsd", "fonts", "audible", "screenshots", ".quire"}
@@ -143,6 +144,69 @@ class StorageDevice(Device):
                 return [], b""
             with open(path, "rb") as f:
                 return found, f.read(HEAD)
+        except OSError as e:
+            raise self._gone(e) from e
+
+    def sidecars(self, file):
+        path = self._path(file.id)
+        root, out = path.with_suffix(".sdr"), {}
+        try:
+            if self.profile != "kindle" or not root.is_dir():
+                return {}
+            for folder, dirs, names in os.walk(root):
+                inside = Path(folder).relative_to(root)
+                dirs[:] = [d for d in dirs if len(inside.parts) + 2 <= SIDECAR_DEPTH and within(root, Path(folder, d))]
+                for name in names:
+                    if Path(folder, name).stat().st_size <= SIDECAR_LIMIT:
+                        out[(inside / name).as_posix()] = Path(folder, name).read_bytes()
+        except OSError as e:
+            raise self._gone(e) from e
+        if not self._here():  # pulled out part way: half the records would look like all of them
+            raise QuireError(f"{self.name} was disconnected.")
+        return out
+
+    def put_sidecars(self, file, files):
+        if self.profile != "kindle":
+            return super().put_sidecars(file, files)
+        path, names = self._path(file.id), sidecar_names(files)
+        root = path.with_suffix(".sdr")
+        try:
+            for name, parts in names.items():
+                dest = root.joinpath(*parts)
+                if not within(path.parent, root) or not within(root, dest):
+                    raise QuireError("Those reading records would land outside the book's own folder.")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(f".{dest.name}.part")
+                try:
+                    with open(tmp, "wb") as f:
+                        f.write(files[name])
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, dest)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        except OSError as e:
+            raise self._gone(e) from e
+
+    def screenshots(self):
+        out = []
+        for folder in (self.root / "screenshots", self.root) if self.profile == "kindle" else ():
+            try:
+                for path in folder.iterdir() if folder.is_dir() else ():
+                    if is_screenshot(path.name, folder != self.root) and path.is_file():
+                        st = path.stat()
+                        out.append((path.relative_to(self.root).as_posix(), path.name, st.st_size,
+                                    datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+            except OSError as e:
+                raise self._gone(e) from e
+        return out
+
+    def fetch_screenshot(self, file_id, dest):
+        path = self.root / file_id
+        if path.parent not in (self.root, self.root / "screenshots") or not is_screenshot(path.name, path.parent != self.root):
+            raise QuireError("That file isn't a screenshot.")
+        try:
+            copy(path, dest, path.stat().st_size, lambda _: None)
         except OSError as e:
             raise self._gone(e) from e
 

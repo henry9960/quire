@@ -1,0 +1,2 @@
+.teach-list { display: grid; gap: 10px; max-height: 40vh; overflow-y: auto; }
+.teach-later { border-top: 1px solid var(--line); padding-top: 14px; }

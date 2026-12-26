@@ -1,0 +1,7 @@
+.reclist-one { border-top: 1px solid var(--line); padding: 14px 0; max-width: 80ch; }
+.reclist-one > header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.reclist-one > header > div:first-child { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.reclist-one h3 { margin: 0; } .reclist-one .quote { max-width: none; }
+.reclist-one .quote .link { font-size: 12px; padding: 0; white-space: normal; text-align: left; }
+.reclist-one summary { cursor: pointer; margin-top: 8px; }
+.reclist-lists { margin-top: 26px; } .reclist-lists > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }

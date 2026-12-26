@@ -1,0 +1,6 @@
+.sealed { display: grid; gap: 8px; margin: 16px 0; }
+.sealed h3 { font-size: 14px; font-weight: 600; }
+.sealed-note .quote { margin-top: 0; color: var(--text-2); }
+.sealed-text { margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.55; }
+.sealed-say { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.sealed-say .quote { margin: 0; user-select: text; }

@@ -78,6 +78,30 @@ def split_heading(line: str) -> tuple[str, str]:
     return (m.group(1), m.group(2)) if m else (line, "")
 
 
+def _range(c: dict) -> tuple[int, int]:
+    """The first and last location, or page, of a highlight or note."""
+    found = [int(n) for n in re.findall(r"\d+", c["location"] or c["page"] or "")]
+    if len(found) > 1 and len(str(found[1])) < len(str(found[0])):  # "1201-3" means 1201 to 1203
+        found[1] = int(str(found[0])[:-len(str(found[1]))] + str(found[1]))
+    return (found[0], found[-1]) if found else (0, 0)
+
+
+def paired(rows: list[dict]) -> list[dict]:
+    """Highlights of one book in order, each with the note written on it as "note" ("" without one).
+    The Kindle files a note separately, at the last location of what was highlighted. A note on its own has text ""."""
+    marks = [{**c, "note": "", "note_id": None, "at": _range(c)} for c in rows if c["kind"] == "highlight" and c["text"]]
+    for n in (c for c in rows if c["kind"] == "note" and c["text"]):
+        at = _range(n)[0]
+        fits = [m for m in marks if m["at"][0] <= at <= m["at"][1]] if at else []
+        # The latest version of a note is the one that counts, because the Kindle adds edited notes again.
+        best = min(fits, key=lambda m: (abs(m["at"][1] - at), m["at"][1] - m["at"][0]), default=None)
+        if best:
+            best.update(note=n["text"], note_id=n["id"])
+        else:
+            marks.append({**n, "text": "", "note": n["text"], "note_id": n["id"], "at": _range(n)})
+    return sorted(marks, key=lambda m: m["at"])
+
+
 def to_markdown(items: list[dict]) -> str:
     """Highlights grouped by book, as Markdown."""
     out, current = [], None
