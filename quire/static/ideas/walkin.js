@@ -1,4 +1,4 @@
-import { api, coverOf, fail, h, icon, plural } from '../ui.js';
+import { api, fail, h, icon, plural } from '../ui.js';
 import { addIcon, app, idea } from '../ideas.js';
 
 addIcon('walkin-up', '<path d="M6 14l6-6 6 6"/>');
@@ -47,8 +47,8 @@ function fill(box, { shelves, books }) {
       ? h('button', { class: 'link', onclick: () => app.filter('category', String(s.id)) }, `See all ${plural(s.total, 'book')} in ${s.name}`)
       : h('button', { 'data-spot': 'more', onclick: () => { room += 120; load(box).catch(fail); } }, `Show more of ${plural(s.total, 'book')}`));
     return h('section', { class: 'walkin-shelf', 'aria-label': s.name }, at === null && head(box, s, tops),
-      s.folders.length || cards.length ? h('div', { class: 'grid' }, s.folders.map(f => folder(box, f, s.folders, known)),
-        cards.length > 0 && h('div', { class: 'walkin-books', role: 'listbox', 'aria-label': `Books in ${s.name}`, 'aria-multiselectable': 'true' }, cards))
+      s.folders.length || cards.length ? [s.folders.length > 0 && h('div', { class: 'tiles' }, s.folders.map(f => folder(box, f, s.folders))),
+        cards.length > 0 && h('div', { class: 'grid', role: 'listbox', 'aria-label': `Books in ${s.name}`, 'aria-multiselectable': 'true' }, cards)]
         : h('p', { class: 'hint' }, 'Nothing here yet. Drag books onto the name, or open it and paste a link to an article.'),
       more && h('p', { class: 'walkin-more' }, more));
   }));
@@ -56,16 +56,13 @@ function fill(box, { shelves, books }) {
 
 function head(box, s, tops) {
   if (s.id === null) return h('header', { class: 'walkin-head walkin-loose' }, h('h3', {}, s.name), h('span', { class: 'hint' }, plural(s.total, 'book')));
-  return moves(box, app.takesBooks(h('header', { class: `walkin-head ${s.colour}` }, h('h3', {}, h('button', { class: 'plain', onclick: () => app.filter('category', String(s.id)) }, icon('folder'), s.name)),
+  return moves(box, app.takesBooks(h('header', { class: `walkin-head ${s.colour}` }, h('h3', {}, h('button', { class: 'plain', onclick: () => app.filter('category', String(s.id)) }, icon('files'), s.name)),
     h('span', { class: 'hint' }, plural(s.count, 'book')), arrows(box, s, tops, 'up', 'down')), () => app.shelve(s, [...app.S.picked])), s, tops);
 }
 
-function folder(box, f, all, known) {
-  const covers = f.covers.map(id => known.get(id)).filter(Boolean).map(b => h('span', {}, coverOf(b)));
-  return moves(box, app.takesBooks(h('div', { class: `walkin-folder ${f.colour}` },
-    h('button', { class: 'walkin-open', 'aria-label': `${f.name}, ${plural(f.count, 'book')}`, onclick: () => app.filter('category', String(f.id)) },
-      h('span', { class: 'walkin-peep', 'aria-hidden': 'true' }, covers, h('i')), h('b', {}, f.name), h('span', { class: 'hint' }, plural(f.count, 'book'))),
-    arrows(box, f, all, 'left', 'right')), () => app.shelve(f, [...app.S.picked])), f, all);
+function folder(box, f, all) {
+  const c = app.category(f.id);
+  return c ? moves(box, app.tileOf(c, arrows(box, f, all, 'left', 'right')), f, all) : '';
 }
 
 // -- the person's own order --------------------------------------------------------------

@@ -213,6 +213,15 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         lib.shelve(c, id_list(d), d.get("into") is not False)
         return jsonify(ok=True)
 
+    @app.put("/api/tags/category")
+    def place_tags():
+        d = body()
+        names = d.get("tags")
+        if not isinstance(names, list) or len(names) > 5000 or not all(isinstance(n, str) and n for n in names):
+            raise QuireError("The request wasn't understood.")
+        lib.place_tags(names, d.get("category"))
+        return jsonify(ok=True)
+
     @app.post("/api/trash/restore")
     def restore():
         tokens = body().get("tokens")

@@ -13,7 +13,7 @@ with *Quit Quire* in Settings or by closing the console window. `--no-usb` leave
 
 ## From your computer to your Kindle in one step
 
-Press **Upload and send** and choose files, or drag them onto the window and drop them on **Add and send**. Quire adds
+Press **Upload and send**, at the bottom of the sidebar, and choose files, or drag them onto the window and drop them on **Add and send**. Quire adds
 them to the library, converts them if the Kindle needs it, and sends them. They go to the Kindle that's plugged in, or
 to your Kindle's email address if you've set one up in Settings. With neither, Quire asks, and sends by itself as soon
 as a Kindle is plugged in.
@@ -53,12 +53,18 @@ It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen
 Press the plus beside *Categories* to make one. They can go inside each other, have colours, and take books dragged
 onto them. A book can be in several. Deleting a category never deletes books.
 
+Tags live inside categories. Drag a tag onto one, or tick it in *Edit*, and every book with that tag shows up there. Tags without a
+category are under *Other tags*.
+
+**Filter**, above your books, narrows them by reading status, format or rating.
+
 ## Design options
 
 *Design options*, at the bottom of the sidebar, has a switch for everything beyond the basics, with a line saying what it is like
 turned off. Some have a *Set up* button. Those marked "Not yet tried on a real Kindle" start off. Turn one on, send one
 book, and see how it looks before using it for the rest.
 
+- **Looks:** a darker Quire, frosted panels, glass folders, folders that zip shut when you've finished them, highlights on paper.
 - **Covers and shelves:** covers with page edges and a ribbon at your place, drawn jackets, shelves for categories, *Not for now*.
 - **While you read:** notes on who's who, questions asked in the margin, reminders, good places to stop, audio for a walk, scenes from your highlights.
 - **Finding and choosing:** search inside every book, a blind tasting, a reading list from your own books, translations side by side.

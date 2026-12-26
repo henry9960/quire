@@ -1,4 +1,4 @@
-import { first } from './ideas.js';
+import { first, on } from './ideas.js';
 // Small building blocks. Book data only ever reaches the page as text, never as HTML.
 export function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -104,16 +104,16 @@ export function dialog(title, body, { save = 'Save', onsave, left, cancel = 'Can
 
 export const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', { class: 'hint' }, hint));
 
-// Tints from the palette for books without a cover: [fill, line, text].
-const CLOTH = [['#172a42', '#23406a', '#a9d0ff'], ['#1e2f24', '#2b4a35', '#a4dfb8'], ['#33291a', '#4d3c1f', '#efd09a'], ['#3a2220', '#5a302b', '#f6b8ac'], ['#303030', '#444', '#d6d6d6']];
+// Tints from the palette for books without a cover: [fill, text].
+const CLOTH = [['#1b3452', '#a9d0ff'], ['#24402e', '#a4dfb8'], ['#43351f', '#efd09a'], ['#4d2c28', '#f6b8ac'], ['#3a3a3a', '#d6d6d6']];
 export function coverOf(book, large) {
   if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: 'lazy', draggable: 'false' });
   const drawn = first('cover', book, large);
   if (drawn) return drawn;
   let n = 0;
   for (const c of book.title) n = (n * 31 + c.codePointAt(0)) >>> 0;
-  const [background, borderColor, color] = CLOTH[n % CLOTH.length];
-  return h('div', { class: 'cloth', style: { background, borderColor, color } }, h('span', {}, book.title.slice(0, 90)), h('i', {}, (book.authors[0] || '').slice(0, 50)));
+  const [background, color] = CLOTH[n % CLOTH.length];
+  return h('div', { class: 'cloth', style: { background, color } }, h('span', {}, book.title.slice(0, 90)), h('i', {}, (book.authors[0] || '').slice(0, 50)));
 }
 
 // Descriptions often arrive as HTML. Parsing in an inert document and keeping the text runs nothing.
@@ -124,3 +124,6 @@ export function plain(html) {
   doc.querySelectorAll('script,style').forEach(e => e.remove());
   return doc.body.textContent.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*\n\s*/g, '\n\n').trim();
 }
+
+// An author's initial in a circle, always the same colour for the same name.
+export const face = name => on('faces') && name && h('span', { class: `face f${[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 7) % 6}`, 'aria-hidden': 'true' }, [...name.trim()][0].toUpperCase());

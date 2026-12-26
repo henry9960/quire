@@ -24,7 +24,7 @@ idea('jackets', {
     if (b.x?.jackets) drawn.set(b.id, b.x.jackets);
     const by = b.authors[0] || '', n = hash(b.title + by), [paper, ink, line] = INKS[n % INKS.length];
     const small = b.title.length > 45 || b.title.split(/[\s-]+/).some(w => w.length > 9); // long words would be cut in two
-    return h('div', { class: `cloth jackets${small ? ' jackets-small' : ''}`, style: { background: paper, borderColor: line, color: ink, '--line': line } },
+    return h('div', { class: `cloth jackets${small ? ' jackets-small' : ''}`, style: { background: paper, color: ink, '--line': line } },
       h('span', { dir: 'auto' }, b.title), lines(drawn.get(b.id) || [], n % 3 === 0), h('i', { dir: 'auto' }, by));
   },
 });

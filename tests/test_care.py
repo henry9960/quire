@@ -16,6 +16,7 @@ from helpers import png
 from quire import booktext
 from quire.epub import Epub, parse_html
 from quire.ideas import _copies, _reflow, _scan, typo
+from quire.ideas._spelling import Speller
 
 WHO = "Marit Oskar Ferris Anna Tobias Hedda Pell Ines Jonah Solveig".split()
 THING = "lantern kettle ledger oar compass anchor violin mirror ladder saddle candle parcel barrel bucket hammer basket trunk spade".split()
@@ -230,6 +231,41 @@ def test_compare_with_a_pdf(bench):
     pdf = write_pdf(bench.tmp / "a.pdf", paged([x for n, lines in prose(1) for x in [n, *lines]]))
     r = bench.ask("post", f"/api/ideas/compare/{book}/file", **upload(pdf))["report"]
     assert r["relation"] == "same" and r["verdict"]["better"] == "a" and "Kindle's screen" in r["verdict"]["text"] and not r["b"]["errors"]["count"]
+
+
+WORDS = set("""a the and of to in you if we is it that manager managers customer performance bring brings brought smoothness invaluable customers talent people they
+    good man goodman her his own top at on i or""".split())
+
+
+def unstuck(*lines, real=lambda w: w.casefold() in WORDS):
+    book = "the manager and the people of the customer bring talent to a good performance if they own that and you top it in her or his"
+    page = _reflow.Page(1, 600, 800, segs=[_reflow.Seg(0, 1, i, 10, [[0, t]]) for i, t in enumerate([book] * 150 + list(lines))])
+    _scan.unstick([page], real)
+    assert all(s.text == book for s in page.segs[:150])
+    return [s.text for s in page.segs[150:]]
+
+
+def test_words_read_as_one():
+    assert unstuck("x ofthe managersand, Ifyou bringthetalent. x") == ["x of the managers and, If you bring the talent. x"]
+    assert unstuck("x andinvaluable ofsmoothness x") == ["x and invaluable of smoothness x"]  # rare words stay whole
+    assert unstuck("x the man ager x", "x good man x") == ["x the manager x", "x good man x"]
+    assert unstuck("x litde x chmb x", real=lambda w: w in WORDS | {"little", "climb"}) == ["x little x climb x"]
+    assert unstuck("x manager,and people.They x") == ["x manager, and people. They x"]
+
+
+def test_words_that_are_left_alone():
+    for line in ("x Goodhis Peopleson OFTHE x", "x zyxthe thezyx x", "x see www.people.good or a.people@customer.good x", "x goodman x"):
+        assert unstuck(line) == [line]
+    assert unstuck("x the perfor-", "ofthe x ofthe x") == ["x the perfor-", "ofthe x of the x"]  # half of a broken word at a line's start
+    page = _reflow.Page(1, 600, 800, segs=[_reflow.Seg(0, 1, 0, 10, [[0, "ofthe manager"]])])
+    assert _scan.unstick([page], lambda w: w in WORDS) == 0 and page.segs[0].text == "ofthe manager"  # too short to know its words by
+
+
+def test_windows_knows_its_words():
+    with Speller() as real:
+        if real is None:
+            pytest.skip("no English spell checker here")
+        assert real("the") and real("colour") and real("color") and not real("ofthe") and not real("managerand")
 
 
 def test_scanning_errors_and_ordinary_words():

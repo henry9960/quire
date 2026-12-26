@@ -11,6 +11,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 WORD = re.compile(r"[^\W\d_]{2,}")
 NOISE = re.compile("[^\\w\\s.,;:'\"()\\[\\]/&%$!?\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u25cf\u25ba\u25c4\u00a9\u00ae\u00a7-]"
                    r"|[a-z][A-Z]{2}|\w[!?;:%$]\w|[^\w\s]{4}")
+SMALL = set("a i an am as at be by do go he if in is it me my no of on or so to up us we".split())
+OPENERS = SMALL | set("the this that these those then there they when what where which who why how you your and but for from his her she not one our was were with all each some most many".split())
 CELL = 12  # points: how finely a page is searched for drawings
 NARROW, WIDE = set("ijltfrI1.,;:!'|()[]-\u2019\u2018"), set("mwMW\u2014@%\u2026")
 
@@ -157,6 +159,64 @@ def sense(pages: list) -> dict[int, float]:
         return dict.fromkeys(words, 1.0)  # too short to know its words by
     on = Counter(w for found in words.values() for w in set(found))
     return {n: sum(on[w] > 1 for w in found) / max(1, len(found)) for n, found in words.items()}
+
+
+def unstick(pages: list, real) -> int:
+    """Part the words that were read as one ("ofthe") and mend those that were read as two ("man agers"), and correct two slips that scanners make. Only what isn't a word
+    changes, and only into words that are, and that the book uses elsewhere. `real` says what is a word. Returns how many changed."""
+    letters, changed = re.compile(r"[^\W\d_]+"), 0
+    known = Counter(w.casefold() for p in pages for s in p.segs for w in letters.findall(s.text))
+    if sum(known.values()) < 3000 or not {"the", "and", "of", "to"} <= {w for w, _ in known.most_common(12)}:
+        return 0  # too short to know its words by, or not in English
+
+    def fits(part: str, least: int) -> bool:
+        return (part in SMALL and known[part] >= least or len(part) > 4 or len(part) > 2 and known[part] >= least) and real(part)
+
+    def parted(word: str, edge: bool) -> str:
+        low = word.casefold()
+        if len(low) < 4 or word[1:] != low[1:] or real(word) or real(low):
+            return word
+        for seen, printed in ("d", "tl"), ("h", "li"):  # "litde" for little, "chmb" for climb
+            for m in re.finditer(seen, word):
+                right = word[:m.start()] + printed + word[m.end():]
+                if len(right) > 4 and m.start() and real(right):
+                    return right
+        least = max(8 if edge else 3, 2 * known[low])  # a line's first and last word may be half of a broken one
+        best = {0: (0, 0, ())}  # end of a part: (parts, minus the rarest one's count, where it was cut)
+        for z in range(1, len(low) + 1):
+            for a in range(max(0, z - 18), z):
+                part = low[a:z]
+                if a in best and (part != "i" or word[a:z] == "I") and (a or word[0] == low[0] or part in OPENERS) and fits(part, least):
+                    n, rare, cuts = best[a]
+                    best[z] = min(best.get(z, (9,)), (n + 1, max(rare, -known[part]) if n else -known[part], (*cuts, z)))
+        n, _, cuts = best.get(len(low), (9, 0, ()))
+        return " ".join(word[a:z] for a, z in zip((0, *cuts), cuts)) if n <= 6 else word
+
+    def mended(m) -> str:
+        whole = m[1] + m[2]
+        return m[1] if known[whole.casefold()] and not (real(m[1]) and real(m[2])) and real(whole) else m[0]
+
+    def spaced(m) -> str:
+        return f"{m[1]}{m[2]} {m[3]}" if known[m[3].casefold()] > 1 and real(m[1]) and real(m[3]) else m[0]
+
+    for p in pages:
+        broken = False  # whether the line before ended within a word
+        for seg in p.segs:
+            last = len(seg.runs) - 1
+            for k, run in enumerate(seg.runs):
+                def part(m, k=k):
+                    first, final = k == 0 and not m.start(), k == last and m.end() >= len(m.string.rstrip())
+                    if first and broken or m.string[m.end():].rstrip() == "-":
+                        return m[0]
+                    return parted(m[0], first or final)
+                text = re.sub(r"\b([^\W\d_]{2,}) (?=([^\W\d_A-Z]{2,})\b)", mended, run[1])
+                text = letters.sub(part, text)
+                text = re.sub(r"(?<![\w.@/])([a-z]{2,})([.?!;:,])([A-Za-z][a-z]+)\b(?![.@/])", spaced, text)
+                changed += text != run[1]
+                run[1] = text
+            tail = re.search(r"([^\W\d_]+)(-?)$", seg.text.rstrip())
+            broken = bool(tail and (tail[2] or not real(tail[1])))
+    return changed
 
 
 def garbled(lines: list) -> bool:

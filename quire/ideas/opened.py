@@ -11,7 +11,7 @@ SLACK = 2     # minutes by which the Kindle's clock may be off, and the least ti
 
 
 class Opened(Idea):
-    key, group = "opened", GROUPS[3]
+    key, group = "opened", GROUPS[4]
     label = "Did it open?"
     what = "Ask about a new book that your Kindle calls finished within minutes, because it may have opened as a blank page."
     off = "Off: a book that opened blank is marked as finished."

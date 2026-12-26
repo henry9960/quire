@@ -439,6 +439,7 @@ def test_a_library_from_before_the_switches(bench):
     bench.sync()
     bench.s.close()
     db = sqlite3.connect(bench.lib.private / "library.db")
+    db.execute("DROP VIEW filed")
     db.execute("DROP TRIGGER passages_gone")
     db.execute("DROP TABLE passages_text")
     for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():

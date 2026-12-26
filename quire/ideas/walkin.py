@@ -16,7 +16,6 @@ class WalkIn(Idea):
     label = "Walk-in categories"
     what = "All books becomes a shelf for each category, with folders for the categories inside it, in an order you choose."
     off = "Off: All books is one long grid, and categories are only in the sidebar."
-    default = True
 
     def routes(self):
         return [("GET", "/shelves", self.shelves), ("PUT", "/order", self.order)]
@@ -31,28 +30,20 @@ class WalkIn(Idea):
         for c in cats:
             under.setdefault(c["parent"], []).append(c)
         order = SORTS.get(a.get("sort", ""), SORTS["added"]).format(d="DESC" if a.get("desc") == "1" else "ASC")
-        rank, covered = {}, set()
-        for n, (book, cover) in enumerate(self.lib.db.execute(f"SELECT b.id, b.cover FROM books b ORDER BY {order}")):
-            rank[book] = n
-            if cover:
-                covered.add(book)
+        rank = {r[0]: n for n, r in enumerate(self.lib.db.execute(f"SELECT b.id FROM books b ORDER BY {order}"))}
         books: dict[int, list] = {c["id"]: [] for c in cats}
-        for c, book in self.lib.db.execute("SELECT category, book FROM shelved"):
+        for c, book in self.lib.db.execute("SELECT category, book FROM filed"):
             if c in books and book in rank:
                 books[c].append(book)
         for held in books.values():
             held.sort(key=rank.get)
 
-        def below(c) -> set:
-            return set(books[c["id"]]).union(*(below(x) for x in under.get(c["id"], [])))
-
         def named(c) -> dict:
             return {k: c[k] for k in ("id", "name", "colour", "parent", "count")}
 
         def shelf(c, size) -> dict:
-            folders = [{**named(x), "covers": sorted(below(x), key=lambda b: (b not in covered, rank[b]))[:PEEP]} for x in under.get(c["id"], [])]
             held = books[c["id"]]
-            return {**named(c), "folders": folders, "books": held[:size], "total": len(held)}
+            return {**named(c), "folders": [named(x) for x in under.get(c["id"], [])], "books": held[:size], "total": len(held)}
         if inside is None:
             shelves = [shelf(c, SHELF) for c in under.get(None, [])]
             filed = set().union(*books.values())
@@ -61,7 +52,7 @@ class WalkIn(Idea):
                 shelves.append({"id": None, "name": "Not in a category", "folders": [], "books": loose[:room], "total": len(loose)})
         else:
             shelves = [shelf(c, room) for c in cats if c["id"] == inside]
-        wanted = {b for s in shelves for b in (*s["books"], *(x for f in s["folders"] for x in f["covers"]))}
+        wanted = {b for s in shelves for b in s["books"]}
         return {"shelves": shelves, "books": self.service.ideas.extras(self.lib.rows(wanted))}
 
     def order(self):

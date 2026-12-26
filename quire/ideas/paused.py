@@ -8,7 +8,7 @@ from . import Idea
 class Paused(Idea):
     key, group = "paused", "Covers and shelves"
     label = "Not for now"
-    what = "Put a book down without calling it finished. It keeps your place and waits in its own list."
+    what = "Put a book down without calling it finished. It keeps your place and waits under Filter."
     off = "Off: a book you've started stays under Reading."
     default = True
 
@@ -31,5 +31,5 @@ class Paused(Idea):
                 continue
             done = (place["percent"] or 0) >= FINISHED
             self.lib.update(book_id, {"status": "read" if done else "reading"})
-            sync.say(f"You finished {book['title']}, so it's now under Finished." if done else
+            sync.say(f"You finished {book['title']}, so it's marked as finished." if done else
                      f"You picked up {book['title']} again, so it's back under Reading.")

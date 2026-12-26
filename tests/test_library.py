@@ -399,3 +399,47 @@ def test_categories(tmp_path):
     lib.shelve(deep, [a], into=False)
     lib.delete_category(work)
     assert [(c["name"], c["depth"], c["count"]) for c in lib.categories()] == [("Essays", 0, 1)] and lib.search()["total"] == 2
+
+
+def test_tags_inside_categories(tmp_path):
+    lib = Library(tmp_path / "lib")
+    a, b, c = (lib.add_file(epub(tmp_path / f"{t}.epub", title=t, chapters=n))["book"] for n, t in ((1, "One"), (2, "Two"), (3, "Three")))
+    lib.update(a, {"tags": ["Sea", "Old"]})
+    lib.update(b, {"tags": ["sea"]})
+    lib.update(c, {"tags": []})
+    work = lib.save_category(None, "Work", "blue", None)
+    deep = lib.save_category(None, "Deep", "red", work)
+    lib.shelve(deep, [a, c])
+    lib.place_tags(["SEA"], deep)
+    assert [(x["name"], x["count"]) for x in lib.categories()] == [("Work", 3), ("Deep", 3)]  # each book once
+    assert {t["name"].lower(): t["category"] for t in lib.facets()["tags"]} == {"sea": deep, "old": None}
+    assert lib.search(f"category:{work}")["total"] == 3 and lib.search("category:deep")["total"] == 3 and lib.search("-category:deep")["total"] == 0
+    lib.update(b, {"tags": []})
+    top = lib.categories()[0]
+    assert top["count"] == 2 and {x["id"] for x in top["books"]} == {a, c} and top["latest"] and top["by"]
+    lib.place_tags(["sea", "old"], work)  # a tag is in one place at a time
+    assert {t["category"] for t in lib.facets()["tags"]} == {work}
+    lib.save_category(deep, "Deep", "red", None)
+    lib.place_tags(["Old"], deep)
+    lib.save_category(deep, "Deep", "red", work)
+    lib.delete_category(deep)  # what is inside moves up
+    assert {t["category"] for t in lib.facets()["tags"]} == {work} and lib.categories()[0]["count"] == 1
+    lib.delete_category(work)
+    assert {t["category"] for t in lib.facets()["tags"]} == {None} and lib.search()["total"] == 3
+    with pytest.raises(QuireError):
+        lib.place_tags(["Sea"], 99)
+
+
+def test_a_folder_knows_what_is_finished_and_what_is_loved(tmp_path):
+    lib = Library(tmp_path / "lib")
+    a, b = (lib.add_file(epub(tmp_path / f"{t}.epub", title=t, chapters=n))["book"] for n, t in ((1, "One"), (2, "Two")))
+    work = lib.save_category(None, "Work", "blue", None)
+    lib.shelve(work, [a, b])
+    lib.set_cover(a, png())
+    lib.update(a, {"status": "read"})
+    row = lib.categories()[0]
+    assert (row["count"], row["read"], row["best"]) == (2, 1, None)
+    lib.update(a, {"rating": 5})
+    lib.update(b, {"status": "read"})
+    row = lib.categories()[0]
+    assert row["read"] == 2 and row["best"]["id"] == a

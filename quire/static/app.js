@@ -1,7 +1,8 @@
-import { api, coverOf, dialog, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
-import { app, first, gather, learn, on, options, view as ideaView } from './ideas.js';
+import { app, first, gather, learn, on, options, tell, view as ideaView } from './ideas.js';
 import { closeOptions, optionsOpen, toggleOptions } from './options.js';
+import { folderTile, newFolderTile, travel } from './folders.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -17,19 +18,21 @@ try {
   for (const m of options.modules) document.head.append(h('link', { rel: 'stylesheet', href: `/static/ideas/${m}.css` }));
   const loaded = await Promise.allSettled(options.modules.map(m => import(`./ideas/${m}.js`)));
   for (const r of loaded) if (r.status === 'rejected') console.error(r.reason);
+  tell();
 } catch (e) { console.error(e); }
 for (const k of ['sort', 'desc', 'layout', 'cover']) if (typeof prefs.view[k] === typeof S[k]) S[k] = prefs.view[k];
-const remember = () => { prefs.view = { sort: S.sort, desc: S.desc, layout: S.layout, cover: S.cover }; savePrefs(); };
+const unfolded = new Set(prefs.view.unfolded || ['tags']); // categories open in the sidebar, 'tags' for the tags in none, 'folders' when the big folders are put away
+const remember = () => { prefs.view = { sort: S.sort, desc: S.desc, layout: S.layout, cover: S.cover, unfolded: [...unfolded].slice(-60) }; savePrefs(); };
 const quoted = v => `"${v.replaceAll('"', '""')}"`;
 // One series is read in its own order, whatever the chosen sort.
 const inSeries = () => S.filters.length === 1 && S.filters[0].field === 'series' && !S.text;
-const query = () => [S.text, ...S.filters.map(f => f.field === 'raw' ? f.value : `${f.field}:${quoted(f.value)}`)].join(' ').trim();
+const query = () => [S.text, ...S.filters.map(f => f.field === 'raw' ? f.value : f.field === 'rating' ? `rating:${f.value}` : `${f.field}:${quoted(f.value)}`)].join(' ').trim();
 const STATUS = { '': 'Not started', reading: 'Reading', read: 'Finished', paused: 'Not for now' };
 // "Not for now" can be chosen while its switch is on, and stays on a book that already has it.
 const statuses = now => Object.entries(STATUS).filter(([v]) => v !== 'paused' || now === 'paused' || on('paused'));
 
 // -- loading ----------------------------------------------------------------------
-async function reload({ keep = false } = {}) {
+async function reload({ keep = false } = {}) { // resolves when the page is drawn
   const mine = ++S.load, top = content.scrollTop;
   const page = (offset, limit) => api(`/api/books?${new URLSearchParams({ q: query(), sort: inSeries() ? 'series' : S.sort, desc: !inSeries() && S.desc ? 1 : 0, offset, limit })}`);
   const want = keep ? Math.max(100, S.books.length) : 100;
@@ -94,50 +97,110 @@ content.addEventListener('scroll', () => { if (content.scrollTop + content.clien
 // -- sections --------------------------------------------------------------------------
 let typing;
 const openGroups = new Set(['Authors']);
+const has = (k, v) => S.view === 'library' && S.filters.some(x => x.field === k && x.value === v);
+const item = (label, n, current, go, pic) => h('button', { class: 'nav', 'aria-current': current ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); clearTimeout(typing); S.text = ''; $('#search input').value = ''; go(); } }, typeof pic === 'string' ? icon(pic) : pic, h('span', {}, label), n !== undefined && h('span', { class: 'n' }, n.toLocaleString()));
+// A list hanging from the row above it. With many rows there is a box to find one.
+function tree(rows, label, make) {
+  const list = h('div', { class: 'tree' });
+  const fill = text => { const found = rows.filter(r => r.name.toLowerCase().includes(text.toLowerCase())); list.replaceChildren(...found.slice(0, 300).map(make),
+    found.length > 300 ? h('p', { class: 'hint more' }, `${(found.length - 300).toLocaleString()} more. Type above to find them.`) : ''); };
+  fill('');
+  return [rows.length > 15 && h('input', { placeholder: `Find in ${label.toLowerCase()}`, 'aria-label': `Find in ${label.toLowerCase()}`, oninput: e => fill(e.target.value) }), list];
+}
 function drawSections() {
   const f = S.facets;
   if (!f) return;
-  const has = (k, v) => S.view === 'library' && S.filters.some(x => x.field === k && x.value === v);
-  const item = (label, n, current, go, pic) => h('button', { class: 'nav', 'aria-current': current ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); clearTimeout(typing); S.text = ''; $('#search input').value = ''; go(); } }, pic && icon(pic), h('span', {}, label), n !== undefined && h('span', { class: 'n' }, n.toLocaleString()));
-  const group = (label, key, rows) => {
-    if (!rows.length) return null;
-    const list = h('div', { class: 'tree' });
-    const fill = text => { const found = rows.filter(r => r.name.toLowerCase().includes(text.toLowerCase())); list.replaceChildren(...found.slice(0, 300)
-      .map(r => item(key === 'format' ? r.name.toUpperCase() : r.name, r.count, has(key, r.name), () => filter(key, r.name))), found.length > 300 ? h('p', { class: 'hint more' }, `${(found.length - 300).toLocaleString()} more. Type above to find them.`) : ''); };
-    fill('');
-    return h('details', { open: openGroups.has(label), ontoggle: e => openGroups[e.target.open ? 'add' : 'delete'](label) }, h('summary', {}, label),
-      rows.length > 15 && h('input', { placeholder: `Find in ${label.toLowerCase()}`, 'aria-label': `Find in ${label.toLowerCase()}`, oninput: e => fill(e.target.value) }), list);
-  };
+  const group = (label, key, rows) => rows.length ? h('details', { open: openGroups.has(label), ontoggle: e => openGroups[e.target.open ? 'add' : 'delete'](label) }, h('summary', {}, label),
+    tree(rows, label, r => item(key === 'format' ? r.name.toUpperCase() : r.name, r.count, has(key, r.name), () => filter(key, r.name), key === 'author' && face(r.name)))) : null;
   // What the switches add: lists of books go with the others, pages of their own under Tools.
   const extra = gather('nav'), tools = extra.filter(x => !x.lists), own = x => item(x.label, x.n, x.current ?? S.view === x.view, x.go || (() => go(x.view)), x.icon);
   const scroll = $('#sections').scrollTop;
   $('#sections').replaceChildren(...[
-    item('All books', f.total, S.view === 'library' && !S.filters.length, () => { S.filters = []; go('library'); }, 'books'),
+    item('All books', f.total, S.view === 'library' && !S.filters.length, () => home(), 'books'),
     item('Reading', f.status.reading || 0, has('status', 'reading'), () => filter('status', 'reading'), 'open'),
-    item('Not started', f.status[''] || 0, has('status', 'unread'), () => filter('status', 'unread'), 'circle'),
-    item('Finished', f.status.read || 0, has('status', 'read'), () => filter('status', 'read'), 'done'),
     ...extra.filter(x => x.lists).map(own),
     item('Highlights', f.clippings, S.view === 'highlights', () => go('highlights'), 'mark'),
     item('Find free books', undefined, S.view === 'find', () => go('find'), 'search'),
+    h('button', { class: 'nav soon', disabled: true, title: 'Write your own stories with Quire. Coming soon.' }, icon('spark'), h('span', {}, 'Generate'), h('span', { class: 'pill' }, 'Soon')),
     tools.length > 0 && h('div', { class: 'group' }, h('div', { class: 'label' }, 'Tools'), tools.map(own)),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
-      f.categories.map(c => {
-        const el = item(c.name, c.count, has('category', String(c.id)), () => filter('category', String(c.id)), 'folder');
-        el.classList.add('cat', c.colour); el.style.setProperty('--depth', c.depth);
-        return takesBooks(el, () => shelve(c, [...S.picked]));
-      })),
+      f.categories.filter(c => c.parent === null).map(branch), looseTags()),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'link', onclick: linksDialog }, S.links.length ? 'Edit' : 'Add')),
       S.links.map(l => h('a', { class: 'nav', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, icon('link'), h('span', {}, l.name)))),
-    group('Authors', 'author', f.authors), group('Series', 'series', f.series), group('Tags', 'tag', f.tags), group('Formats', 'format', f.formats),
+    group('Authors', 'author', f.authors), group('Series', 'series', f.series), group('Formats', 'format', f.formats),
   ].filter(Boolean));
   $('#sections').scrollTop = scroll;
-  drawWhere();
+  drawWhere(); drawFilters();
+}
+// A row that unfolds. The arrow only shows or hides what is inside; the name opens it on the page.
+function unfolding(key, row, kids, label) {
+  const inner = h('div', { class: 'inner', inert: !unfolded.has(key) }, kids), twist = h('button', { class: 'twist', 'aria-label': `Show what is in ${label}`, 'aria-expanded': String(unfolded.has(key)) }, icon('chevron'));
+  const box = h('div', { class: 'branch' }, h('div', { class: 'stem' }, twist, row), h('div', { class: 'fold' }, inner));
+  twist.addEventListener('click', () => { const open = !unfolded.has(key); unfolded[open ? 'add' : 'delete'](key); twist.setAttribute('aria-expanded', String(open)); inner.inert = !open; remember(); });
+  return box;
+}
+const tagsIn = id => S.facets.tags.filter(t => t.category === id);
+const tagRow = t => {
+  const el = item(t.name, t.count, has('tag', t.name), () => filter('tag', t.name));
+  el.draggable = true;
+  el.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-quire-tag', t.name); e.dataTransfer.effectAllowed = 'move'; });
+  return el;
+};
+function branch(c) {
+  const row = item(c.name, c.count, has('category', String(c.id)), () => enter(c), 'files'), below = S.facets.categories.filter(x => x.parent === c.id), tags = tagsIn(c.id);
+  row.classList.add('cat', c.colour);
+  takesTags(takesBooks(row, () => shelve(c, [...S.picked])), c.id);
+  if (!below.length && !tags.length) return h('div', { class: 'branch' }, h('div', { class: 'stem' }, row));
+  return unfolding(c.id, row, [below.length > 0 && h('div', { class: 'tree' }, below.map(branch)), tags.length > 0 && tree(tags, `the tags of ${c.name}`, tagRow)], c.name);
+}
+function looseTags() {
+  const tags = tagsIn(null);
+  if (!tags.length) return null;
+  const row = h('button', { class: 'nav loose', onclick: e => e.currentTarget.previousSibling.click() }, icon('tag'), h('span', {}, S.facets.categories.length ? 'Other tags' : 'Tags'), h('span', { class: 'n' }, tags.length.toLocaleString()));
+  return unfolding('tags', takesTags(row, null), tree(tags, 'tags', tagRow), 'the tags');
+}
+// Lets a tag be dragged from the sidebar into a category, or back among the others.
+function takesTags(el, to) {
+  const ours = e => e.dataTransfer.types.includes('application/x-quire-tag');
+  el.addEventListener('dragover', e => { if (ours(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('over'); } });
+  el.addEventListener('dragleave', () => el.classList.remove('over'));
+  el.addEventListener('drop', e => { el.classList.remove('over'); if (ours(e)) { e.preventDefault(); placeTags([e.dataTransfer.getData('application/x-quire-tag')], to); } });
+  return el;
+}
+async function placeTags(tags, to) {
+  try { await api('/api/tags/category', { method: 'PUT', json: { tags, category: to } }); if (to !== null) { unfolded.add(to); remember(); } await reload({ keep: true }); } catch (e) { fail(e); }
 }
 
+// Into a category and back out, with its books flying between the folder and the page.
+const enter = c => travel(c.id, c.books.map(b => b.id), () => filter('category', String(c.id))).catch(fail);
+function home() {
+  const from = S.view === 'library' && S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value), back = () => { S.filters = []; return go('library'); };
+  return from ? travel(from.id, from.books.map(b => b.id), back).catch(fail) : back();
+}
+function pathTo(c) { const up = c.parent !== null && category(c.parent); return up ? [...pathTo(up), up] : []; }
+
 function drawWhere() {
-  const d = S.devices.find(x => x.id === S.device), one = S.filters.length === 1 && S.filters[0];
+  const d = S.devices.find(x => x.id === S.device), one = S.filters.length === 1 && S.filters[0], c = S.view === 'library' && one?.field === 'category' && category(one.value);
   const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'find' ? 'Find free books' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : 'All books';
-  $('#where').replaceChildren(name, S.view === 'library' && S.facets ? h('small', {}, S.total.toLocaleString()) : '');
+  const step = (text, run) => [h('button', { class: 'crumb', onclick: run }, text), icon('chevron')];
+  $('#where').replaceChildren(...[c && [step('All books', home), pathTo(c).map(x => step(x.name, () => enter(x)))].flat(3), h('span', {}, name), S.view === 'library' && S.facets && h('small', {}, S.total.toLocaleString())].flat().filter(Boolean));
+}
+
+// -- filters ------------------------------------------------------------------------------------
+const FILTERS = ['status', 'format', 'rating'];
+function drawFilters() {
+  const f = S.facets, chosen = S.filters.filter(x => FILTERS.includes(x.field)), badge = $('#filter .n');
+  badge.hidden = !chosen.length; badge.textContent = chosen.length;
+  const set = (field, value) => { const was = has(field, value); S.filters = S.filters.filter(x => x.field !== field); if (!was) S.filters.push({ field, value }); S.picked.clear(); closeDetail(); drawChips(); reload().catch(fail); };
+  const row = (label, field, all) => all.length > 0 && h('fieldset', {}, h('legend', {}, label), h('div', { class: 'row-of' }, all.map(([v, t, n]) => h('button', { type: 'button', class: 'choice', 'aria-pressed': String(has(field, v)), onclick: () => set(field, v) }, t, n !== undefined && h('span', { class: 'n' }, n.toLocaleString())))));
+  const focus = $('#filters').contains(document.activeElement) ? [...$('#filters').querySelectorAll('button')].indexOf(document.activeElement) : -1;
+  $('#filters').replaceChildren(...[
+    row('Reading', 'status', statuses().map(([v, t]) => [v || 'unread', t, f.status[v] || 0])),
+    row('Format', 'format', f.formats.map(x => [x.name, x.name.toUpperCase(), x.count])),
+    row('Rating', 'rating', [['>=3', '3 and up'], ['>=4', '4 and up'], ['5', '5 stars']]),
+    chosen.length > 0 && h('footer', {}, h('button', { type: 'button', class: 'link', onclick: () => { S.filters = S.filters.filter(x => !chosen.includes(x)); drawChips(); reload().catch(fail); } }, 'Clear filters')),
+  ].filter(Boolean));
+  if (focus >= 0) $('#filters').querySelectorAll('button')[focus]?.focus();
 }
 
 function linksDialog() {
@@ -181,22 +244,29 @@ function categoryDialog(c, then) {
   const parent = h('select', {}, h('option', { value: '' }, 'Nothing'), all.filter(x => !inside.has(x)).map(x => h('option', { value: x.id, selected: x.id === (c ? c.parent : here) }, `${'\u2003'.repeat(x.depth)}${x.name}`)));
   const now = c?.colour || COLOURS[all.length % COLOURS.length];
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' }, COLOURS.map(k => h('label', { class: k, title: k }, h('input', { type: 'radio', name: 'colour', value: k, checked: k === now, 'aria-label': k }), h('i'))));
-  const el = dialog(c ? 'Edit category' : 'New category', [field('Name', name), h('div', { class: 'field' }, h('span', {}, 'Colour'), swatches), all.length > inside.size && field('Inside', parent)], {
+  const tags = S.facets.tags.map(t => ({ ...t, box: h('input', { type: 'checkbox', checked: !!c && t.category === c.id }) }));
+  const tagPicker = tags.length > 0 && h('div', { class: 'field' }, h('span', {}, 'Tags inside'), tags.length > 15 && h('input', { placeholder: 'Find a tag', 'aria-label': 'Find a tag', oninput: e => { for (const t of tags) t.box.parentElement.hidden = !t.name.toLowerCase().includes(e.target.value.toLowerCase()); } }),
+    h('div', { class: 'tagpick' }, tags.map(t => h('label', { title: t.category && t.category !== c?.id ? `Now in ${category(t.category)?.name}` : null }, t.box, h('span', {}, t.name, h('i', {}, t.count))))), h('small', { class: 'hint' }, 'Books with these tags show up in this category by themselves.'));
+  const el = dialog(c ? 'Edit category' : 'New category', [field('Name', name), h('div', { class: 'field' }, h('span', {}, 'Colour'), swatches), all.length > inside.size && field('Inside', parent), tagPicker], {
     save: c ? 'Save category' : 'Create category',
-    left: c && h('button', { type: 'button', class: 'danger', onclick: () => dialog(`Delete \u201c${c.name}\u201d?`, h('p', {}, 'Its books stay in your library. Categories inside it move up a level.'), { save: 'Delete category', onsave: async () => { await api(`/api/categories/${c.id}`, { method: 'DELETE' }); el.close(); S.filters = []; go('library'); } }) }, 'Delete category'),
+    left: c && h('button', { type: 'button', class: 'danger', onclick: () => dialog(`Delete \u201c${c.name}\u201d?`, h('p', {}, 'Its books stay in your library. The categories and tags inside it move up a level.'), { save: 'Delete category', onsave: async () => { await api(`/api/categories/${c.id}`, { method: 'DELETE' }); el.close(); S.filters = []; go('library'); } }) }, 'Delete category'),
     onsave: async () => {
       const { id } = await api(`/api/categories${c ? `/${c.id}` : ''}`, { method: c ? 'PUT' : 'POST', json: { name: name.value, colour: swatches.querySelector(':checked').value, parent: +parent.value || null } });
+      const put = tags.filter(t => t.box.checked && t.category !== id).map(t => t.name), out = tags.filter(t => !t.box.checked && t.category === id).map(t => t.name);
+      if (put.length) await api('/api/tags/category', { method: 'PUT', json: { tags: put, category: id } });
+      if (out.length) await api('/api/tags/category', { method: 'PUT', json: { tags: out, category: null } });
+      if (put.length) { unfolded.add(id); remember(); }
       if (then) await then(id);
       await reload({ keep: true }); drawChips();
     },
   });
 }
 // Which categories some books are in. For one book the ticks show where it is now.
-function categoriesDialog(ids, now) {
+function categoriesDialog(ids, now, tags = []) {
   const all = S.facets.categories;
   if (!all.length) return categoryDialog(null, id => api(`/api/categories/${id}/books`, { method: 'POST', json: { ids } }));
   const boxes = all.map(c => h('input', { type: 'checkbox', checked: !!now?.includes(c.id) }));
-  const el = dialog(now ? 'Categories' : `Add ${plural(ids.length, 'book')} to categories`, h('div', { class: 'pick' }, all.map((c, i) => h('label', { class: `folder ${c.colour}`, style: { '--depth': c.depth } }, boxes[i], icon('folder'), c.name))), {
+  const el = dialog(now ? 'Categories' : `Add ${plural(ids.length, 'book')} to categories`, h('div', { class: 'pick' }, all.map((c, i) => h('label', { class: `folder ${c.colour}`, style: { '--depth': c.depth } }, boxes[i], icon('files'), c.name, tagsIn(c.id).some(t => tags.includes(t.name)) && h('small', { class: 'hint' }, `Here through ${tagsIn(c.id).filter(t => tags.includes(t.name)).map(t => t.name).join(', ')}`)))), {
     save: now ? 'Save categories' : 'Add to categories', left: h('button', { type: 'button', onclick: () => { el.close(); categoryDialog(null, id => api(`/api/categories/${id}/books`, { method: 'POST', json: { ids } })); } }, 'New category'),
     onsave: async () => {
       for (const [i, c] of all.entries()) if (boxes[i].checked !== !!now?.includes(c.id)) await api(`/api/categories/${c.id}/books`, { method: 'POST', json: { ids, into: boxes[i].checked } });
@@ -207,34 +277,52 @@ function categoriesDialog(ids, now) {
 
 function filter(fieldName, value) {
   S.filters = [{ field: fieldName, value }];
-  go('library');
+  return go('library');
 }
 
 function go(view, device = null) {
   S.view = view; S.device = device; S.quotes = null; S.picked.clear(); S.filesPicked.clear();
   closeDetail(); drawActions(); drawSections(); drawDocks(); drawChips();
-  for (const s of ['#search', '#sort', '#layout', '#zoom']) $(s).hidden = view !== 'library';
+  for (const s of ['#search', '#filter', '#sort', '#layout', '#zoom']) $(s).hidden = view !== 'library' && !(s === '#search' && on('sidesearch'));
   drawWhere();
-  if (view === 'library') reload().catch(fail);
+  if (view === 'library') return reload().catch(fail);
   if (view === 'highlights') drawHighlights().catch(fail);
   if (view === 'find') { drawFind(); content.querySelector('.find input').focus(); }
   if (view === 'device') loadDevice().catch(fail);
   if (ideaView(view)) { content.replaceChildren(); ideaDraw(ideaView(view)); }
 }
 
-const chipName = f => f.field === 'category' ? category(f.value)?.name || 'Category' : f.field === 'status' ? { ...STATUS, unread: STATUS[''] }[f.value] : f.field === 'format' ? f.value.toUpperCase() : f.value;
+const chipName = f => f.field === 'category' ? category(f.value)?.name || 'Category' : f.field === 'status' ? { ...STATUS, unread: STATUS[''] }[f.value] : f.field === 'format' ? f.value.toUpperCase() : f.field === 'rating' ? { '>=3': '3 stars and up', '>=4': '4 stars and up', 5: '5 stars' }[f.value] : f.value;
 function drawChips() {
   const label = chipName;
-  $('#chips').replaceChildren(...(S.view !== 'library' ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
-  const c = S.view === 'library' && S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value);
-  if (c) $('#chips').append(...S.facets.categories.filter(x => x.parent === c.id).map(x => h('button', { class: `sub folder ${x.colour}`, onclick: () => filter('category', String(x.id)) }, icon('folder'), x.name)), h('button', { class: 'link', onclick: () => categoryDialog(c) }, 'Edit category'));
+  // A category on its own is named at the top of the page.
+  $('#chips').replaceChildren(...(S.view !== 'library' || (S.filters.length === 1 && S.filters[0].field === 'category') ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
 }
 
 // -- library --------------------------------------------------------------------------------
+// The folders above the books: every category in All books, and those inside the one that is open.
+const tileOf = (c, more) => {
+  const tile = folderTile(c, { tags: tagsIn(c.id), inside: S.facets.categories.filter(x => x.parent === c.id).length, open: () => enter(c), more });
+  return takesTags(takesBooks(tile, () => shelve(c, [...S.picked])), c.id);
+};
+function folders(short) { // short when something else draws the books and what is around them
+  const c = S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value);
+  if (S.text || (S.filters.length && !c) || !S.facets.total) return [];
+  const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null)), tags = c ? tagsIn(c.id) : [], away = !c && unfolded.has('folders');
+  const add = h('button', { onclick: () => categoryDialog() }, icon('plus'), 'New category');
+  const books = h('header', { class: 'band' }, h('h2', {}, 'Books'));
+  if (short && !c) return [];
+  if (c) return [h('header', { class: 'band' }, h('h2', { class: c.colour }, icon('files'), c.name), h('div', { class: 'row-of' }, h('button', { onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit'), add)),
+    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), !short && mine.length > 0 && [h('div', { class: 'tiles' }, mine.map(x => tileOf(x))), books]];
+  const show = h('button', { class: 'twist', 'aria-expanded': String(!away), 'aria-label': 'Show the category folders', onclick: () => { unfolded[away ? 'delete' : 'add']('folders'); remember(); drawLibrary(); } }, icon('chevron'));
+  return [h('header', { class: 'band' }, h('h2', {}, show, 'Categories'), mine.length > 0 && add), !away && h('div', { class: 'tiles' }, mine.length ? mine.map(x => tileOf(x)) : newFolderTile(() => categoryDialog())), books];
+}
 function drawLibrary() {
+  const inside = S.filters.length === 1 && S.filters[0].field === 'category' && !S.text;
   if (!S.books.length) {
     drawActions();
     const none = !S.facets.total;
+    if (inside && !none) return content.replaceChildren(...folders().flat().filter(Boolean), h('div', { class: 'empty' }, h('h2', {}, 'Nothing in here yet'), h('p', {}, 'Drag books or tags onto this category in the sidebar, or press Edit and tick the tags it should hold.')));
     content.replaceChildren(h('div', { class: 'empty' },
       h('h2', {}, none ? 'Your library is empty' : 'No books match'),
       h('p', {}, none ? 'Add EPUB, Kindle, PDF, comic, Word, FB2 or text files. Drag them onto this window, or choose them. Quire copies them, so your originals stay where they are.'
@@ -245,10 +333,11 @@ function drawLibrary() {
   }
   const banner = S.filters.length || S.text ? [] : gather('banner'), special = S.layout === 'grid' && first('library', S.books);
   S.special = !!special;
+  banner.push(...folders(!!special).flat().filter(Boolean));
   if (special) content.replaceChildren(...banner, special);
   else if (S.layout === 'grid') content.replaceChildren(...banner, h('div', { class: 'grid', role: 'listbox', 'aria-label': 'Books', 'aria-multiselectable': 'true' }, S.books.map(card)));
   else content.replaceChildren(...banner, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Select all', onchange: e => e.target.checked ? pickAll() : clearPick() })),
-    h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'Author'), h('th', { class: 'hide-s' }, 'Series'), h('th', { class: 'num wide' }, 'Formats'))), h('tbody', {}, S.books.map(row))));
+    h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'Author'), h('th', { class: 'hide-s' }, 'Series'), on('ledger') && h('th', { class: 'hide-s num' }, 'Added'), h('th', { class: 'num wide' }, 'Formats'))), h('tbody', {}, S.books.map(row))));
   rove();
   marks();
 }
@@ -259,7 +348,8 @@ function common(b) {
     'data-id': b.id, tabindex: -1, draggable: 'true',
     onclick: e => click(e, b), ondblclick: () => { clearTimeout(opener); S.opening = null; read(b.id); },
     onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (e.key === ' ') toggle(b.id); else { choose(b.id); openDetail(b.id).then(() => $('#detail .main-actions button')?.focus()).catch(fail); } } },
-    ondragstart: e => { if (!S.picked.has(b.id)) { closeDetail(); choose(b.id); } e.dataTransfer.setData('application/x-quire', '1'); e.dataTransfer.effectAllowed = 'copy'; },
+    ondragend: () => { if (S.lone) clearPick(); S.lone = false; },
+    ondragstart: e => { S.lone = !S.picked.has(b.id); if (S.lone) { closeDetail(); choose(b.id); } e.dataTransfer.setData('application/x-quire', '1'); e.dataTransfer.effectAllowed = 'copy'; },
   };
 }
 function card(b) {
@@ -270,7 +360,7 @@ function card(b) {
 function row(b) {
   return h('tr', { class: 'row', ...common(b) },
     h('td', {}, h('input', { type: 'checkbox', tabindex: -1, 'aria-label': `Select ${b.title}`, onclick: e => { e.stopPropagation(); toggle(b.id); } })),
-    h('td', { class: 't', title: b.title }, b.title), h('td', { class: 'hide-s' }, b.authors.join(', ')), h('td', { class: 'hide-s' }, seriesOf(b)), h('td', { class: 'num wide' }, b.formats.map(f => f.format.toUpperCase()).join(' ')));
+    h('td', { class: 't', title: b.title }, on('ledger') && icon('reader'), b.title), h('td', { class: 'hide-s' }, face(b.authors[0]), b.authors.join(', ')), h('td', { class: 'hide-s' }, seriesOf(b)), on('ledger') && h('td', { class: 'hide-s num' }, new Date(b.added).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })), h('td', { class: 'num wide' }, b.formats.map(f => f.format.toUpperCase()).join(' ')));
 }
 
 function click(e, b) {
@@ -359,7 +449,7 @@ async function openDetail(id) {
   box.replaceChildren(...[
     h('div', { class: 'top' }, 'Details', h('button', { class: 'icon', 'aria-label': 'Close details', onclick: () => clearPick() }, icon('close'))),
     h('div', { class: 'front' }, coverOf(b, true)), h('h2', {}, b.title),
-    h('p', { class: 'by' }, b.authors.length ? b.authors.flatMap((a, i) => [i ? ', ' : '', link(a, 'author')]) : 'Unknown author'),
+    h('p', { class: 'by' }, face(b.authors[0]), b.authors.length ? b.authors.flatMap((a, i) => [i ? ', ' : '', link(a, 'author')]) : 'Unknown author'),
     b.series && h('p', {}, link(seriesOf(b), 'series', b.series)),
     h('div', { class: 'stars', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5].map(n => h('button', { 'aria-label': plural(n, 'star'), 'aria-pressed': String(b.rating >= n), onclick: () => patch(id, { rating: b.rating === n ? 0 : n }) }, icon('star')))),
     h('div', { class: 'main-actions' }, locked ? h('p', { class: 'hint' }, 'This book is locked with DRM. It opens only in the app or on the device it was bought for.')
@@ -368,8 +458,8 @@ async function openDetail(id) {
     h('label', { class: 'field' }, h('span', {}, 'Reading status'), h('select', { onchange: e => patch(id, { status: e.target.value }) }, statuses(b.status).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
     b.kindle && h('p', { class: 'hint' }, onKindle(b.kindle)),
     ...gather('detail', b),
-    h('div', { class: 'tags' }, b.categories.map(category).filter(Boolean).map(c => h('button', { class: `folder ${c.colour}`, onclick: () => filter('category', String(c.id)) }, icon('folder'), c.name)),
-      h('button', { onclick: () => categoriesDialog([id], b.categories) }, b.categories.length ? 'Change' : 'Add to a category')),
+    h('div', { class: 'tags' }, b.categories.map(category).filter(Boolean).map(c => h('button', { class: `folder ${c.colour}`, onclick: () => filter('category', String(c.id)) }, icon('files'), c.name)),
+      h('button', { onclick: () => categoriesDialog([id], b.categories, b.tags) }, b.categories.length ? 'Change' : 'Add to a category')),
     about && h('p', { class: 'about' }, about),
     b.tags.length ? h('div', { class: 'tags' }, b.tags.map(t => h('button', { onclick: () => filter('tag', t) }, t))) : null,
     h('dl', {}, ...[['Published', [b.publisher, b.pubdate].filter(Boolean).join(', ')], ['Language', b.language], ...Object.entries(b.identifiers).map(([k, v]) => k === 'url' && /^https?:/.test(v) ? ['Web page', h('a', { href: v, target: '_blank', rel: 'noopener noreferrer' }, v.replace(/^https?:\/\/(www\.)?/, ''))] : [k.toUpperCase(), v]), ['Added', new Date(b.added).toLocaleDateString()]]
@@ -843,7 +933,7 @@ async function settingsDialog(send) {
 }
 
 // -- wiring ----------------------------------------------------------------------------------------------------------------
-$('#search input').addEventListener('input', e => { clearTimeout(typing); typing = setTimeout(() => { S.text = e.target.value; S.picked.clear(); drawActions(); reload().catch(fail); }, 180); });
+$('#search input').addEventListener('input', e => { clearTimeout(typing); typing = setTimeout(() => { S.text = e.target.value; S.picked.clear(); if (S.view !== 'library') { S.filters = []; return go('library'); } drawActions(); reload().catch(fail); }, 180); });
 $('#sort').value = `${S.sort}-${S.desc ? 1 : 0}`;
 $('#sort').addEventListener('change', e => { const [a, b] = e.target.value.split('-'); S.sort = a; S.desc = b === '1'; remember(); reload().catch(fail); });
 const drawLayout = () => { for (const b of $('#layout').children) b.setAttribute('aria-pressed', String(b.dataset.layout === S.layout)); };
@@ -864,6 +954,7 @@ addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;
   const inField = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox';
   if (e.key === 'Escape' && optionsOpen()) return closeOptions();
+  if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !$('#search').hidden) { e.preventDefault(); $('#side').classList.toggle('open', on('sidesearch')); $('#search input').select(); return; }
   if (e.key === '/' && !inField) { e.preventDefault(); $('#search input').focus(); }
   if (e.key === 'Escape') { if (inField) e.target.blur(); else { const inPanel = e.target.closest?.('#detail'); clearPick(); if (inPanel) refocus(); } }
   if (S.view !== 'library' || inField) return;
@@ -884,8 +975,8 @@ const zoneAt = e => e.target.closest?.('[data-zone], [data-device]');
 const light = zone => { for (const el of document.querySelectorAll('#drop .over, .dock.over')) if (el !== zone) el.classList.remove('over'); zone?.classList.add('over'); };
 function showDrop() {
   const to = destination();
-  $('#drop').replaceChildren(h('div', { 'data-zone': 'add' }, icon('plus'), h('b', {}, 'Add to library'), h('span', {}, 'Keep it in Quire')),
-    h('div', { 'data-zone': 'send' }, icon('send'), h('b', {}, `Add and send to ${to ? to.name : 'Kindle'}`), h('span', {}, to ? 'Converted on the way if it needs to be' : 'You pick cable or email next')));
+  $('#drop').replaceChildren(h('div', { 'data-zone': 'add' }, first('drop', 'blue') || icon('plus'), h('b', {}, 'Add to library'), h('span', {}, 'Keep it in Quire')),
+    h('div', { 'data-zone': 'send' }, first('drop', 'green') || icon('send'), h('b', {}, `Add and send to ${to ? to.name : 'Kindle'}`), h('span', {}, to ? 'Converted on the way if it needs to be' : 'You pick cable or email next')));
   $('#drop').hidden = false;
 }
 const endDrop = () => { depth = 0; document.body.classList.remove('dragging'); $('#drop').hidden = true; light(null); };
@@ -912,7 +1003,7 @@ addEventListener('drop', async e => {
   else toast('None of those files are books Quire can read.');
 });
 
-Object.assign(app, { S, content, reload, refresh, go, filter, card, category, takesBooks, shelve, categoryDialog, openDetail, closeDetail, patch, read, editDialog, sendButtons, sendWireless, destination, deliver, job, start, track, after: S.after, seriesOf, placeOf, inOrder, quote, folderField, marks, drawSections });
+Object.assign(app, { S, tileOf, content, reload, refresh, go, filter, card, category, takesBooks, shelve, categoryDialog, openDetail, closeDetail, patch, read, editDialog, sendButtons, sendWireless, destination, deliver, job, start, track, after: S.after, seriesOf, placeOf, inOrder, quote, folderField, marks, drawSections });
 drawLayout(); drawDocks();
 api('/api/links').then(({ links }) => { S.links = links; drawSections(); }).catch(() => {});
 go('library');

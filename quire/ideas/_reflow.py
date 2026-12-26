@@ -16,6 +16,7 @@ from statistics import median
 from PIL import Image, ImageOps
 
 from . import _scan
+from ._spelling import Speller
 from ..booktext import CJK
 from ..build import CSS, EpubBuilder
 from ..formats import _pdf_lock
@@ -505,6 +506,9 @@ def _scans(every: list[Page], doc, job=None) -> None:
         return
     _scan.steady(pages)
     _scan.headers(pages)
+    with Speller() as real:
+        if real:
+            _scan.unstick(pages, real)
     sense, steps = _scan.sense(every), Counter()
     for p in pages:
         ys = sorted(s.y for s in p.segs)

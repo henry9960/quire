@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name
 CREATE TABLE IF NOT EXISTS shelved(category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
   book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, PRIMARY KEY(category, book));
 CREATE INDEX IF NOT EXISTS shelved_book ON shelved(book);
+CREATE TABLE IF NOT EXISTS tag_home(name TEXT PRIMARY KEY COLLATE NOCASE,
+  category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE);
+CREATE VIEW IF NOT EXISTS filed AS SELECT category, book FROM shelved
+  UNION SELECT h.category, t.book FROM tag_home h JOIN tags t ON t.name=h.name;
 CREATE TABLE IF NOT EXISTS once_called(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   match TEXT NOT NULL, PRIMARY KEY(book, match));
 CREATE TABLE IF NOT EXISTS clippings(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
@@ -237,7 +241,8 @@ class Library:
             "authors": rows("SELECT a.name, count(*) FROM authors a JOIN books b ON b.id=a.book GROUP BY a.name "
                             "ORDER BY min(CASE WHEN a.pos=0 THEN b.author_sort ELSE a.name END) COLLATE NOCASE"),
             "series": rows("SELECT series, count(*) FROM books WHERE series<>'' GROUP BY series ORDER BY series COLLATE NOCASE"),
-            "tags": rows("SELECT name, count(*) FROM tags GROUP BY name ORDER BY name"),
+            "tags": [{"name": r[0], "count": r[1], "category": r[2]} for r in self.db.execute(
+                "SELECT t.name, count(*), h.category FROM tags t LEFT JOIN tag_home h ON h.name=t.name GROUP BY t.name ORDER BY t.name")],
             "formats": rows("SELECT format, count(*) FROM files GROUP BY format ORDER BY count(*) DESC"),
             "status": {r[0]: r[1] for r in self.db.execute("SELECT status, count(*) FROM books GROUP BY status")},
             "clippings": self.db.execute("SELECT count(*) FROM clippings").fetchone()[0],
@@ -246,15 +251,22 @@ class Library:
 
     # -- categories: the person's own shelves, one inside another if they like ------------------
     def categories(self) -> list[dict]:
-        """In reading order, each with its depth and the number of different books in it and below it."""
+        """In reading order, each with its depth, the number of different books in it and below it, and what its folder shows.
+
+        A category holds the books put into it and every book that has one of its tags."""
         rows = {r["id"]: dict(r) for r in self.db.execute("SELECT * FROM categories")}
         under: dict = {}
         for r in sorted(rows.values(), key=lambda r: (fold(r["name"]), r["id"])):
             under.setdefault(r["parent"], []).append(r["id"])
         books: dict = {}
-        for c, b in self.db.execute("SELECT category,book FROM shelved"):
+        for c, b in self.db.execute("SELECT category,book FROM filed"):
             books.setdefault(c, set()).add(b)
+        new = {r["id"]: r for r in self.db.execute("SELECT b.id, b.title, b.cover, b.modified, b.added, b.status, b.rating, (SELECT name FROM authors a WHERE a.book=b.id "
+                                                   "ORDER BY pos LIMIT 1) AS author FROM books b WHERE b.id IN (SELECT book FROM filed)")}
         out = []
+
+        def shown(b):
+            return {"id": b, "title": new[b]["title"], "authors": [new[b]["author"] or ""], "cover": new[b]["cover"], "modified": new[b]["modified"]}
 
         def walk(ident, depth):
             row = rows[ident] | {"depth": depth}
@@ -262,7 +274,12 @@ class Library:
             inside = set(books.get(ident, ()))
             for child in under.get(ident, []):
                 inside |= walk(child, depth + 1)
-            row["count"] = len(inside)
+            latest = sorted(inside, key=lambda b: (new[b]["added"], b), reverse=True)
+            row["count"], row["latest"] = len(inside), new[latest[0]]["added"] if latest else ""
+            row["by"] = list(dict.fromkeys(new[b]["author"] for b in latest if new[b]["author"]))[:3]
+            row["read"] = sum(new[b]["status"] == "read" for b in inside)
+            row["books"] = [shown(b) for b in sorted(latest, key=lambda b: not new[b]["cover"])[:3]]
+            row["best"] = next((shown(b) for b in latest if new[b]["rating"] == 5 and new[b]["cover"]), None)
             return inside
         for top in under.get(None, []):
             walk(top, 0)
@@ -298,11 +315,22 @@ class Library:
             return ident
 
     def delete_category(self, ident: int) -> None:
-        """The books stay in the library, and categories inside this one move up a level."""
+        """The books stay in the library, and the categories and tags inside this one move up a level."""
         with self.tx() as db:
             parent = self._category(db, ident)["parent"]
             db.execute("UPDATE categories SET parent=? WHERE parent=?", (parent, ident))
+            if parent is not None:
+                db.execute("UPDATE tag_home SET category=? WHERE category=?", (parent, ident))
             db.execute("DELETE FROM categories WHERE id=?", (ident,))
+
+    def place_tags(self, names: list[str], ident: int | None) -> None:
+        """Put tags inside a category, or with None back among the others. A tag is in one place at a time."""
+        with self.tx() as db:
+            if ident is None:
+                db.executemany("DELETE FROM tag_home WHERE name=?", [(n,) for n in names])
+            else:
+                self._category(db, ident)
+                db.executemany("INSERT OR REPLACE INTO tag_home VALUES(?,?)", [(n, ident) for n in names])
 
     def shelve(self, ident: int, ids: list[int], into: bool = True) -> None:
         with self.tx() as db:
@@ -1079,10 +1107,10 @@ def parse_query(query: str) -> tuple[str, list]:
                 clause, params = f"fold(b.{field}) LIKE ? ESCAPE '\\'", [like]
         elif field == "category" and value.isdecimal():
             clause = ("b.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT c.id FROM categories c JOIN t ON c.parent=t.id) "
-                      "SELECT s.book FROM shelved s JOIN t ON s.category=t.id)")
+                      "SELECT s.book FROM filed s JOIN t ON s.category=t.id)")
             params = [int(value[:18])]
         elif field == "category":
-            clause, params = "EXISTS(SELECT 1 FROM shelved s JOIN categories c ON c.id=s.category WHERE s.book=b.id AND fold(c.name) LIKE ? ESCAPE '\\')", [like]
+            clause, params = "EXISTS(SELECT 1 FROM filed s JOIN categories c ON c.id=s.category WHERE s.book=b.id AND fold(c.name) LIKE ? ESCAPE '\\')", [like]
         elif field == "format":
             clause, params = "EXISTS(SELECT 1 FROM files x WHERE x.book=b.id AND x.format=?)", [value.lower()]
         elif field == "status":

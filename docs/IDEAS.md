@@ -11,6 +11,9 @@ On 26 Dec 2026 everything here was built except 7 and 21, which are about readin
 **Design options**, at the bottom of the sidebar. The ones that put something new on the Kindle start off, because none of them
 has been tried on a real Kindle yet. The panel says so under each. The text below is as it was written before building.
 
+Ten looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Every folder in glass, Zipped when
+finished, Clip a favourite, Author initials, Tidy list, Highlights on paper, Drop into a folder and Search in the sidebar.
+
 ## The big finding
 **A highlight is a button.** Quire can put a page on the Kindle and read back what you highlighted on it. So you can choose
 something or ask something while reading, and Quire acts on it at the next plug-in. None of the reviewers found an app that does this.
@@ -63,5 +66,5 @@ something or ask something while reading, and Quire acts on it at the next plug-
 
 ## Left out, and why
 - Revision, flashcards and planning to a deadline: Quire is for reading.
-- Dark mode, streaks, statistics pages, summaries and social feeds: every app has them.
+- Streaks, statistics pages, summaries and social feeds: every app has them.
 - Changing a book on the Kindle while it's being read, unless its highlights are shown to survive.

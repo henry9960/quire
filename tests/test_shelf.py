@@ -116,9 +116,10 @@ def test_walk_in(bench):
     found = shelves(bench)
     assert [(s["name"], s["books"], s["total"]) for s in found["shelves"]] == [
         ("Fiction", [a], 1), ("Trees", [a, b], 2), ("Not in a category", [d], 1)]
-    assert [(f["name"], f["count"], f["covers"]) for f in found["shelves"][0]["folders"]] == [("Crime", 2, [c, b]), ("Empty", 0, [])]
+    assert [(f["name"], f["count"]) for f in found["shelves"][0]["folders"]] == [("Crime", 2), ("Empty", 0)]
+    assert [k["id"] for k in next(x for x in bench.lib.categories() if x["id"] == crime)["books"]] == [c, b]  # the one with a cover first
     books = {k["id"]: k for k in found["books"]}
-    assert set(books) == {a, b, c, d} and len(found["books"]) == 4 and books[a]["x"]["edges"]["words"]  # ready for app.card
+    assert set(books) == {a, b, d} and len(found["books"]) == 3 and books[a]["x"]["edges"]["words"]  # ready for app.card
     assert [s["books"] for s in shelves(bench, desc=1)["shelves"]][1] == [b, a]
     (one,) = shelves(bench, category=fiction)["shelves"]
     assert one["books"] == [a] and [f["id"] for f in one["folders"]] == [crime, empty]

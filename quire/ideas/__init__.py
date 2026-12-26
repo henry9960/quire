@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from ..util import QuireError
 
 log = logging.getLogger("quire")
-GROUPS = ("Covers and shelves", "While you read", "Finding and choosing", "Looking after your books")
+GROUPS = ("Looks", "Covers and shelves", "While you read", "Finding and choosing", "Looking after your books")
 
 
 @dataclass
@@ -38,7 +38,7 @@ class Idea:
     label = ""           # sentence case, a few words
     what = ""            # one sentence: what turning it on does
     off = ""             # "Off: ..." says what happens instead
-    group = GROUPS[0]
+    group = GROUPS[1]
     default = False
     unproven = ""        # what hasn't been seen working on a real Kindle yet, if anything
     schema = ""          # CREATE TABLE IF NOT EXISTS statements, separated by semicolons

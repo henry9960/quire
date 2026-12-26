@@ -10,7 +10,7 @@ export const app = {};
 //   cover(b, large)    draws the cover of a book that has none; the first idea to return something wins
 //   detail(b)          elements for the details panel, under the reading status
 //   detailActions(b)   buttons for the details panel, under the main ones
-//   nav()              [{ label, icon, n, view }] for the sidebar. They go under Tools, or with Reading and Finished if `lists`
+//   nav()              [{ label, icon, n, view }] for the sidebar. They go under Tools, or with Reading and Highlights if `lists`
 //   views              { name: { title, draw(content) } }, opened with app.go(name)
 //   banner()           something above the covers in All books
 //   library(books)     an element in place of the usual covers, or nothing. Cards come from app.card(b)
@@ -21,11 +21,17 @@ export const app = {};
 //   device(d)          something at the top of a connected device's page
 //   synced(result)     after a sync
 //   saved(id, before)  after the person edited a book's details; `before` is the book as it was
+//   turned(on)         the switch was changed, or Quire has just opened. Called whether it is on or off
 //   setup()            opens the idea's own settings, from a button in Design options
 export function idea(key, hooks) { parts.set(key, hooks); }
 
 export const on = key => chosen.get(key) === true;
-export function learn(found) { Object.assign(options, found); chosen.clear(); for (const s of found.switches) chosen.set(s.key, s.on); }
+export function learn(found) { Object.assign(options, found); chosen.clear(); for (const s of found.switches) chosen.set(s.key, s.on); tell(); }
+// Styles follow :root[data-on~="key"], and an idea with turned(on) hears about its switch, also when Quire opens.
+export function tell() {
+  document.documentElement.dataset.on = [...chosen].filter(([, is]) => is).map(([key]) => key).join(' ');
+  for (const [key, p] of parts) p.turned?.(on(key));
+}
 export const partOf = key => parts.get(key);
 const active = hook => [...parts].filter(([key, p]) => p[hook] && on(key));
 // Everything the active ideas have to add in one place. One that breaks never takes the page with it.

@@ -30,7 +30,7 @@ def who(device) -> str:
 
 
 class SamePage(Idea):
-    key, group = "samepage", GROUPS[3]
+    key, group = "samepage", GROUPS[4]
     label = "New Kindle, same page"
     what = "Keep each book exactly as it is on your Kindle, with your page and highlights, ready for a new Kindle."
     off = "Off: a new Kindle gets fresh copies that start at the beginning."

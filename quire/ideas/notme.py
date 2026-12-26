@@ -26,7 +26,7 @@ def minutes(start: str, end: str) -> float | None:
 
 
 class NotMe(Idea):
-    key, group = "notme", GROUPS[3]
+    key, group = "notme", GROUPS[4]
     label = "That wasn't me reading"
     what = "Keep your place when the Kindle was only turned to the notes or the last page for a moment."
     off = "Off: your place is wherever the Kindle was last open."

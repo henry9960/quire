@@ -38,7 +38,7 @@ def some(n: int, one: str, many: str) -> str:
 
 
 class Copies(Idea):
-    key, group = "copies", GROUPS[3]
+    key, group = "copies", GROUPS[4]
     label = "A second copy that proves itself"
     what = "Keep everything on a USB stick or in a cloud folder too, and check every week that each book there opens. Set it up first."
     off = "Off: your books are only in your library folder."
