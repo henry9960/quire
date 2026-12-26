@@ -307,7 +307,8 @@ def test_no_usb_leaves_real_devices_alone(tmp_path):
     p = subprocess.Popen([sys.executable, "-c", "import quire.devices.storage as s, quire.devices.mtp as m, sys\n"
                           "def no(*a): print('TOUCHED', flush=True); raise SystemError\n"
                           "s.scan = no; m.MtpScanner = no\nfrom quire.__main__ import main\nsys.exit(main(sys.argv[1:]))",
-                          "--no-open", "--no-usb", "--library", str(tmp_path / "lib")], stdout=subprocess.PIPE, text=True)
+                          "--no-open", "--no-usb", "--library", str(tmp_path / "lib")], stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)})
     try:
         address = re.search(r"http://\S+", p.stdout.readline()).group(0)
         plain = re.sub(r"//[^:/]+", "//127.0.0.1", address)
