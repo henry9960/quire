@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.parse
@@ -1386,7 +1387,29 @@ def _sized(data: bytes) -> bytes | None:
 
 # -- a cover ------------------------------------------------------------------------------------
 _TINTS = (("#16283f", "#a9d0ff"), ("#1d3226", "#a4dfb8"), ("#3a2c17", "#efd09a"), ("#40231f", "#f6b8ac"), ("#2b2440", "#cdbcf5"))
-_JAPANESE, _CHINESE, _KOREAN = "YuGothB.ttc", "msyhbd.ttc", "malgunbd.ttf"
+if sys.platform == "darwin":
+    _FONTS = [Path("/System/Library/Fonts"), Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts")]
+    _BOLD, _PLAIN, _ANY = "Georgia Bold.ttf", "Georgia.ttf", ("Arial Unicode.ttf",)
+    _JAPANESE, _CHINESE, _KOREAN = "\u30d2\u30e9\u30ae\u30ce\u89d2\u30b4\u30b7\u30c3\u30af W6.ttc", "Hiragino Sans GB.ttc", "AppleSDGothicNeo.ttc"
+else:
+    _FONTS = [Path("C:/Windows/Fonts")]
+    _BOLD, _PLAIN, _ANY = "georgiab.ttf", "georgia.ttf", ()
+    _JAPANESE, _CHINESE, _KOREAN = "YuGothB.ttc", "msyhbd.ttc", "malgunbd.ttf"
+
+
+def _font(names, size: int):
+    for file in (folder / n for n in (*names, *_ANY) for folder in _FONTS):
+        try:
+            face = ImageFont.truetype(str(file), size)
+            if sys.platform == "darwin" and file.suffix == ".ttc":  # it holds every weight, and the first is seldom the bold one
+                for n in range(1, 30):
+                    if re.search("Bold|W6", face.getname()[1] or ""):
+                        break
+                    face = ImageFont.truetype(str(file), size, index=n)
+            return face
+        except OSError:
+            pass
+    raise OSError("no font")
 
 
 def cover(a: Article, picture: bytes | None) -> bytes | None:
@@ -1394,17 +1417,8 @@ def cover(a: Article, picture: bytes | None) -> bytes | None:
     text = a.title + "".join(a.authors) + a.site
     if re.search("[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0eff]", text):
         return None  # these need letters joined up in ways the drawing here can't do. Quire draws its usual one
-    folder = Path("C:/Windows/Fonts")
-
-    def font(names, size):
-        for n in names:
-            try:
-                return ImageFont.truetype(str(folder / n), size)
-            except OSError:
-                pass
-        raise OSError("no font")
     wide = bool(re.search("[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]", text))
-    bold, plain = ("georgiab.ttf",), ("georgia.ttf",)
+    bold, plain = (_BOLD,), (_PLAIN,)
     if wide:  # none of these has the letters of all three
         chosen = _KOREAN if re.search("[\uac00-\ud7af]", text) else _CHINESE if a.language[:2] == "zh" else _JAPANESE
         bold = plain = (chosen, *(f for f in (_CHINESE, _JAPANESE, _KOREAN) if f != chosen))
@@ -1420,14 +1434,14 @@ def cover(a: Article, picture: bytes | None) -> bytes | None:
                     top = high + 80
         room = 1500 - top - 260
         for size in range(104, 40, -8):
-            face = font(bold, size)
+            face = _font(bold, size)
             lines = _wrap(draw, a.title, face, 840, wide)
             if len(lines) * size * 1.2 <= room and all(draw.textlength(line, face) <= 850 for line in lines):
                 break
         for line in lines[:int(room // (size * 1.2))]:
             draw.text((80, top), line, font=face, fill="#ffffff")
             top += round(size * 1.2)
-        small, y = font(plain, 44), 1330
+        small, y = _font(plain, 44), 1330
         who = ", ".join(a.authors)
         for line, fill in ((who, ink), (a.site if a.site != who else "", ink)):
             if line:

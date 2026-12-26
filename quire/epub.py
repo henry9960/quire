@@ -16,8 +16,8 @@ from lxml import etree
 
 from .images import normalise_cover, sniff_image, to_png
 from .meta import Meta
-from .text import decode_page, expand_entities, xml_text
-from .util import QuireError, check_markup, isbn_clean, local, namespace, parse_xml, text_of
+from .text import decode_page, drop_bad_references, expand_entities, xml_text
+from .util import NEWER, QuireError, check_markup, isbn_clean, local, namespace, parse_xml, text_of, too_deep
 
 NS_OPF = "http://www.idpf.org/2007/opf"
 NS_DC = "http://purl.org/dc/elements/1.1/"
@@ -446,10 +446,100 @@ def parse_html(data: bytes) -> etree._Element:
         text = "<html><body></body></html>"
     # The parser doesn't know that these are always empty, and would put the text after them inside.
     text = re.sub(r"<(wbr|source|track|embed|keygen)\b([^<>]*?)/?>(?!</\1>)", r"<\1\2></\1>", text, flags=re.I)
-    root = etree.fromstring(text, etree.HTMLParser(no_network=True, huge_tree=True, remove_comments=True, remove_pis=True))
+    text = drop_bad_references(text)
+    if NEWER:
+        text = _as_before(text)
+    parser = etree.HTMLParser(**HTML)
+    root = etree.fromstring(text, parser)
+    if too_deep(parser):
+        root = etree.fromstring(text, etree.HTMLParser(target=_Deep(), **HTML))
     if root is None:
         raise ValueError("empty document")
+    for el in list(root.itersiblings()):  # whatever comes after </html>: some parsers begin another document there
+        root.append(el)
+    if NEWER:
+        for el in (root, *root.findall("html")):
+            _outside(el)
     return root
+
+
+HTML = {"no_network": True, "huge_tree": True, "remove_comments": True, "remove_pis": True}
+
+
+_STRUCTURE = re.compile(r"<(?:/?(?:html|head|body)|meta|link|style|script|title|h[1-6]|p|div|table|ul|ol|br|hr|img)\b", re.I)
+_RAW = re.compile(r"<(title|textarea|iframe|xmp|script|style)\b[^<>]*(?<!/)>", re.I)  # tags mean nothing inside these
+_INLINE = {"a", "abbr", "b", "big", "cite", "code", "em", "font", "i", "img", "kbd", "q", "s", "small", "span", "strong", "sub", "sup", "tt", "u"}
+
+
+def _as_before(text: str) -> str:
+    """From 2.14 on, libxml2 reads HTML as browsers do. Lost words are fine there and not in a book: the whole rest of a page
+    can go into a title that nobody closed."""
+    out, at, unclosed = [], 0, set()
+    for m in _RAW.finditer(text):
+        if m.start() < at:
+            continue
+        name, end = m.group(1).lower(), m.end()
+        close = None if name in unclosed else re.compile(rf"</{name}\b[^<>]*>", re.I).search(text, end)
+        if not close:
+            unclosed.add(name)  # nor is any later one
+        if name == "title":
+            inside = _STRUCTURE.search(text, end)
+            lost = not close or inside and inside.start() < close.start()
+            stop = re.compile("<|\\Z").search(text, end)
+        else:
+            lost = not close
+            stop = re.compile("</[A-Za-z]|\\Z" if name in ("script", "style") else "<|\\Z").search(text, end)
+        if lost:
+            out += [text[at:stop.start()], f"</{name}>"]
+            at = stop.start()
+    text = "".join([*out, text[at:]])
+    text = re.sub(r"<(/?)no(?:frames|embed)\b", r"<\1div", text, flags=re.I)
+    text = re.sub(r"</(?![A-Za-z>])", "", text)
+    return re.sub(r"(<[A-Za-z][^\s<>/]*)(?=<)", r"\1>", text)
+
+
+def _outside(html) -> None:
+    """Text before or after the body gets a paragraph of its own."""
+    para = None
+    if (html.text or "").strip():
+        para = etree.Element("p")
+        para.text, html.text = html.text, None
+        html.insert(0, para)
+    for el in list(html)[para is not None:]:
+        if para is not None and local(el) in _INLINE:
+            para.append(el)
+            continue
+        para = None
+        if (el.tail or "").strip():
+            para = etree.Element("p")
+            para.text, el.tail = el.tail, None
+            el.addnext(para)
+
+
+class _Deep:
+    """Builds a page that is nested deeper than the parser's own limit, after which it would drop the text."""
+
+    def __init__(self):
+        self.build, self.open = etree.TreeBuilder(), []
+        self.data = self.build.data
+        self.start("div", {})
+
+    def start(self, tag, attributes, nsmap=None):
+        self.open.append(tag)
+        self.build.start(tag, attributes)
+
+    def end(self, tag):
+        if tag == self.open[-1] or tag in self.open:
+            while len(self.open) > 1:
+                last = self.open.pop()
+                self.build.end(last)
+                if last == tag:
+                    break
+
+    def close(self):
+        while self.open:
+            self.build.end(self.open.pop())
+        return next(iter(self.build.close()), None)
 
 
 def xml_strict() -> etree.XMLParser:

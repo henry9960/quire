@@ -1,18 +1,22 @@
 """The things a person does with Quire, built from the library, converters and devices."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import struct
+import sys
 import tempfile
 import threading
 import time
 import urllib.parse
 import uuid
+import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
@@ -29,7 +33,7 @@ from .meta import Meta
 from .mobi_read import MobiFile
 from .small import SmallBooks
 from .sources import Finder
-from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_name, sha256_file, within
+from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_name, same_place, sha256_file, within
 
 log = logging.getLogger("quire")
 # What to start from when a book has to be converted, best first.
@@ -431,23 +435,52 @@ class Service:
         return self.jobs.start("online", "links", "Getting pages", len(links), lambda job: each(job, links, lambda u: u, lambda u: one(job, u)))
 
     def import_path(self, text: str) -> Job:
-        path = Path(text.strip().strip('"')).expanduser()
+        path = _named_path(text)
         if not path.is_absolute() or not path.exists():
             raise QuireError("That file or folder doesn't exist. Paste its full path.")
         if path.is_file():
             return self.import_files([path])
-        if path.resolve() == self.lib.root.resolve() or self.lib.root.resolve() in path.resolve().parents:
+        if sys.platform == "darwin":
+            try:
+                os.listdir(path)
+            except PermissionError as e:
+                raise QuireError("Your Mac didn't let Quire look in that folder. Allow it in System Settings, Privacy & Security, "
+                                 "Files and Folders, then try again.") from e
+        if _unpacked(path):
+            return self._import_found([path])
+        if any(same_place(p, self.lib.root) for p in (path.resolve(), *path.resolve().parents)):
             raise QuireError("That folder is Quire's own library.")
         if (path / "metadata.db").is_file():
             return self.import_calibre(path)
         found = []
         for folder, dirs, files in os.walk(path):
-            dirs[:] = [d for d in dirs if d[:1] not in ".$" and Path(folder, d).resolve() != self.lib.root.resolve()]
+            dirs[:] = [d for d in dirs if d[:1] not in ".$" and not same_place(Path(folder, d), self.lib.root)]
+            found += [Path(folder, d) for d in sorted(dirs) if _unpacked(Path(folder, d))]
+            dirs[:] = [d for d in dirs if not _unpacked(Path(folder, d))]
             found += [Path(folder, f) for f in sorted(files) if Path(f).suffix.lower().lstrip(".") in BOOK_EXTS
-                      and f != "My Clippings.txt"]
+                      and f != "My Clippings.txt" and f[:2] != "._"]  # a Mac's notes about a file, on disks of other systems
         if not found:
             raise QuireError("There are no books in that folder.")
-        return self.import_files(found)
+        return self._import_found(found)
+
+    def _import_found(self, found: list[Path]) -> Job:
+        """Add files, and books that Apple Books keeps as a folder."""
+        def one(job, path):
+            if not path.is_dir():
+                return self.lib.add_file(path)
+            folder = self.uploads / uuid.uuid4().hex
+            folder.mkdir()
+            try:
+                return self.lib.add_file(_pack(path, folder / "book.epub"), path.name)
+            finally:
+                _discard(folder)
+
+        def work(job):
+            try:
+                each(job, found, lambda p: p.name, lambda p: one(job, p))
+            finally:
+                self.fill_blanks([r["book"] for r in job.results if r.get("result") == "added"])
+        return self.jobs.start("library", "import", "Adding books", len(found), work)
 
     def import_calibre(self, root: Path) -> Job:
         """Copy a calibre library, details and covers included. The original is only read."""
@@ -649,7 +682,7 @@ class Service:
         return row[0] if row else f"Book {book_id}"
 
     def export(self, ids: list[int], folder: str) -> Job:
-        dest = Path(folder.strip().strip('"')).expanduser()
+        dest = _named_path(folder)
         if not dest.is_absolute() or not dest.is_dir():
             raise QuireError("That folder doesn't exist. Paste its full path.")
 
@@ -974,6 +1007,29 @@ class Service:
 def _discard(folder: Path | None) -> None:
     if folder:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _named_path(text: str) -> Path:
+    """The path that somebody pasted, also as a Mac's Terminal writes it: in quotes, or with a backslash before each space."""
+    path = Path(text.strip().strip('"')).expanduser()
+    if sys.platform != "win32" and not path.exists():
+        with contextlib.suppress(ValueError):
+            if len(parts := shlex.split(text)) == 1:
+                return Path(parts[0]).expanduser()
+    return path
+
+
+def _unpacked(folder: Path) -> bool:
+    return folder.suffix.lower() == ".epub" and (folder / "META-INF" / "container.xml").is_file()
+
+
+def _pack(folder: Path, dest: Path) -> Path:
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/epub+zip", zipfile.ZIP_STORED)
+        for path in sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()):
+            if path.name not in (".DS_Store", "mimetype", "iTunesMetadata.plist"):
+                z.write(path, path.relative_to(folder).as_posix())
+    return dest
 
 
 def free_name(folder: Path, name: str) -> Path:

@@ -19,7 +19,7 @@ from pathlib import Path
 from . import formats
 from .images import normalise_cover, to_jpeg
 from .meta import Meta
-from .util import (QuireError, author_sort, fold, match_key, safe_name, sha256_file, split_authors, title_sort,
+from .util import (QuireError, author_sort, fold, match_key, safe_name, same_place, sha256_file, split_authors, title_sort,
                    within)
 
 SCHEMA = """
@@ -137,6 +137,7 @@ class Library:
             con.execute("PRAGMA journal_mode=WAL")
             con.execute("PRAGMA foreign_keys=ON")
             con.execute("PRAGMA synchronous=FULL")
+            con.execute("PRAGMA checkpoint_fullfsync=ON")  # a Mac otherwise says it has saved what a power cut can still lose
             con.create_function("fold", 1, fold, deterministic=True)
             self._local.con = con
             with self._write:
@@ -572,7 +573,7 @@ class Library:
                            (book_id, fmt, name, tmp.stat().st_size, digest, int(drm), int(made), now()))
                 db.execute("UPDATE books SET modified=? WHERE id=?", (now(), book_id))
                 os.replace(tmp, folder / name)
-                if old and old[0] != name:
+                if old and old[0] != name and not same_place(folder / old[0], folder / name):
                     (folder / old[0]).unlink(missing_ok=True)
                 self._write_opf(book_id)
         except OSError as e:
@@ -658,6 +659,8 @@ class Library:
         for f in b["formats"]:
             name = self._file_name(b["title"], b["authors"], f["format"])
             if name != f["name"]:
+                if (here / name).exists() and not same_place(here / name, here / f["name"]):
+                    continue  # Windows refuses to rename over a file. A Mac would lose it
                 try:
                     os.rename(here / f["name"], here / name)
                 except OSError:
@@ -667,6 +670,8 @@ class Library:
     def _prune(self, folder: Path) -> None:
         if folder != self.root and within(self.root, folder):
             try:
+                if os.listdir(folder) == [".DS_Store"]:  # Finder's note of how the folder looked
+                    (folder / ".DS_Store").unlink()
                 folder.rmdir()
             except OSError:
                 pass
@@ -867,7 +872,7 @@ class Library:
 
     def trash_size(self) -> dict:
         size = sum(f.stat().st_size for f in self.trash.rglob("*") if f.is_file())
-        return {"items": sum(1 for _ in self.trash.iterdir()), "size": size}
+        return {"items": sum(1 for f in self.trash.iterdir() if f.name != ".DS_Store"), "size": size}
 
     def empty_trash(self) -> None:
         for item in list(self.trash.iterdir()):
