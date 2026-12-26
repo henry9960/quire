@@ -1,0 +1,31 @@
+# Changes
+
+## 26 December 2026
+
+### New look
+- Categories are folders that open as you point at them. Covers fly out when you open one.
+- Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
+- **Filter** above your books: reading status, format and rating. *Finished* and *Not started* have left the sidebar.
+- Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.
+- Smaller buttons, and menus in Quire's own style.
+- Ten looks in *Design options*, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
+- *Generate*, for stories of your own, has a place in the sidebar. It doesn't do anything yet.
+
+### PDFs
+- *PDFs that reflow* handles scanned books. It parts words that were read as one and corrects common scanning slips.
+
+### Design options
+- 29 more switches, from *Books with edges* to *Blind tasting*. All of them are in [docs/OPTIONS.md](docs/OPTIONS.md).
+
+### Adding books
+- Paste links to essays and articles, and each becomes a book.
+- Blank details are filled in from Open Library and Google Books.
+
+### Assistants and sources
+- An MCP server, so that an assistant can search the library, find free books and send them.
+- Each address is checked when it is typed and again when Quire connects, so that a website can't point it at your own network.
+- Messages and logs show only the site part of an address.
+
+### First version
+- Library, reader, converting, and sending to a Kindle by USB or email.
+- Highlights, notes and your place are saved from the Kindle at each sync.

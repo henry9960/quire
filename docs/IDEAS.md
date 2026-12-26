@@ -8,8 +8,8 @@ before anything is built on it.
 
 ## Built
 On 26 Dec 2026 everything here was built except 7 and 21, which are about reading inside Quire. Each one is a switch in
-**Design options**, at the bottom of the sidebar. The ones that put something new on the Kindle start off, because none of them
-has been tried on a real Kindle yet. The panel says so under each. The text below is as it was written before building.
+**Design options**, at the bottom of the sidebar. Most of the ones that put something new on the Kindle start off, because none of them
+has been tried on a real Kindle yet. The panel says so under each, and [OPTIONS.md](OPTIONS.md) lists them all. The text below is as it was written before building.
 
 Ten looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Every folder in glass, Zipped when
 finished, Clip a favourite, Author initials, Tidy list, Highlights on paper, Drop into a folder and Search in the sidebar.

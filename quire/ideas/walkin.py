@@ -15,7 +15,7 @@ class WalkIn(Idea):
     key, group = "walkin", "Covers and shelves"
     label = "Walk-in categories"
     what = "All books becomes a shelf for each category, with folders for the categories inside it, in an order you choose."
-    off = "Off: All books is one long grid, and categories are only in the sidebar."
+    off = "Off: All books shows your categories as folders, then every book."
 
     def routes(self):
         return [("GET", "/shelves", self.shelves), ("PUT", "/order", self.order)]

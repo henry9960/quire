@@ -1,5 +1,6 @@
 """The shared parts under the switches in Design options."""
 import os
+import runpy
 import sqlite3
 import time
 import zipfile
@@ -169,6 +170,12 @@ def test_a_broken_idea_stops_nothing(bench):
     bench.send(book)
     bench.read_to(book, 50)
     assert bench.sync()["books"] == 1 and bench.client().get("/api/books")["total"] == 1
+
+
+def test_the_list_of_options_is_up_to_date():
+    docs = Path(__file__).parent.parent / "docs"
+    made = runpy.run_path(str(docs / "make_options.py"))["text"]()
+    assert (docs / "OPTIONS.md").read_text("utf-8") == made, "run python docs/make_options.py"
 
 
 def test_every_switch_is_described(bench):

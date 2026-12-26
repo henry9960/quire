@@ -13,10 +13,10 @@ with *Quit Quire* in Settings or by closing the console window. `--no-usb` leave
 
 ## From your computer to your Kindle in one step
 
-Press **Upload and send**, at the bottom of the sidebar, and choose files, or drag them onto the window and drop them on **Add and send**. Quire adds
-them to the library, converts them if the Kindle needs it, and sends them. They go to the Kindle that's plugged in, or
-to your Kindle's email address if you've set one up in Settings. With neither, Quire asks, and sends by itself as soon
-as a Kindle is plugged in.
+Press **Upload and send**, at the bottom of the sidebar, and choose files. Or drag them onto the window and drop them on
+**Add and send**. Quire adds them to the library, converts them if the Kindle needs it, and sends them. They go to the
+Kindle that's plugged in, or to your Kindle's email address if you've set one up in Settings. With neither, Quire asks, and
+sends by itself as soon as a Kindle is plugged in.
 
 | Way | How | Sends |
 |---|---|---|
@@ -48,29 +48,39 @@ even if you later clear it on the Kindle. Opening a book in Quire carries on fro
 
 It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen.
 
-## Categories
+## Categories, tags and filters
 
-Press the plus beside *Categories* to make one. They can go inside each other, have colours, and take books dragged
-onto them. A book can be in several. Deleting a category never deletes books.
+Categories are the folders at the top of *All books*. Press **New category** to make one, and open a folder to see what's
+inside. Categories can go inside each other, have a colour, and take books dragged onto them. A book can be in several.
+Deleting a category never deletes books.
 
-Tags live inside categories. Drag a tag onto one, or tick it in *Edit*, and every book with that tag shows up there. Tags without a
-category are under *Other tags*.
+Tags live inside categories. Drag a tag from the sidebar onto a category, or tick it in *Edit*, and every book with that tag shows
+up there by itself. Tags without a category are under *Other tags*.
 
 **Filter**, above your books, narrows them by reading status, format or rating.
 
+| Key | Does |
+|---|---|
+| Ctrl K or / | Search |
+| Ctrl A | Select every book |
+| Ctrl V | Make books from copied links |
+| Delete | Move the selected books to the trash |
+| Esc | Clear the selection, or close a panel |
+
 ## Design options
 
-*Design options*, at the bottom of the sidebar, has a switch for everything beyond the basics, with a line saying what it is like
-turned off. Some have a *Set up* button. Those marked "Not yet tried on a real Kindle" start off. Turn one on, send one
-book, and see how it looks before using it for the rest.
+*Design options*, at the bottom of the sidebar, has a switch for everything beyond the basics, each with a line saying what
+it is like turned off. Some have a *Set up* button. All of them are listed in [docs/OPTIONS.md](docs/OPTIONS.md).
 
-- **Looks:** a darker Quire, frosted panels, glass folders, folders that zip shut when you've finished them, highlights on paper.
-- **Covers and shelves:** covers with page edges and a ribbon at your place, drawn jackets, shelves for categories, *Not for now*.
-- **While you read:** notes on who's who, questions asked in the margin, reminders, good places to stop, audio for a walk, scenes from your highlights.
-- **Finding and choosing:** search inside every book, a blind tasting, a reading list from your own books, translations side by side.
-- **Looking after books:** a checked second copy, comparing and swapping copies, typo fixes, corrections that carry over.
+- **Looks:** a darker Quire, frosted panels, folders that zip shut when you've finished them, highlights on paper.
+- **Covers and shelves:** covers with page edges and a ribbon at your place, drawn jackets, *Not for now*.
+- **While you read:** notes on who's who, questions asked in the margin, reminders, good places to stop, audio for a walk.
+- **Finding and choosing:** search inside every book, a blind tasting, a reading list from your own books.
+- **Looking after your books:** a checked second copy, comparing and swapping copies, PDFs that reflow, typo fixes.
 
-Reading aids go into a book only the first time it's sent. Quire never rewrites a book that is already on the Kindle by itself.
+Those marked "Not yet tried on a real Kindle" haven't been seen working there. Turn one on, send one book, and see how it
+looks before using it for the rest. Reading aids go into a book only the first time it's sent. Quire never
+changes a book that is already on the Kindle by itself.
 
 ## Missing details
 
@@ -83,14 +93,14 @@ sites. Turn it off in Settings.
 *Find free books* searches Project Gutenberg, Standard Ebooks and any OPDS catalogue you add under *Catalogues*, such
 as a library's, a publisher's or your own calibre server. *Get and send* downloads a book, adds it and sends it on.
 
-Each place is a `BookSource` in `quire/sources.py` with a `search` and a `fetch`. Adding one means writing those two
-and listing it in `Finder`. Use sources you have the right to download from.
+Use sources you have the right to download from. Adding one in code is described in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 ## Use it from an assistant
 
 Quire has an MCP server, so Claude can search your library, find free books, add them and send them to the Kindle.
-It can't change or delete anything. With Sealed notes on in Design options, it can also read the books you choose and leave
-notes in them. To add it to Claude Code, run this once in PowerShell with the path of this folder (Sealed notes in Design options has the line ready to copy):
+It can't change or delete anything. With *Sealed notes* on in Design options, it can also read the books you choose and leave
+notes in them. To add it to Claude Code, run this once in PowerShell with the path of this folder. *Sealed notes* has the line
+ready to copy.
 
 ```
 claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire-app\quire_mcp.py"
@@ -125,7 +135,7 @@ Manager, and so is an address that seems to hold a private key.
 | | Add | Read here | Convert from |
 |---|---|---|---|
 | EPUB, AZW3, MOBI, AZW, PRC, FB2, DOCX, HTML, TXT, CBZ | yes | yes | yes, to EPUB or AZW3 |
-| PDF | yes | yes | no |
+| PDF | yes | yes | with *PDFs that reflow*, to a copy whose text fits the Kindle |
 | KFX | yes | no | no |
 
 ## Limits
@@ -134,6 +144,7 @@ Manager, and so is an address that seems to hold a private key.
 - Quire can't write MOBI or KFX files. AZW3 is Amazon's successor to MOBI and opens on every Kindle since 2011.
 - A Kindle shows the contents list of a converted book as one flat list, in reading order.
 - Covers on 2024 Kindles may show as grey in the Kindle's own library, because those models may hide the folder covers go in.
+- Text from a scanned PDF keeps some reading mistakes, mostly in names and words broken across lines.
 - Fixed-layout books (many picture books and manga) convert to normal flowing pages.
 - Adding a calibre library brings its details, tags and covers, but not custom columns or a book's second language.
 - Quire finds the Kindle's page by its words. If its own copy of the book has changed since it was sent, the place can be a little off.
@@ -150,16 +161,9 @@ Each book has a folder of ordinary files with a `metadata.opf`, so the library i
 Deleted books go to `.quire\trash` inside the library until you empty it. The log is `%USERPROFILE%\.quire\quire.log`.
 The mail password is kept in Windows Credential Manager.
 
-## Ideas
+## More
 
-What could come next, ranked: [docs/IDEAS.md](docs/IDEAS.md).
-
-## Develop
-
-```
-pip install -e .[dev]
-pytest
-python -m quire --no-open --no-usb --port 8765 --library C:\temp\lib
-```
-
-Tests never touch plugged-in devices or the internet.
+- [What changed](CHANGELOG.md)
+- [Every design option](docs/OPTIONS.md)
+- [How Quire works, and how to change it](docs/HOW-IT-WORKS.md), with how to run the tests
+- [Ideas](docs/IDEAS.md), ranked, with the reasons for what was left out

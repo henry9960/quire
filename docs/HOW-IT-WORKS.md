@@ -1,0 +1,82 @@
+# How Quire works
+
+For anyone changing the code. What Quire does is in the [README](../README.md).
+
+## The parts
+
+Quire is a Flask server on `127.0.0.1` that only this computer can reach, shown in a WebView2 window. The page is plain
+JavaScript modules, with no build step. The catalogue is SQLite.
+
+| Where | What |
+|---|---|
+| `quire/__main__.py` | Starts Quire and opens the window |
+| `quire/server.py` | The web API the page talks to |
+| `quire/service.py` | What a person does with Quire, put together from the parts below |
+| `quire/library.py` | The catalogue, categories, tags and trash, and a folder of ordinary files for each book |
+| `quire/formats.py`, `epub.py`, `mobi_read.py` | Reading book files |
+| `quire/convert.py`, `kf8.py`, `build.py` | Converting. Everything becomes EPUB first, and EPUB becomes AZW3 |
+| `quire/devices/` | Kindles and other readers. One thread does all the talking to them |
+| `quire/sidecar.py`, `clippings.py` | Your place, highlights and notes, read from the Kindle |
+| `quire/small.py`, `dressing.py` | Small books Quire writes itself, and what it adds to a book's first copy for the Kindle |
+| `quire/sources.py` | Finding free books, and the checks on every address Quire fetches from |
+| `quire/articles.py` | Turning a link into a book |
+| `quire/mcp.py` | The server for assistants |
+| `quire/ideas/` | The switches in Design options |
+| `quire/static/` | The page: `app.js` the library, `folders.js` the category folders, `reader.js` the reader, `ui.js` shared pieces |
+
+## Categories and tags
+
+A tag has at most one category (`tag_home`). A category holds the books put in it and every book that has one of its tags. The
+`filed` view joins the two, and each book counts once. Counts include the categories inside. Deleting a category moves its
+tags and the categories inside it up a level.
+
+When you open a folder, `travel()` in `folders.js` gives the same name to a cover in the folder and in the grid, and the
+browser's View Transitions move one to the other. With reduced motion switched on in Windows, nothing moves.
+
+## Adding a design option
+
+1. Make a class in `quire/ideas/<key>.py` with a `key`, `label`, `what`, `off` and `group`. Set `default = True` if it starts on, and
+   `unproven` if it hasn't been seen working on a real Kindle.
+2. Fill in only the hooks it needs. They are listed in `quire/ideas/__init__.py`, and run only while the switch is on.
+3. Put its part of the page in `quire/static/ideas/<key>.js` and `<key>.css`. The page's hooks are listed at the top of `quire/static/ideas.js`.
+4. If it only changes how things look, add a class to `quire/ideas/looks.py` and style it in `looks.css` under `:root[data-on~=key]`.
+5. Run `python docs/make_options.py`.
+
+## Adding a place to find books
+
+Write a `BookSource` in `quire/sources.py` with a `search` and a `fetch`, and list it in `Finder`. If the place has an OPDS feed, no code is needed:
+add its address under *Catalogues*. Only add places that have the right to hand out their books.
+
+## Scanned PDFs
+
+A scan is a photograph of a page with a hidden layer of text that a machine read. *PDFs that reflow* puts that text back in
+order (`_scan.py`), then:
+
+- parts words that were read as one ("ofthe") and mends those read as two ("man agers"). Windows' spell checker decides what is a
+  word, on this computer. Only what isn't a word changes, and only into words that are;
+- leaves this out for text that is short or not in English;
+- keeps pages with tables, charts or unreadable text as pictures.
+
+Some mistakes stay, mostly names and halves of broken words.
+
+## Rules to keep
+
+- Never lose a book, a highlight or a place. Files are written beside the old one and then swapped, and deleting goes to the trash.
+- On the Kindle, change only files that Quire put there. Don't replace a book that is being read.
+- Book text reaches the page as text, never as HTML.
+- No removing DRM, and no sources that hand out books without the right to.
+- Passwords go in Windows Credential Manager. Logs and messages show only the site part of an address.
+
+## Tests
+
+```
+pip install -e .[dev]
+pytest
+```
+
+They use made-up books, and never touch the internet or a plugged-in device. While trying things by hand, use a copy of your
+library and `--no-usb`:
+
+```
+python -m quire --no-open --no-usb --port 8765 --library C:\temp\lib
+```
