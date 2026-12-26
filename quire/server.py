@@ -430,7 +430,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.get("/api/settings")
     def settings():
         return jsonify(version=__version__, library=str(lib.root), mail=lib.setting("mail"),
-                       has_password=mail.load_password() is not None, calibre=bool(convert.find_calibre()),
+                       has_password=mail.has_password(), calibre=bool(convert.find_calibre()),
                        trash=lib.trash_size(), lookup=lib.setting("lookup", True), can_pick=pick_folder is not None, can_quit=quit_app is not None)
 
     @app.put("/api/settings/mail")
@@ -649,5 +649,8 @@ def open_folder(path: Path) -> None:
         raise QuireError("That folder is missing.")
     if sys.platform == "win32":
         os.startfile(path)  # noqa: S606 - a folder, opened in Explorer
+    elif sys.platform == "darwin":
+        if subprocess.run(["open", str(path)], capture_output=True, timeout=30).returncode:
+            raise QuireError("Finder couldn't open that folder.")
     else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+        subprocess.Popen(["xdg-open", str(path)])

@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 
+from . import keychain
 from .util import QuireError, human_size, safe_name
 
 TARGET = "Quire/smtp"
@@ -33,12 +34,14 @@ class _Credential(ctypes.Structure):
 
 def _advapi():
     if sys.platform != "win32":
-        raise QuireError("Saving a password needs Windows Credential Manager.")
+        raise QuireError("Saving a password needs Windows Credential Manager or a Mac's Keychain.")
     return ctypes.WinDLL("advapi32", use_last_error=True)
 
 
 def save_password(user: str, password: str, target: str = TARGET) -> None:
-    """Keep the password in Windows Credential Manager, never in Quire's own files."""
+    """Keep the password in Windows Credential Manager or the Mac's Keychain, never in Quire's own files."""
+    if sys.platform == "darwin":
+        return keychain.save(user, password, target)
     data = password.encode("utf-16-le")
     blob = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
     c = _Credential(Type=1, TargetName=target, Size=len(data), Blob=blob, Persist=2, UserName=user)
@@ -47,6 +50,8 @@ def save_password(user: str, password: str, target: str = TARGET) -> None:
 
 
 def load_password(target: str = TARGET) -> str | None:
+    if sys.platform == "darwin":
+        return keychain.load(target)
     if sys.platform != "win32":
         return None
     lib, p = _advapi(), ctypes.POINTER(_Credential)()
@@ -58,13 +63,19 @@ def load_password(target: str = TARGET) -> str | None:
         lib.CredFree(p)
 
 
+def has_password(target: str = TARGET) -> bool:
+    return keychain.has(target) if sys.platform == "darwin" else load_password(target) is not None
+
+
 def forget_password(target: str = TARGET) -> None:
-    if sys.platform == "win32":
+    if sys.platform == "darwin":
+        keychain.forget(target)
+    elif sys.platform == "win32":
         _advapi().CredDeleteW(target, 1, 0)
 
 
 class Vault:
-    """Windows Credential Manager, for passwords other than the mail one."""
+    """Windows Credential Manager or the Mac's Keychain, for passwords other than the mail one."""
     save, load, forget = staticmethod(save_password), staticmethod(load_password), staticmethod(forget_password)
 
 
@@ -89,11 +100,13 @@ def check_settings(s: dict) -> dict:
 def connect(s: dict, password: str) -> smtplib.SMTP:
     """An encrypted, signed-in connection. Quire never sends a password in the clear."""
     context = ssl.create_default_context()
+    # Looking up its own name takes a Mac up to a minute, and this is what is sent when it has none.
+    me = "[127.0.0.1]" if sys.platform == "darwin" else None
     try:
         if s["port"] == 465:
-            server = smtplib.SMTP_SSL(s["host"], s["port"], timeout=60, context=context)
+            server = smtplib.SMTP_SSL(s["host"], s["port"], me, timeout=60, context=context)
         else:
-            server = smtplib.SMTP(s["host"], s["port"], timeout=60)
+            server = smtplib.SMTP(s["host"], s["port"], me, timeout=60)
             server.starttls(context=context)
         server.login(s["user"], password)
         return server
