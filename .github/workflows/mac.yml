@@ -19,9 +19,6 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -q -r requirements.txt pytest pytest-xdist mobi
-      - run: python -m pytest -q -n auto
-      - if: always()
-        run: node --test tests/*.mjs
       - name: Start Quire.command
         if: always()
         timeout-minutes: 5
@@ -33,6 +30,12 @@ jobs:
           export __PYVENV_LAUNCHER__="$HOME/.quire/env/bin/python"
           "$HOME/.quire/Quire.app/Contents/MacOS/python" tests/mac_window.py "$RUNNER_TEMP/a folder/sample library" pictures
           grep -qx 'all good' pictures/window.txt
+      - if: failure()
+        run: sleep 5; cp ~/Library/Logs/DiagnosticReports/*ython* pictures/ || true
+      - if: always()
+        run: python -m pytest -q -n auto
+      - if: always()
+        run: node --test tests/*.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:

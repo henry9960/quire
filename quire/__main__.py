@@ -123,7 +123,7 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         if MAC:
-            mac.prepare()
+            os.environ.pop("__PYVENV_LAUNCHER__", None)  # Quire.app sets it for this Python only, not for programs it starts
         return start(argv)
     except Exception as e:
         logging.exception("Quire couldn't start")

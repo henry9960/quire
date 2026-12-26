@@ -1,6 +1,6 @@
 # Quire
 
-A local ebook library for Windows, in the spirit of calibre: add books, tidy their details, read them,
+A local ebook library for Windows and Mac, in the spirit of calibre: add books, tidy their details, read them,
 convert them, and move them to and from a Kindle.
 
 ## Start
@@ -10,6 +10,26 @@ internet, and sets up its own environment in `%USERPROFILE%\.quire`. Your books 
 
 Options: `Start Quire.cmd --library D:\Books` keeps the library elsewhere. `--browser` uses your web browser; stop it
 with *Quit Quire* in Settings or by closing the console window. `--no-usb` leaves plugged-in devices alone.
+
+### On a Mac
+
+You need macOS 13 or newer, [Python 3.11+](https://www.python.org/downloads/) (from python.org or Homebrew; the one that
+comes with Apple's developer tools is too old) and, for the first run, the internet.
+
+1. Put the `quire` folder in your home folder. In Downloads, Documents or on the Desktop it works too, but macOS then asks
+   whether Quire may look there.
+2. Double-click **Start Quire.command**. A Terminal window sets Quire up and says when you can close it.
+3. Quire opens in a window of its own. To start it without Terminal from then on, right-click its icon in the Dock and choose
+   *Options*, *Keep in Dock*.
+
+**If your Mac says it can't check the file.** macOS stops programs downloaded in a browser that Apple hasn't been paid to
+check, and Quire is one. If you trust where your copy came from, allow this one file: double-click it once and close the message,
+then open *System Settings*, *Privacy & Security*, scroll down to the line about *Start Quire.command* and press
+*Open Anyway*. You do this once. There is no need to switch off any of your Mac's protection for other programs. A copy
+fetched with `git clone` isn't stopped.
+
+The same options work in Terminal: `"./Start Quire.command" --library ~/Books`. Quire's own files are in `~/.quire`, your books in
+`~/Quire Library`. If you move the `quire` folder, double-click **Start Quire.command** once in its new place.
 
 ## From your computer to your Kindle in one step
 
@@ -34,7 +54,7 @@ Kobo readers, memory cards and plain folders work too.
 
 ## Essays and articles from links
 
-Copy a link and press **Ctrl+V** in the library, or paste up to 30 into *Add books*. Quire fetches each page, leaves out the
+Copy a link and press **Ctrl+V** (**⌘V** on a Mac) in the library, or paste up to 30 into *Add books*. Quire fetches each page, leaves out the
 menus, adverts and comments, and makes a book with its title, author, date, description, headings, pictures and a cover.
 It goes into the category you have open, or into *Essays*. A link straight to an EPUB or PDF adds that file.
 
@@ -62,13 +82,14 @@ up there by itself. Tags without a category are under *Other tags*.
 
 **Filter**, above your books, narrows them by reading status, format or rating.
 
-| Key | Does |
-|---|---|
-| Ctrl K or / | Search |
-| Ctrl A | Select every book |
-| Ctrl V | Make books from copied links |
-| Delete | Move the selected books to the trash |
-| Esc | Clear the selection, or close a panel |
+| Windows | Mac | Does |
+|---|---|---|
+| Ctrl K or / | ⌘K or / | Search |
+| Ctrl A | ⌘A | Select every book |
+| Ctrl V | ⌘V | Make books from copied links |
+| Delete | Delete | Move the selected books to the trash |
+| Esc | Esc | Clear the selection, or close a panel |
+| | ⌘, | Settings |
 
 ## Reading aids and other extras
 
@@ -116,6 +137,12 @@ send them to the Kindle. `list_sources` reports only Z-Library. Search results i
 claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire\quire_mcp.py"
 ```
 
+On a Mac:
+
+```sh
+claude mcp add quire --scope user -- "$HOME/.quire/env/bin/python" "$HOME/quire/quire_mcp.py"
+```
+
 ## Search settings
 
 `QUIRE_CUSTOM_SOURCES_FILE` can point to a JSON list containing the Z-Library MCP configuration;
@@ -153,14 +180,15 @@ transport and bounded timeouts; see the setup guide.
 
 ## Links
 
-The sidebar holds shortcuts to websites. *Edit* changes them. They are kept in `%USERPROFILE%\.quire\links.json`, not
-with the app or the library.
+The sidebar holds shortcuts to websites. *Edit* changes them. They are kept in `%USERPROFILE%\.quire\links.json`
+(`~/.quire/links.json` on a Mac), not with the app or the library.
 
 ## Where things are
 
 Each book has a folder of ordinary files with a `metadata.opf`, so the library is readable without Quire.
-Deleted books go to `.quire\trash` inside the library until you empty it. The log is `%USERPROFILE%\.quire\quire.log`.
-The mail password is kept in Windows Credential Manager.
+Deleted books go to `.quire\trash` inside the library until you empty it. The log is `%USERPROFILE%\.quire\quire.log`,
+or `~/.quire/quire.log` on a Mac, where Finder shows folders that start with a dot after ⌘⇧. (Command, Shift and full stop).
+The mail password is kept in Windows Credential Manager, or in your Mac's Keychain.
 
 ## More
 

@@ -210,7 +210,13 @@ def guarded():
 
 
 if __name__ == "__main__":
+    import faulthandler
+
+    import webview  # noqa: F401 - here, because the main thread has to be the first to touch any of this
+    from AppKit import NSApplication
     from Foundation import NSRunLoop, NSRunLoopCommonModes, NSTimer
+    faulthandler.enable()
+    NSApplication.sharedApplication()
 
     def beat(_):
         while not later.empty():

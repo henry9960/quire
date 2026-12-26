@@ -66,20 +66,6 @@ def test_the_window_fits_between_the_menu_bar_and_the_dock(monkeypatch, whole, f
     assert mac.window_place(1280, 840) == expected
 
 
-def test_websites_are_trusted_when_python_has_no_list_of_its_own(monkeypatch, tmp_path):
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
-    monkeypatch.setenv("__PYVENV_LAUNCHER__", "x")
-    monkeypatch.setattr(mac.ssl, "get_default_verify_paths", lambda: Some(cafile="there", capath=None))
-    mac.prepare()
-    assert not {"SSL_CERT_FILE", "__PYVENV_LAUNCHER__"} & set(mac.os.environ)
-    (tmp_path / "empty").mkdir()
-    monkeypatch.setattr(mac.ssl, "get_default_verify_paths", lambda: Some(cafile=None, capath=str(tmp_path / "empty")))
-    monkeypatch.setattr(mac, "Path", lambda p: Some(is_file=lambda: True, iterdir=lambda: iter(()), __str__=None) if p == "/etc/ssl/cert.pem" else Path(p))
-    mac.prepare()
-    assert "SSL_CERT_FILE" in mac.os.environ
-    monkeypatch.delenv("SSL_CERT_FILE")
-
-
 def test_messages_become_an_alert_when_nobody_can_read_them(monkeypatch):
     shown = []
     monkeypatch.setattr(entry, "MAC", True)

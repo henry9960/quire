@@ -5,7 +5,6 @@ import functools
 import os
 import plistlib
 import shlex
-import ssl
 import sys
 import threading
 from pathlib import Path
@@ -57,14 +56,6 @@ def make_app(app: Path, home: Path) -> Path:
         link.unlink(missing_ok=True)
         link.symlink_to(windowed)
     return bundle.parent
-
-
-def prepare() -> None:
-    os.environ.pop("__PYVENV_LAUNCHER__", None)  # meant for this Python only, not for programs it starts
-    # Python from python.org has no list of trusted websites until a script beside it has been run. macOS has one.
-    known, own = ssl.get_default_verify_paths(), Path("/etc/ssl/cert.pem")
-    if not known.cafile and not (known.capath and any(Path(known.capath).iterdir())) and own.is_file():
-        os.environ["SSL_CERT_FILE"] = str(own)
 
 
 def seen() -> bool:

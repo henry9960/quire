@@ -2,6 +2,9 @@
 
 ## 26 December 2026
 
+### On a Mac
+- Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.
+
 ### New look
 - Categories are folders that open as you point at them. Covers fly out when you open one. They stay in one row: drag it sideways to see more.
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
