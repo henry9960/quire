@@ -87,11 +87,15 @@ def checks():
             return on_main(lambda: NSPasteboard.generalPasteboard().stringForType_(NSPasteboardTypeString))
         on_main(lambda: (NSPasteboard.generalPasteboard().clearContents(), NSPasteboard.generalPasteboard().setString_forType_(text, NSPasteboardTypeString)))
 
-    def panel(act):
+    def agree(p):
+        """Press the panel's blue button with Return. The panel belongs to macOS, so only a real key press reaches it."""
+        subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 36'], check=True, capture_output=True, timeout=20)
+
+    def panel(act, here=True):
         """What is open on top of the window, after doing this to it."""
         shown = until(lambda: on_main(lambda: app.modalWindow() and (app.modalWindow().className(), app.modalWindow())))
         time.sleep(1)
-        on_main(lambda: act(shown[1]))
+        on_main(lambda: act(shown[1])) if here else act(shown[1])
         until(lambda: on_main(lambda: app.modalWindow() is None))
         return str(shown[0])
 
@@ -162,8 +166,11 @@ def checks():
         say(f"  {panel(lambda p: p.cancel_(None))}")
         assert json.loads(until(lambda: js("picked && JSON.stringify(picked)"))) == {"available": True, "path": None}
         js("picked = 0; fetch('/api/pick-folder', {method: 'POST', headers: {'X-Quire': '1', 'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json()).then(r => { picked = r; }); 1")
-        panel(lambda p: (p.setDirectoryURL_(NSURL.fileURLWithPath_(str(pictures))), p.ok_(None)))
-        say(f"  chose {until(lambda: js('picked && JSON.stringify(picked)'))}")
+        until(lambda: on_main(lambda: app.modalWindow()))
+        on_main(lambda: app.modalWindow().setDirectoryURL_(NSURL.fileURLWithPath_(str(pictures))))
+        panel(agree, here=False)
+        got = json.loads(until(lambda: js('picked && JSON.stringify(picked)')))
+        assert Path(got["path"]).resolve() == pictures.resolve(), got
 
     def files():
         for accept in ("", ".epub,.azw3,.pdf", "image/*"):
@@ -171,9 +178,9 @@ def checks():
             say(f"  accept '{accept}': {panel(lambda p: p.cancel_(None))}")
 
     def saving():
-        for act in ("cancel_", "ok_"):
+        for act, here in ((lambda p: p.cancel_(None), True), (agree, False)):
             js("(() => { const a = document.createElement('a'); a.href = '/static/icon.svg'; a.download = 'quire-check.svg'; document.body.append(a); a.click(); a.remove(); })(); 1")
-            panel(lambda p, act=act: getattr(p, act)(None))
+            panel(act, here)
         until(lambda: (Path.home() / "Downloads" / "quire-check.svg").is_file())
 
     def outside():

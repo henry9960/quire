@@ -226,11 +226,20 @@ def start(argv) -> int:
         return 1
     server = create_server(app, sockets=[sock], threads=8, max_request_body_size=MAX_REQUEST, ident=None)
     address = f"http://{host}:{sock.getsockname()[1]}/?t={app.config['TOKEN']}"
-    thread = threading.Thread(target=server.run, name="server", daemon=True)
+    closed = threading.Event()
+
+    def serve():
+        try:
+            server.run()
+        except OSError:  # a Mac complains when what it was listening to is closed
+            if not closed.is_set():
+                raise
+
+    thread = threading.Thread(target=serve, name="server", daemon=True)
     thread.start()
     # Where Quire's MCP finds this window. Its key opens only what an assistant may do.
     for_agents.write_text(json.dumps({"port": sock.getsockname()[1], "host": host, "token": agent, "process": os.getpid()}), encoding="utf-8")
-    no_window, closed = False, threading.Event()
+    no_window = False
 
     def tidy():
         if closed.is_set():
