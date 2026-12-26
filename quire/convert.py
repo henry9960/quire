@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -783,6 +784,9 @@ def find_calibre() -> str | None:
     for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
         if root and (Path(root) / "Calibre2" / "ebook-convert.exe").is_file():
             return str(Path(root) / "Calibre2" / "ebook-convert.exe")
+    for root in ("/Applications", Path.home() / "Applications") if sys.platform == "darwin" else ():
+        if (exe := Path(root) / "calibre.app/Contents/MacOS/ebook-convert").is_file():
+            return str(exe)
     return None
 
 

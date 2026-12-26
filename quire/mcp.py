@@ -146,7 +146,8 @@ class Quire:
         python = Path(sys.executable)
         windowed = python.with_name("pythonw.exe")
         subprocess.Popen([str(windowed if windowed.is_file() else python), str(Path(__file__).parent.parent / "start_quire.py"), "--library", str(self.library)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)  # so that on a Mac it doesn't end with Claude
         end = time.monotonic() + 40
         while time.monotonic() < end:
             time.sleep(0.5)

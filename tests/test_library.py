@@ -1,5 +1,8 @@
+import os
 import sqlite3
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 from helpers import epub, png
@@ -30,7 +33,7 @@ def service(lib):
 def wait(job):
     import time
     for _ in range(600):
-        if job.finished:
+        if job.state not in ("waiting", "running"):
             return job.view()
         time.sleep(0.05)
     raise AssertionError("job never finished")
@@ -243,10 +246,18 @@ def test_a_namesake_on_the_device_is_not_ours(lib, tmp_path):
     assert lib.match_book("The Complete Stories", ["O'Connor, Flannery"]) == (None, False)
 
 
-def test_undo_in_awkward_orders(lib, tmp_path):
+def test_undo_in_awkward_orders(lib, tmp_path, monkeypatch):
     src = epub(tmp_path / "a.epub")
     i = lib.add_file(src)["book"]
     j = lib.add_file(epub(tmp_path / "b.epub", title="B"))["book"]
+    kept, rename = lib.folder(j), os.rename
+
+    def refuse(src, dst):
+        if Path(src) == kept:
+            raise PermissionError(13, "Permission denied")
+        rename(src, dst)
+    if sys.platform != "win32":  # other systems let an open file go, so only a folder that can't be changed is refused
+        monkeypatch.setattr(os, "rename", refuse)
     with open(lib.file(j, "epub"), "rb"):
         r = lib.delete([i, j, 999])
     assert len(r["tokens"]) == 1 and len(r["errors"]) == 2 and lib.search()["total"] == 1
