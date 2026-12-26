@@ -63,10 +63,11 @@ def checks():
     from webview.platforms.cocoa import BrowserView
     app = NSApplication.sharedApplication()
     window = until(lambda: webview.windows and webview.windows[0])
+    assert window.events.loaded.wait(40), "the page never loaded"
 
     def js(script):  # not window.evaluate_js, which the page's security rules forbid
         got, done = [], threading.Event()
-        view = until(lambda: BrowserView.instances.get(window.uid)).webview
+        view = BrowserView.instances[window.uid].webview
         on_main(lambda: view.evaluateJavaScript_completionHandler_(script, lambda value, error: (got.append((value, error)), done.set()) and None))
         assert done.wait(10), "the page doesn't answer"
         assert got[0][1] is None, got[0][1]
@@ -124,7 +125,7 @@ def checks():
         assert js("document.activeElement.value") == "green"
         key("z", 6, CMD)
         value = js("document.activeElement.value")
-        key("z", 6, CMD | SHIFT)
+        key("Z", 6, CMD | SHIFT)
         assert (value, js("document.activeElement.value")) == ("tea", "green"), value
         key("a", 0, CMD)
         key("x", 7, CMD)
