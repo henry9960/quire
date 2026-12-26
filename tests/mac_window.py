@@ -59,7 +59,6 @@ def picture(name):
 def checks():
     import webview
     from AppKit import NSApplication, NSEvent, NSKeyDown, NSKeyUp, NSPasteboard, NSPasteboardTypeString, NSScreen
-    from Foundation import NSURL
     from webview.platforms.cocoa import BrowserView
     app = NSApplication.sharedApplication()
     window = until(lambda: webview.windows and webview.windows[0])
@@ -167,10 +166,11 @@ def checks():
         assert json.loads(until(lambda: js("picked && JSON.stringify(picked)"))) == {"available": True, "path": None}
         js("picked = 0; fetch('/api/pick-folder', {method: 'POST', headers: {'X-Quire': '1', 'Content-Type': 'application/json'}, body: '{}'}).then(r => r.json()).then(r => { picked = r; }); 1")
         until(lambda: on_main(lambda: app.modalWindow()))
-        on_main(lambda: app.modalWindow().setDirectoryURL_(NSURL.fileURLWithPath_(str(pictures))))
+        time.sleep(1)
+        showing = on_main(lambda: app.modalWindow().directoryURL().path())
         panel(agree, here=False)
         got = json.loads(until(lambda: js('picked && JSON.stringify(picked)')))
-        assert Path(got["path"]).resolve() == pictures.resolve(), got
+        assert got["path"] == showing and Path(showing).is_dir(), (got, showing)
 
     def files():
         for accept in ("", ".epub,.azw3,.pdf", "image/*"):
