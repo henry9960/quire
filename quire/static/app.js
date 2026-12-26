@@ -2,7 +2,7 @@ import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, mac, menu,
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
-import { folderRow, folderTile, newFolderTile } from './folders.js';
+import { folderRow, folderTile, newFolderTile, slate } from './folders.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -750,7 +750,8 @@ function drawDocks() {
     const el = h('button', { class: `dock${d.problem ? ' problem' : ''}`, 'data-device': d.problem ? null : d.id, title: d.problem ? null : 'Drop books here to send them', 'aria-current': S.view === 'device' && S.device === d.id ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); go('device', d.id); },
       ondragover: e => { if (e.dataTransfer.types.includes('application/x-quire')) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; el.classList.add('over'); } }, ondragleave: () => el.classList.remove('over'),
       ondrop: e => { el.classList.remove('over'); if (!e.dataTransfer.types.includes('application/x-quire')) return; e.preventDefault(); e.stopPropagation(); job(`/api/devices/${d.id}/send`, { ids: [...S.picked] }); } },
-    h('b', {}, d.name), d.problem ? h('small', {}, d.problem) : d.free != null && h('small', {}, `${size(d.free)} free`));
+    ['kindle', 'kobo'].includes(d.profile) ? slate(d.problem) : icon('files'), h('span', {}, h('b', {}, d.name), d.problem ? h('small', {}, d.problem) : d.free != null && h('small', {}, `${size(d.free)} free`)),
+    d.connection !== 'folder' && !d.problem && h('span', { class: 'plugged', role: 'img', 'aria-label': 'Plugged in', title: 'Plugged in' }, icon('plug')));
     return el;
   }));
 }

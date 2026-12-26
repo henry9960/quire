@@ -13,6 +13,11 @@ function drawing(box, ...paths) {
   return svg;
 }
 const ZIP = 'M0 16A14 14 0 0 1 14 2H162A14 14 0 0 1 176 16V87A13 13 0 0 1 163 100H13A13 13 0 0 1 0 87Z', TEETH = Array.from({ length: 13 }, (_, i) => `M17 ${22 + i * 5.600}h6`).join('');
+// A Kindle lying flat with a page on its screen. A locked one is asleep.
+export const slate = asleep => h('span', { class: `slate${asleep ? ' asleep' : ''}`, 'aria-hidden': 'true' }, drawing('0 0 34 46', ['M5 0H29a5 5 0 0 1 5 5V41a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V5a5 5 0 0 1 5-5Z', 'body'],
+  ['M5 3.500H29a1.500 1.500 0 0 1 1.500 1.500V37a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 37V5A1.500 1.500 0 0 1 5 3.500Z', 'screen'],
+  ...(asleep ? [['M13.500 20.500v-3a3.500 3.500 0 0 1 7 0v3', 'loop'], ['M12.500 20.500h9a1 1 0 0 1 1 1v5.500a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-5.500a1 1 0 0 1 1-1Z', 'lock']]
+    : [['M8 10h9', 'heading'], ['M8 16h18M8 20h18M8 24h18M8 28h18M8 32h10', 'lines']]), ['M14.500 42.300h5', 'chin']));
 // A blank page with a turned corner, for a folder with fewer books than places.
 const paper = () => drawing('0 0 64 84', ['M7 0H46L64 18V77A7 7 0 0 1 57 84H7A7 7 0 0 1 0 77V7A7 7 0 0 1 7 0Z', 'leaf'], ['M46 0L64 18H51A5 5 0 0 1 46 13Z', 'corner'],
   ['M10 20H36', 'line strong'], ['M10 29H52M10 37H34M40 37H50', 'line']);

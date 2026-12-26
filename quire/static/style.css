@@ -157,12 +157,14 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 
 /* devices */
 #docks { padding: 12px 0 0; display: grid; gap: 6px; max-height: 50%; overflow-y: auto; flex: none; }
-.dock { display: block; width: 100%; padding: 10px 12px; border-radius: 10px; background: var(--lit); text-align: left; white-space: normal; }
+.dock { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; border-radius: 10px; background: var(--lit); text-align: left; white-space: normal; }
 .dock:hover { background: var(--btn); }
-.dock b { display: flex; align-items: center; gap: 7px; font-weight: 500; overflow-wrap: anywhere; }
-.dock b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; }
-.dock.problem b::before { background: var(--amber); }
-.dock small { display: block; color: var(--muted); font-size: 12px; margin: 2px 0 0 14px; }
+.dock > span:not([class]) { flex: 1; min-width: 0; } .dock b { display: block; font-weight: 500; overflow-wrap: anywhere; } .dock > svg { flex: none; color: var(--muted); }
+.slate { flex: none; display: block; } .slate svg { display: block; width: 32px; height: 43px; fill: none; stroke: none; stroke-linecap: round; }
+.slate .body { fill: #3b3b3e; } .slate .screen { fill: #ece6d8; } .slate .heading { stroke: #4b463d; stroke-width: 2.400; } .slate .lines { stroke: #b5ad9c; stroke-width: 1.400; } .slate .chin { stroke: #5e5e63; stroke-width: 1.400; }
+.slate.asleep .screen { fill: #77736b; } .slate .lock { fill: #33312d; } .slate .loop { stroke: #33312d; stroke-width: 1.800; }
+.plugged { flex: none; display: grid; color: var(--green); } .plugged svg { width: 20px; height: 20px; }
+.dock small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; } .dock.problem small { color: var(--amber); }
 .dock[aria-current=true] { background: var(--sel); }
 .dock.over { background: var(--accent-soft); border-color: var(--accent); } .dock.over small { color: var(--blue-fg); }
 .nodock { color: var(--muted); font-size: 12.500px; padding: 0 8px; }
