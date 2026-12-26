@@ -39,6 +39,7 @@ try {
 } catch (error) {
   answer = { ok: false, code: ['version', 'protocol', 'timeout', 'blocked', 'html', 'rate', 'unavailable', 'setup', 'auth', 'upstream'].includes(error.code)
     ? error.code : failure(String(error)) };
+  if (['setup', 'upstream'].includes(answer.code) && parseInt(process.versions.node) < 22) answer.code = 'node';
 } finally {
   clearTimeout(timer);
   await client?.close().catch(() => {});

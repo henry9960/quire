@@ -6,17 +6,22 @@ import logging
 import math
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit
 from pathlib import Path
 
 from .sources import BookSource, Found, MAX_BOOK, _block, _bytes, _dotenv, _filled, _link, _texts
+from .tools import find_program
 from .util import BOOK_EXTS, QuireError, split_authors
 
 BRIDGE = Path(__file__).parent / "integrations" / "zlibrary" / "bridge.mjs"
 MESSAGES = {
-    "setup": "needs its MCP setup. See docs/ZLIBRARY.md.",
+    "setup": f"needs its setup, once on each computer. In the Quire folder, run: {'python3' if sys.platform == 'darwin' else 'python'} -m quire.setup_search "
+             "(docs/ZLIBRARY.md says how).",
+    "node": "needs Node.js 22 or newer. Get it from https://nodejs.org, then restart Quire.",
     "version": "needs zlibrary-mcp 1.4.0 with search_books. Its installed tools do not match this adapter.",
     "blocked": "was stopped by the site's browser check. This does not establish that your download quota is used up.",
     "html": "returned HTML instead of JSON. The endpoint may be a web page or browser check.",
@@ -27,6 +32,23 @@ MESSAGES = {
     "protocol": "returned an unexpected MCP response.",
     "upstream": "could not complete the request. Its server did not provide a usable response.",
 }
+
+
+def _run(command, given, timeout, env):
+    """Run the bridge. On a Mac, whatever it started and left behind ends with it."""
+    if os.name == "nt":
+        return subprocess.run(command, input=given, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
+            env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, encoding="utf-8", env=env, process_group=0) as p:
+        try:
+            out, err = p.communicate(given, timeout)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):  # nothing was left
+                pass
+    return subprocess.CompletedProcess(command, p.returncode, out, err)
 
 
 class ZLibraryMCP(BookSource):
@@ -43,13 +65,12 @@ class ZLibraryMCP(BookSource):
     def _call(self, operation, args):
         if self._problem:
             raise QuireError(self._problem)
-        node = shutil.which("node")
+        node = find_program("node")
         if not node:
             raise QuireError(f"{self.name} {MESSAGES['setup']}")
         try:
-            result = subprocess.run([node, str(BRIDGE)], input=json.dumps({"operation": operation, "source": self.source, "args": args}),
-                capture_output=True, text=True, encoding="utf-8", timeout=200 if operation == "download" else 85,
-                env={**os.environ, **self._env}, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            result = _run([node, str(BRIDGE)], json.dumps({"operation": operation, "source": self.source, "args": args}),
+                200 if operation == "download" else 85, {**os.environ, **self._env})
         except subprocess.TimeoutExpired:
             raise QuireError(f"{self.name} {MESSAGES['timeout']}") from None
         except OSError:

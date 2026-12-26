@@ -22,8 +22,10 @@ from functools import partial
 from http.cookiejar import CookieJar
 from pathlib import Path
 
+from .tools import use_mac_certificates
 from .util import QuireError, from_env, human_size, match_key
 
+use_mac_certificates()
 log = logging.getLogger("quire")
 AGENT = {"User-Agent": "Quire/0.1 (desktop ebook library)"}
 MAX_BOOK = 300_000_000
