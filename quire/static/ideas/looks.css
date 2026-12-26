@@ -10,7 +10,7 @@
 :root[data-on~=frost] .stars button { background: none; }
 
 /* initials */
-.face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }
+.face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, -apple-system, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }
 .face.f1 { background: #1f3a29; color: #7fdba0; } .face.f2 { background: #322a55; color: #b7a5ff; } .face.f3 { background: #22384f; color: #8cc4ff; } .face.f4 { background: #4a2a35; color: #ffaac4; } .face.f5 { background: #463617; color: #f2c766; }
 .nav > span.face { flex: none; width: 18px; height: 18px; font-size: 9px; margin: 0 -1px; } .by .face { margin: -3px 7px -3px 0; } td .face { width: 24px; height: 24px; font-size: 11px; margin: -4px 9px -4px 0; vertical-align: baseline; }
 
@@ -24,8 +24,8 @@
 /* highlights on paper */
 :root[data-on~=paper] .quote { position: relative; background: linear-gradient(225deg, transparent 15.5px, #fbfbfd 16px); color: #2a2a33; border: 0; border-radius: 9px 0 9px 9px; padding: 15px 34px 14px 20px; filter: drop-shadow(0 3px 7px rgba(0, 0, 0, .32)); font-family: Georgia, "Iowan Old Style", serif; font-size: 15px; line-height: 1.6; transition: transform .35s var(--spring); }
 :root[data-on~=paper] .quote::before { content: ""; position: absolute; right: 0; top: 0; width: 23px; height: 23px; background: linear-gradient(225deg, transparent 50%, #d9dae4 50%, #ececf3); border-bottom-left-radius: 6px; }
-:root[data-on~=paper] .quote small { color: #6f6f7d; font-family: Inter, "Segoe UI", sans-serif; } :root[data-on~=paper] .quote:hover { transform: translateY(-2px) rotate(-.25deg); }
-:root[data-on~=paper] .quote.note { background: linear-gradient(225deg, transparent 15.5px, #ffe9a3 16px); color: #453510; font-family: Inter, "Segoe UI", sans-serif; font-size: 13.500px; } :root[data-on~=paper] .quote.note::before { background: linear-gradient(225deg, transparent 50%, #d9b84a 50%, #f3d774); } :root[data-on~=paper] .quote.note small { color: #7a6222; }
+:root[data-on~=paper] .quote small { color: #6f6f7d; font-family: Inter, -apple-system, "Segoe UI", sans-serif; } :root[data-on~=paper] .quote:hover { transform: translateY(-2px) rotate(-.25deg); }
+:root[data-on~=paper] .quote.note { background: linear-gradient(225deg, transparent 15.5px, #ffe9a3 16px); color: #453510; font-family: Inter, -apple-system, "Segoe UI", sans-serif; font-size: 13.500px; } :root[data-on~=paper] .quote.note::before { background: linear-gradient(225deg, transparent 50%, #d9b84a 50%, #f3d774); } :root[data-on~=paper] .quote.note small { color: #7a6222; }
 
 /* dropping into a folder */
 #drop .tile { width: 230px; margin: 34px 0 44px; padding: 20px 0 0; display: grid; place-items: center; border: 0; transform: scale(1.35); } #drop .tile:hover { background: none; }
@@ -33,4 +33,4 @@
 
 /* search in the sidebar */
 #side > #search { flex: none; max-width: none; margin: 0 0 10px; border-color: transparent; background: rgba(255, 255, 255, .06); border-radius: 8px; padding: 1px 6px 1px 9px; } #side > #search:focus-within { border-color: var(--accent); }
-#search kbd { flex: none; font: 500 10.500px/1 Inter, "Segoe UI", sans-serif; color: var(--muted); border: 1px solid var(--line-strong); border-radius: 5px; padding: 3px 5px; } :root[data-on~=sidesearch] #where { margin-right: auto; }
+#search kbd { flex: none; font: 500 10.500px/1 Inter, -apple-system, "Segoe UI", sans-serif; color: var(--muted); border: 1px solid var(--line-strong); border-radius: 5px; padding: 3px 5px; } :root[data-on~=sidesearch] #where { margin-right: auto; }

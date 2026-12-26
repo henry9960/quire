@@ -1,4 +1,4 @@
-import { api, dialog, fail, h, plural } from '../ui.js';
+import { api, dialog, fail, h, mac, plural } from '../ui.js';
 import { app, idea } from '../ideas.js';
 
 const base = '/api/ideas/sealed', seen = new Map();
@@ -32,7 +32,7 @@ function part(b) {
 async function setup(b) {
   let line;
   try { line = (await api(`${base}/connect`)).command; } catch (e) { return fail(e); }
-  const copy = text => h('div', { class: 'sealed-say' }, h('p', { class: 'quote' }, text), h('button', { type: 'button', onclick: e => { const to = e.currentTarget; navigator.clipboard.writeText(text).then(() => { to.textContent = 'Copied'; }, () => { to.textContent = 'Select it and press Ctrl+C'; }); } }, 'Copy'));
+  const copy = text => h('div', { class: 'sealed-say' }, h('p', { class: 'quote' }, text), h('button', { type: 'button', onclick: e => { const to = e.currentTarget; navigator.clipboard.writeText(text).then(() => { to.textContent = 'Copied'; }, () => { to.textContent = `Select it and press ${mac ? '\u2318C' : 'Ctrl+C'}`; }); } }, 'Copy'));
   dialog('Sealed notes', [
     h('h3', {}, 'Connect Claude to Quire, once'),
     h('p', {}, 'Open a terminal and run this line. It adds Quire to Claude Code.'),

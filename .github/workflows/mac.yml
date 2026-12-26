@@ -1,4 +1,4 @@
-# Runs the tests on a real Mac, for branches with "mac" in their name.
+# Runs the tests on a real Mac, for branches with "mac" in their name, and starts Quire there as a person would.
 name: Mac
 on:
   push:
@@ -22,3 +22,20 @@ jobs:
       - run: python -m pytest -q -n auto
       - if: always()
         run: node --test tests/*.mjs
+      - name: Start Quire.command
+        if: always()
+        timeout-minutes: 5
+        run: mkdir -p pictures && python tests/mac_start.py pictures
+      - name: The window
+        if: always()
+        timeout-minutes: 3
+        run: |
+          export __PYVENV_LAUNCHER__="$HOME/.quire/env/bin/python"
+          "$HOME/.quire/Quire.app/Contents/MacOS/python" tests/mac_window.py "$RUNNER_TEMP/a folder/sample library" pictures
+          grep -qx 'all good' pictures/window.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 14

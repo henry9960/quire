@@ -17,7 +17,10 @@ import webbrowser
 from pathlib import Path
 
 HOME = Path.home() / ".quire"
-CONSOLE = sys.stderr is not None and sys.stdout is not None  # asked now, because pywebview puts stand-ins there later
+MAC = sys.platform == "darwin"
+if MAC:
+    from . import mac
+CONSOLE = sys.stderr is not None and sys.stdout is not None and (not MAC or mac.seen())  # asked now, because pywebview puts stand-ins there later
 
 
 def agent_file(library: Path) -> Path:
@@ -49,6 +52,8 @@ def alert(text: str) -> None:
     elif sys.platform == "win32":
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text, "Quire", 0x40)
+    elif MAC:
+        mac.alert(text)
 
 
 class Parser(argparse.ArgumentParser):
@@ -59,6 +64,8 @@ class Parser(argparse.ArgumentParser):
 
 def show_window(process: int) -> bool:
     """Bring another Quire's window to the front."""
+    if MAC:
+        return mac.show_window(process)
     if sys.platform != "win32":
         return False
     import ctypes
@@ -89,6 +96,8 @@ def show_open(agents: Path) -> bool:
 
 def window_place(width: int = 1280, height: int = 840) -> dict:
     """A size and place that fit the screen, whatever its size and scaling."""
+    if MAC:
+        return mac.window_place(width, height)
     if sys.platform != "win32":
         return {"width": width, "height": height}
     import ctypes
@@ -113,6 +122,8 @@ def main(argv=None) -> int:
         pass  # a log that can't be written is no reason not to start
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
+        if MAC:
+            mac.prepare()
         return start(argv)
     except Exception as e:
         logging.exception("Quire couldn't start")
@@ -219,7 +230,22 @@ def start(argv) -> int:
     thread.start()
     # Where Quire's MCP finds this window. Its key opens only what an assistant may do.
     for_agents.write_text(json.dumps({"port": sock.getsockname()[1], "host": host, "token": agent, "process": os.getpid()}), encoding="utf-8")
-    no_window = False
+    no_window, closed = False, threading.Event()
+
+    def tidy():
+        if closed.is_set():
+            return
+        closed.set()
+        note.unlink(missing_ok=True)
+        for_agents.unlink(missing_ok=True)
+        server.close()
+        stopped = service.close()
+        lock.close()
+        if not stopped:
+            logging.warning("some work did not stop in time")
+            logging.shutdown()
+            os._exit(0)
+
     try:
         if use_window:
             try:
@@ -228,7 +254,9 @@ def start(argv) -> int:
                     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Quire")
                 window_box.append(webview.create_window("Quire", address, min_size=(760, 520), background_color="#262626", **window_place()))
                 webview.settings["ALLOW_DOWNLOADS"] = True
-                webview.start(private_mode=True, icon=str(Path(__file__).parent / "static" / "quire.ico"))
+                if MAC:
+                    mac.settle_in(window_box[0], tidy)
+                webview.start(private_mode=True, icon=str(Path(__file__).parent / "static" / ("quire.icns" if MAC else "quire.ico")))
             except Exception:
                 logging.exception("the window couldn't open; using the browser")
                 no_window = True
@@ -242,15 +270,7 @@ def start(argv) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        note.unlink(missing_ok=True)
-        for_agents.unlink(missing_ok=True)
-        server.close()
-        stopped = service.close()
-        lock.close()
-        if not stopped:
-            logging.warning("some work did not stop in time")
-            logging.shutdown()
-            os._exit(0)
+        tidy()
     return start([*given, "--browser"]) if no_window else 0
 
 

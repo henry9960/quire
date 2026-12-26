@@ -1,4 +1,4 @@
-import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, mac, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
@@ -601,7 +601,7 @@ function addDialog() {
   input.setAttribute('aria-label', 'Folder');
   const links = h('textarea', { rows: 3, placeholder: 'https://', 'aria-label': 'Links', spellcheck: 'false' });
   const el = dialog('Add books', [h('div', {}, h('button', { type: 'button', class: 'primary', onclick: () => files.click() }, 'Choose files'), files),
-    h('div', { class: 'field' }, h('span', {}, 'Or paste links to essays and articles'), links, h('small', { class: 'hint' }, 'One on each line. Quire fills in the title, author, date and pictures. You can also press Ctrl+V anywhere in the library.'),
+    h('div', { class: 'field' }, h('span', {}, 'Or paste links to essays and articles'), links, h('small', { class: 'hint' }, `One on each line. Quire fills in the title, author, date and pictures. You can also press ${mac ? '\u2318V' : 'Ctrl+V'} anywhere in the library.`),
       h('div', { class: 'row-of' }, h('button', { type: 'button', onclick: async () => { if (await addLinks(links.value)) el.close(); } }, 'Add links'))), folder],
     { save: 'Add folder', quiet: true, onsave: () => start('/api/import/path', { path: input.value }) });
 }
@@ -612,6 +612,8 @@ async function addLinks(text) {
   try { await start('/api/import/links', { text, category: only }); return true; } catch (e) { fail(e); return false; }
 }
 const allLinks = text => /^\s*https?:\/\/\S+(\s+https?:\/\/\S+)*\s*$/i.test(text);
+// A Mac only offers to paste outside a text field when the page says it wants that.
+if (mac) addEventListener('beforepaste', e => { if (S.view === 'library' && !e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault(); });
 addEventListener('paste', e => {
   const text = e.clipboardData?.getData('text/plain') || '', field = e.target.closest?.('input, textarea, [contenteditable]');
   if (!allLinks(text) || readerOpen() || document.querySelector('dialog[open]') || (field && field !== $('#search input'))) return;
@@ -792,7 +794,7 @@ async function loadDevice() {
       h('div', { class: 'row-of' },
         onlyHere.length ? h('button', { class: 'primary', onclick: () => { S.filesPicked = new Set(onlyHere.map(f => f.id)); sync(); } }, 'Select books not in library') : null,
         d.profile === 'kindle' && h('button', { title: 'Saves highlights, notes and your place in each book. This also happens whenever you plug the Kindle in.', onclick: () => job(`/api/devices/${id}/sync`, {}) }, 'Sync now'),
-        d.can_eject && h('button', { onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast('Windows is ejecting the device. Wait for it to disappear before unplugging.'); } catch (e) { fail(e); } } }, 'Eject'),
+        d.can_eject && h('button', { onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast(`${mac ? 'Your Mac' : 'Windows'} is ejecting the device. Wait for it to disappear before unplugging.`); } catch (e) { fail(e); } } }, 'Eject'),
         d.connection === 'folder' && h('button', { onclick: async () => { try { S.devices = (await api(`/api/folders/${id}`, { method: 'DELETE' })).devices; go('library'); } catch (e) { fail(e); } } }, 'Stop using this folder'))), gather('device', d),
     books.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Select all', onchange: e => { S.filesPicked = new Set(e.target.checked ? books.map(f => f.id) : []); sync(); } })), h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'In library'), h('th', { class: 'num' }, 'Format'), h('th', { class: 'num' }, 'Size'))),
       h('tbody', {}, books.map(f => {
@@ -887,7 +889,7 @@ async function settingsDialog(send) {
     h('h3', {}, 'Send to Kindle by email'),
     h('p', { class: 'hint' }, 'Quire emails books from your own account. Find your Kindle\u2019s address, and approve the address you send from, on Amazon under Content and Devices, Preferences, Personal Document Settings.'),
     field('Kindle address', kindle), field('Your email', sender), h('div', { class: 'pair w' }, field('Outgoing mail server', host), field('Port', port)), field('Sign-in name', user),
-    field('App password', password, 'Gmail, iCloud and Yahoo need an app password made in your account\u2019s security settings. It is kept in Windows Credential Manager. Outlook.com no longer allows this kind of sign-in.'),
+    field('App password', password, `Gmail, iCloud and Yahoo need an app password made in your account\u2019s security settings. It is kept in ${mac ? 'your Mac\u2019s Keychain' : 'Windows Credential Manager'}. Outlook.com no longer allows this kind of sign-in.`),
     h('h3', {}, 'Library'), h('p', { class: 'hint' }, s.library),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Fill in missing details when books are added',
       h('span', { class: 'hint' }, 'Sends the title, author and ISBN to Open Library and Google Books. Details a book already has are never changed.')), h('div', { class: 'row-of' }, 'Trash: ', bin, s.trash.items ? h('button', { type: 'button', onclick: () => { el.close(); trashDialog(); } }, 'Show trash') : null, s.trash.items ? h('button', { type: 'button', onclick: e => { const b = e.currentTarget; dialog('Empty the trash?', h('p', {}, `${plural(s.trash.items, 'deleted item')} will be erased. This can\u2019t be undone.`), { save: 'Empty trash', onsave: async () => { const t = await api('/api/trash/empty', { method: 'POST', json: {} }); bin.textContent = `${size(t.size)} in ${plural(t.items, 'item')}`; b.remove(); } }); } }, 'Empty trash') : null),
@@ -929,7 +931,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (inField) e.target.blur(); else { const inPanel = e.target.closest?.('#detail'); clearPick(); if (inPanel) refocus(); } }
   if (S.view !== 'library' || inField) return;
   if (e.key === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pickAll(); }
-  if (e.key === 'Delete' && S.picked.size) remove([...S.picked]);
+  if ((e.key === 'Delete' || mac && e.key === 'Backspace') && S.picked.size) remove([...S.picked]); // a Mac's Delete key
   const here = e.target.closest?.('[data-id]');
   if (here && /^Arrow/.test(e.key)) {
     const all = [...content.querySelectorAll('[data-id]')], i = all.indexOf(here);

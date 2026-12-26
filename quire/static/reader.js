@@ -1,4 +1,4 @@
-import { api, fail, h, icon, prefs as kept, savePrefs, toast } from './ui.js';
+import { api, fail, h, icon, openOutside, prefs as kept, savePrefs, toast } from './ui.js';
 
 const box = document.querySelector('#reader');
 const prefs = kept.reader;
@@ -247,7 +247,7 @@ function follow(e, doc) {
   const url = new URL(href, doc.baseURI);
   const i = book.spine.findIndex(s => new URL(s, location.href).pathname === url.pathname && url.origin === location.origin);
   if (i >= 0) { remember(); show(i, { fragment: decodeURIComponent(url.hash.slice(1)) }).catch(fail); }
-  else if (/^(https?|mailto):$/.test(url.protocol) && url.origin !== location.origin && confirm(`Open this link in your browser?\n\n${url.href}`)) window.open(url.href, '_blank', 'noopener');
+  else if (/^(https?|mailto):$/.test(url.protocol) && url.origin !== location.origin && confirm(`Open this link in your browser?\n\n${url.href}`)) openOutside(url.href);
 }
 
 let wheelAt = 0;

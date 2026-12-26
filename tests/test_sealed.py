@@ -89,7 +89,7 @@ def test_the_line_that_connects_claude_points_at_this_copy(bench):
     line = bench.s.ideas.all["sealed"].connect()["command"]
     python, script, library = [p for p in line.split('"')[1::2]]
     assert " --library " in line and Path(library) == bench.lib.root  # else it would open the usual library instead
-    assert Path(python).name == "python.exe" and Path(python).exists() and Path(script).exists() and "%" not in line
+    assert Path(python).name.startswith("python") and "pythonw" not in Path(python).name and Path(python).exists() and Path(script).exists() and "%" not in line
 
 
 def leave_after(bench, claude, book, *words):
