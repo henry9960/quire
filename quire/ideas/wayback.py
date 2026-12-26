@@ -63,7 +63,7 @@ class WayBack(Idea):
         made = 0
         for _, book_id in sorted(waiting, reverse=True):
             book = self.lib.book(book_id)
-            if made < AT_ONCE and book["status"] not in ("read", "paused"):   # one they put down on purpose isn't pressed on them
+            if made < AT_ONCE and book["status"] != "read":
                 try:
                     small = self.make(book)
                     made += 1

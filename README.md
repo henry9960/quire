@@ -25,8 +25,9 @@ sends by itself as soon as a Kindle is plugged in.
 | Email | Set up once in Settings | EPUB or PDF, to about 36 MB or your mail provider's limit, often less |
 | Amazon's page | *Send another way*, then *Open page* | EPUB or PDF, to 200 MB |
 
-A book you only have as MOBI or AZW3 goes over USB as that file, and by email as an EPUB made from it. Amazon's email
-service no longer takes MOBI.
+The first time a book goes over USB, Quire adds its chapter times (see *Good places to stop*), so a MOBI arrives as AZW3. A
+book with nothing to add goes as the file you have. By email, a MOBI or AZW3 goes as an EPUB made from it, because Amazon's
+email service no longer takes MOBI.
 
 From a Kindle you can copy books into the library.
 Kobo readers, memory cards and plain folders work too.
@@ -43,8 +44,10 @@ through a program in the browser can't be read. Drawings in SVG are left out.
 ## Your place, highlights and notes
 
 Whenever a Kindle is plugged in and unlocked, Quire saves your highlights, your notes and your place in each book it
-knows. *Sync now* on the Kindle's page does it on request. This only reads from the Kindle. What has been saved stays,
-even if you later clear it on the Kindle. Opening a book in Quire carries on from the Kindle's page. **Highlights** shows the covers of the books that have any.
+knows. *Sync now* on the Kindle's page does it on request. What has been saved stays, even if you later clear it on the
+Kindle. Your own books there aren't changed. The only files a sync adds or removes are small ones Quire writes itself, such
+as a reminder from *The way back in*. Opening a book in Quire carries on from the Kindle's page. **Highlights** shows the
+covers of the books that have any.
 
 It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen.
 
@@ -80,8 +83,8 @@ These are part of Quire. Those marked with a star haven't been seen working on a
 - **New Kindle, same page\*:** Quire keeps each book as it is on your Kindle, with your page, ready for a new one.
 - **Teach it once:** correct an author, series, publisher or tag, and Quire offers to do the same to your other books.
 
-Your reading speed, the days before a reminder, and corrections for new books are in Settings, under *Extras*. Reading aids go into
-a book only the first time it's sent. Quire never changes a book that is already on the Kindle by itself.
+Your reading speed, the days before a reminder, and corrections for new books are in Settings, under *Extras*. Chapter times and
+notes go into a book only the first time it's sent, and only over USB, not by email. Quire never changes a book that is already on the Kindle by itself.
 
 ## Design options
 
