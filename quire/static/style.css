@@ -297,7 +297,6 @@ dialog form > .error:not(:empty) { margin: 0 26px 10px; }
 .found b { font-weight: 500; } .found p { color: var(--text-2); overflow-wrap: anywhere; }
 .about-link { color: var(--link); }
 .check { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; align-items: center; } .check .hint { grid-column: 2; }
-.linkrow { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
 
 #toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; width: min(360px, calc(100vw - 36px)); z-index: 40; }
 .toast { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px 13px; display: grid; gap: 7px; box-shadow: 0 6px 20px var(--shadow); overflow-wrap: anywhere; }
@@ -348,7 +347,7 @@ body:has(#reader:not([hidden])) .toast:has(ul) { display: none; }
   #drop { left: 0; grid-template-columns: 1fr; }
   #reader .stage { grid-template-columns: 30px minmax(0, 1fr) 30px; }
   #reader header { flex-wrap: wrap; } #reader header b { order: 9; flex: 1 0 100%; }
-  .hide-s { display: none; } .linkrow { grid-template-columns: 1fr auto; } .linkrow input:nth-child(2) { grid-row: 2; }
+  .hide-s { display: none; }
 }
 
 .extras { margin-top: 20px; } .extras summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; } .extras summary:hover { color: var(--text); }

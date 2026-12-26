@@ -215,7 +215,7 @@ def start(argv) -> int:
     host = "127.0.0.1" if use_window else f"quire-{secrets.token_hex(4)}.localhost"
     agent = secrets.token_urlsafe(32)
     app = create_app(service, pick_folder=pick_folder if use_window else None, host=host,
-                     quit_app=None if use_window else stop.set, links_file=HOME / "links.json", agent_token=agent)
+                     quit_app=None if use_window else stop.set, agent_token=agent)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.bind(("127.0.0.1", args.port))

@@ -10,7 +10,7 @@ const S = {
   view: 'library', at: null, atIndex: 0, opening: null, text: '', filters: [], sort: 'added', desc: true, layout: 'grid', cover: 136, books: [], total: 0,
   picked: new Set(), anchor: null, facets: null, devices: [], detail: null, load: 0,
   device: null, files: [], filesPicked: new Set(), jobs: new Map(),
-  links: [], email: null, filled: 0, hunt: { text: '', results: null, problems: [], busy: false }, after: new Map(), waiting: null, quotes: null, synced: null,
+  email: null, filled: 0, hunt: { text: '', results: null, problems: [], busy: false }, after: new Map(), waiting: null, quotes: null, synced: null,
 };
 await loadPrefs();
 try {
@@ -110,8 +110,6 @@ function drawSections() {
     ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
       f.categories.filter(c => c.parent === null).map(branch), looseTags()),
-    S.links.length > 0 && h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'icon', 'aria-label': 'Edit links', title: 'Edit links', onclick: linksDialog }, icon('pencil'))),
-      S.links.map(l => h('a', { class: 'nav', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, icon('link'), h('span', {}, l.name)))),
     group('Authors', 'author', f.authors), group('Series', 'series', f.series),
   ].filter(Boolean));
   $('#sections').scrollTop = scroll;
@@ -191,23 +189,6 @@ function drawFilters() {
     chosen.length > 0 && h('footer', {}, h('button', { type: 'button', class: 'link', onclick: narrow(() => { S.filters = S.filters.filter(x => !chosen.includes(x)); }) }, 'Clear filters')),
   ].filter(Boolean));
   if (focus >= 0) $('#filters').querySelectorAll('button')[focus]?.focus();
-}
-
-function linksDialog() {
-  const rows = h('div', { class: 'ways' });
-  const add = (l = {}) => rows.append(h('div', { class: 'linkrow' }, h('input', { value: l.name || '', placeholder: 'Name', 'aria-label': 'Name' }), h('input', { value: l.url || '', placeholder: 'https://', 'aria-label': 'Address' }),
-    h('button', { type: 'button', class: 'icon', 'aria-label': 'Remove link', onclick: e => e.currentTarget.parentElement.remove() }, icon('close'))));
-  S.links.forEach(add);
-  if (!S.links.length) add();
-  dialog('Links', [h('p', { class: 'hint' }, 'Shortcuts in the sidebar. They open in your web browser.'), rows, h('div', {}, h('button', { type: 'button', onclick: () => { add(); rows.lastChild.firstChild.focus(); } }, 'Add another'))], {
-    save: 'Save links', onsave: async () => {
-      const links = [...rows.children].map(r => ({ name: r.children[0].value, url: r.children[1].value.trim() })).filter(l => l.url || l.name.trim());
-      const bare = links.find(l => !l.url);
-      if (bare) throw new Error(`\u201c${bare.name.trim()}\u201d needs an address.`);
-      ({ links: S.links } = await api('/api/links', { method: 'PUT', json: { links } }));
-      drawSections();
-    },
-  });
 }
 
 // -- categories ---------------------------------------------------------------------------
@@ -937,7 +918,6 @@ async function settingsDialog() {
       h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } })),
     line('Z-Library login', found.saved || (found.needs_login ? 'For Find books.' : 'Set in the .env file.'), go(found.needs_login ? 'Add' : 'Change', 'Z-Library login', loginDialog)),
     line('Folder or memory card', 'Use one as if it were a Kindle or Kobo.', go('Choose', 'Choose a folder or memory card', folderDialog)),
-    line('Links in the sidebar', S.links.map(l => l.name).join(', '), go('Edit', 'Edit links', linksDialog)),
     line('Trash', s.trash.items ? `${plural(s.trash.items, 'item')}, ${size(s.trash.size)}` : 'Empty', s.trash.items > 0 && go('Show', 'Show the trash', trashDialog)),
     line('Library', s.library),
     h('h3', {}, 'Extras'), ideas.built.filter(b => partOf(b.key)?.setup).map(b => line(b.label, b.what, go('Change', `Change ${b.label}`, () => partOf(b.key).setup(), true))),
@@ -1029,7 +1009,6 @@ addEventListener('drop', async e => {
 
 Object.assign(app, { S, content, reload, go, openDetail, start, track, after: S.after });
 drawDocks();
-api('/api/links').then(({ links }) => { S.links = links; drawSections(); }).catch(() => {});
 go('library');
 pollDevices();
 api('/api/jobs').then(({ jobs }) => jobs.filter(j => ['waiting', 'running'].includes(j.state)).forEach(track)).catch(() => {});

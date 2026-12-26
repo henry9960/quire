@@ -186,11 +186,6 @@ transport and bounded timeouts; see the setup guide.
 - Quire finds the Kindle's page by its words. If its own copy of the book has changed since it was sent, the place can be a little off.
 - Highlights are matched to books by title and author. A subtitle that only one side has can stop a match.
 
-## Links
-
-The sidebar holds shortcuts to websites. *Edit* changes them. They are kept in `%USERPROFILE%\.quire\links.json`
-(`~/.quire/links.json` on a Mac), not with the app or the library.
-
 ## Where things are
 
 Each book has a folder of ordinary files with a `metadata.opf`, so the library is readable without Quire.

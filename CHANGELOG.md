@@ -20,11 +20,11 @@
 - A calmer page: more room, fewer lines and buttons, one title for each page, and filled pills in place of outlined ones.
 - **View** above your books holds sorting, covers or list, cover size, folders, reading status, format and rating.
 - A book's details show *Read* and *Send to Kindle*. The rest is behind the pencil and the three dots.
-- *Add books* also sends to your Kindle, in place of *Upload and send*. Links and the trash are in Settings, which is a small icon beside the name.
+- *Add books* also sends to your Kindle, in place of *Upload and send*. The trash is in Settings, which is a small icon beside the name.
 - Clicking outside a window or a book's details closes it. Unsaved changes are asked about first.
 - Pages change at once, without a fade or a flash.
 - A plugged-in Kindle has its own small picture in the sidebar, with a plug beside it. A locked one looks asleep.
-- Smaller buttons, and menus in Quire's own style. The sidebar has no scrollbar, and a thin line parts the folders from your books.
+- Smaller buttons, and menus in Quire's own style. The sidebar has no scrollbar and no website links, and a thin line parts the folders from your books.
 - Nine looks, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
 
 ### PDFs

@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import posixpath
-import re
 import secrets
 import subprocess
 import sys
@@ -67,7 +66,7 @@ class OpenBooks:
 
 
 def create_app(service: Service, token: str | None = None, pick_folder=None, host: str | None = None,
-               quit_app=None, links_file: Path | None = None, agent_token: str | None = None) -> Flask:
+               quit_app=None, agent_token: str | None = None) -> Flask:
     """`host` is the only name to answer to. Without it, any name for this computer will do."""
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST
@@ -468,25 +467,6 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         lib.set_setting("prefs", found)
         return jsonify(prefs=found)
 
-    # Shortcuts to websites are the person's own, so they are kept in their profile and not with the library.
-    @app.get("/api/links")
-    def links():
-        try:
-            found = json.loads(links_file.read_text(encoding="utf-8-sig")) if links_file else []
-            return jsonify(links=_links(found, strict=False))
-        except (OSError, ValueError, QuireError):
-            return jsonify(links=[])
-
-    @app.put("/api/links")
-    def save_links():
-        found = _links(body().get("links"))
-        if links_file is None:
-            raise QuireError("Links can't be saved here.")
-        tmp = links_file.with_name(links_file.name + ".part")
-        tmp.write_text(json.dumps(found, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, links_file)
-        return jsonify(links=found)
-
     # -- ideas ----------------------------------------------------------------------------------------------
     @app.get("/api/ideas")
     def ideas():
@@ -652,22 +632,6 @@ def site_of(address: str) -> str:
 def _shown(book: Epub, n: int) -> str:
     root = clean(parse_html(book.read(book.spine[n].href)))
     return "".join(root.xpath("//*[local-name()='body']//text()[not(ancestor::*[local-name()='rt' or local-name()='rp'])]"))
-
-
-def _links(found, strict: bool = True) -> list[dict]:
-    if not isinstance(found, list) or (strict and not all(isinstance(x, dict) for x in found)):
-        raise QuireError("The request wasn't understood.")
-    out = []
-    for x in [x for x in found if isinstance(x, dict)][:30]:
-        name, url = str(x.get("name") or "").strip()[:60], str(x.get("url") or "").strip()[:2000]
-        if re.fullmatch(r"[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?", url):
-            url = "https://" + url
-        if not re.match(r"https?://[^\s/]+", url, re.I):
-            if not strict:
-                continue
-            raise QuireError("A link has to start with https:// or http://")
-        out.append({"name": name or urlsplit(url).hostname or url, "url": url})
-    return out
 
 
 def open_folder(path: Path) -> None:
