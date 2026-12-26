@@ -1,4 +1,4 @@
-import { h, plural } from '../ui.js';
+import { fact, h, plural } from '../ui.js';
 import { idea } from '../ideas.js';
 
 const round = n => n >= 10000 ? Math.round(n / 1000) * 1000 : n >= 1000 ? Math.round(n / 100) * 100 : n;
@@ -14,5 +14,5 @@ idea('edges', {
   card: b => b.x?.edges && h('span', { class: 'edges', title: says(b), style: { '--thick': `${thickness(b.x.edges.words)}px` } },
     b.place?.percent > 0 && h('i', { class: 'edges-ribbon', style: { height: `${Math.min(100, b.place.percent)}%` } }),
     b.x.edges.marks.map(p => h('i', { class: 'edges-flag', style: { top: `calc((100% - 3px) * ${p / 100})` } }))),
-  detail: b => b.x?.edges && h('p', { class: 'hint' }, lengthOf(b.x.edges.words)),
+  detail: b => b.x?.edges && fact('Length', lengthOf(b.x.edges.words)),
 });

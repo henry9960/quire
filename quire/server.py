@@ -418,6 +418,20 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
             raise QuireError("Choose the My Clippings.txt file first.")
         return jsonify(service.add_clippings(f.read(100_000_000)))
 
+    @app.get("/api/books/<int:i>/clippings/pages")
+    def clipping_pages(i):
+        return jsonify(service.pages(i))
+
+    @app.get("/api/clippings/<int:c>/place")
+    def clipping_place(c):
+        """Where the reader opens for it."""
+        to = service.passage(c)
+        if "part" not in to:
+            return jsonify(to)
+        with Epub(service.readable(to["book"])[0]) as book:
+            found = sidecar.stretch(_shown(book, to["part"]), to["text"], to["before"])
+        return jsonify(book=to["book"], spine=to["part"], letters=found[0] if found else to["before"], length=found[1] if found else 0)
+
     @app.get("/api/clippings.md")
     def clippings_md():
         book = request.args.get("book", type=int)

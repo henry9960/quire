@@ -1,7 +1,7 @@
 :root[data-on~=midnight] { --bg: #161616; --side: #0f0f0f; --surface: #232323; --hover: #1f1f1f; --sel: #292929; --line: #262626; --line-strong: #353535; --menu: #1e1e1e; --pick: #2d2d2d; --muted: #9a9a9a; --shadow: rgba(0, 0, 0, .65); }
 
 /* frosted panels */
-:root[data-on~=frost] :is(#actions, .toast, #filters, .menu) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] :is(#detail, #actions, .toast, #filters, .menu) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
 :root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
 :root[data-on~=frost] dialog { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog::backdrop { background: rgba(0, 0, 0, .5); }
 

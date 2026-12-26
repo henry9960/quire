@@ -13,7 +13,7 @@ from quire.devices import base
 from quire.devices.manager import DeviceManager
 from quire.devices.storage import StorageDevice
 from quire.dressing import Dressing
-from quire.epub import Epub, write_metadata
+from quire.epub import Epub, parse_html, write_metadata
 from quire.library import OWN, Library
 from quire.mobi_read import MobiFile
 from quire.service import Service
@@ -159,6 +159,40 @@ def test_notes_go_with_their_highlights(bench):
     c = lambda i, kind, loc, text: {"id": i, "kind": kind, "location": loc, "page": "", "text": text}  # noqa: E731
     rows = clippings.paired([c(1, "highlight", "1201-3", "a"), c(2, "note", "1203", "old"), c(3, "note", "1203", "new"), c(4, "note", "9", "alone")])
     assert [(r["text"], r["note"], r["at"]) for r in rows] == [("", "alone", (9, 9)), ("a", "new", (1201, 1203))]
+
+
+def test_a_highlight_opens_the_book_at_its_words(bench):
+    """Also when the words come up more than once, from the note written on them, and when they can't be found."""
+    scenes = [("One", ["She turned the key slowly.", "Nobody went up after dark."]), ("Two", ["Filler, \u201cof a sort\u201d. " * 40, "She turned the key slowly.", "The end of it."])]
+    book, web = bench.add(story(bench.tmp / "a.epub", scenes)), bench.client()
+    bench.mark("The Lamp Room", "Ada Quill", "Nobody went up after dark.", note="why?")
+    bench.mark("The Lamp Room", "Ada Quill", "Words that this copy does not have.")
+    bench.mark("Another Book", "Someone Else", "Not in the library.")
+    bench.sync()
+    ids = {c["text"]: c["id"] for c in web.get("/api/clippings")["clippings"]}
+    spine = web.get(f"/api/read/{book}")["spine"]
+
+    def at(to):
+        page = web.get(spine[to["spine"]]).data
+        shown = sidecar.letters("".join(parse_html(page).xpath("//*[local-name()='body']//text()")))
+        return shown[to["letters"]:][:to["length"]]
+    for text in ("Nobody went up after dark.", "why?"):
+        to = web.get(f"/api/clippings/{ids[text]}/place")
+        assert to["book"] == book and at(to) == "Nobodywentupafterdark"
+    pages = web.get(f"/api/books/{book}/clippings/pages")
+    assert pages == {str(ids[t]): {"page": 1, "about": True} for t in ("Nobody went up after dark.", "why?")}
+    lost = web.get(f"/api/clippings/{ids['Words that this copy does not have.']}/place")
+    assert set(lost) == {"book", "percent"}
+    web.get(f"/api/clippings/{ids['Not in the library.']}/place", expect=400)
+    web.get("/api/clippings/999999/place", expect=400)
+    # The second of two places with the same words, going by its location.
+    bench.at = 24
+    bench.mark("The Lamp Room", "Ada Quill", "She turned the key slowly.")
+    bench.sync()
+    ids = {c["text"]: c["id"] for c in web.get("/api/clippings")["clippings"]}
+    to = web.get(f"/api/clippings/{ids['She turned the key slowly.']}/place")
+    assert at(to) == "Sheturnedthekeyslowly" and to["letters"] > 200
+    assert sidecar.stretch("One two. One two.", "ONE TWO", 5) == (6, 6) and sidecar.stretch("abc", "", 0) is None
 
 
 def test_a_broken_idea_stops_nothing(bench):

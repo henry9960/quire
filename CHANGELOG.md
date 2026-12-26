@@ -9,7 +9,12 @@
 - *Find books* has its search at the top, and empty pages are centred. Without a Kindle, the sidebar shows one with its cable.
 
 ### Your library
-- A selected book fills with blue. Its details open in a pane that slides in from the right edge.
+- Click a highlight or note to open the book in Quire at those words. Your place in the book stays where it was until you turn a page.
+- Highlights show their page. When the Kindle gave only a location, it is about where the page would be in print.
+- A book that Apple Books keeps as a folder is no longer added twice.
+- A selected book lifts a little and a blue ribbon drops into it.
+- A book's details open in a side panel that slides in from the right edge, lit by the colours of its cover. Status, length and categories are a tidy list.
+- The **+** beside a book's categories opens a small menu. Ticks count at once, and a new category can be typed there.
 
 ### Kindle
 - Covers show in the library of newer Kindles, which hide the folder that covers go in. Books that are there already need sending once more.

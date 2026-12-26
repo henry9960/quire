@@ -2,24 +2,34 @@ import { api, fail, h, icon, openOutside, prefs as kept, savePrefs, toast } from
 
 const box = document.querySelector('#reader');
 const prefs = kept.reader;
-let book, id, at, frame, view, timer, onclose, back, loading = 0;
+let book, id, at, frame, view, timer, onclose, back, visiting, loading = 0;
 
-export async function openReader(bookId, closed) {
+// `to` opens it at a highlight: {spine, letters, length}, {percent} or {page}.
+export async function openReader(bookId, closed, to) {
   prefs.size = Math.min(36, Math.max(12, +prefs.size || 19));
   if (!['dark', 'sepia', 'light'].includes(prefs.theme)) prefs.theme = 'dark';
   const info = await api(`/api/read/${bookId}`);
-  book = info; id = bookId; onclose = closed; back = document.activeElement;
+  book = info; id = bookId; onclose = closed; back = document.activeElement; visiting = !!to;
   box.hidden = false;
   document.querySelector('#app').inert = true;
-  if (info.kind === 'pdf') return drawPdf();
+  if (info.kind === 'pdf') return drawPdf(to);
   let sum = 0;
   book.starts = book.sizes.map(s => (sum += s) - s);
   book.total = sum || 1;
-  draw();
+  draw(to);
   const again = info.position?.percent >= 100; // finished, so this is another reading
   const here = info.position, there = info.kindle;
+  const newer = there && there.percent < 98 && !(here && !again && Math.abs(here.percent - there.percent) < .1);
+  if (to) {
+    // Looking something up doesn't move the reader's place, and Go back leads to it.
+    if (newer && there.spine != null) view.trail.push({ spine: there.spine, letters: there.letters });
+    else if (here && !again) view.trail.push({ spine: here.spine, fraction: here.fraction });
+    if (to.spine != null) return show(to.spine, { letters: to.letters, length: to.length });
+    toast(to.percent != null ? 'Opened near the highlight' : 'Quire couldn\u2019t find that highlight in the book');
+    return goTo((to.percent || 0) / 100);
+  }
   // Read on the Kindle since: carry on from there, with a way back to the place kept here.
-  if (there && there.percent < 98 && !(here && !again && Math.abs(here.percent - there.percent) < .1)) {
+  if (newer) {
     if (here && !again) view.trail.push({ spine: here.spine, fraction: here.fraction });
     toast(there.spine != null ? 'Opened at your place on the Kindle' : 'Opened near your place on the Kindle');
     return there.spine != null ? show(there.spine, { letters: there.letters }) : goTo(there.percent / 100);
@@ -38,24 +48,24 @@ function leave() {
   onclose?.();
 }
 
-function drawPdf() {
+function drawPdf(to) {
   box.className = prefs.theme;
   box.replaceChildren(
-    h('header', {}, h('button', { onclick: leave, class: 'row-of' }, icon('back'), 'Library'), h('b', {}, book.title)),
-    h('div', { class: 'stage pdf' }, h('span'), h('iframe', { src: book.url, title: book.title }), h('span')), h('span'));
+    h('header', {}, h('button', { onclick: leave, class: 'row-of' }, icon('back'), to?.from || 'Library'), h('b', {}, book.title)),
+    h('div', { class: 'stage pdf' }, h('span'), h('iframe', { src: book.url + (to?.page ? `#page=${to.page}` : ''), title: book.title }), h('span')), h('span'));
   book.pdf = true;
 }
 
-function draw() {
+function draw(to) {
   frame = h('iframe', { title: book.title, sandbox: 'allow-same-origin' });
   const toc = h('nav', { class: 'toc', hidden: true, 'aria-label': 'Contents' }, book.toc.map(t =>
     h('button', { style: { paddingLeft: `${12 + t.depth * 16}px` }, 'data-spine': t.spine, 'data-fragment': t.fragment, onclick: () => { toc.hidden = true; remember(); show(t.spine, { fragment: t.fragment }).catch(fail); } }, t.title)));
-  const slider = h('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Position in book', onchange: e => goTo(e.target.value / 1000) });
+  const slider = h('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Position in book', onchange: e => { visiting = false; goTo(e.target.value / 1000); } });
   box.replaceChildren(
     h('header', {},
-      h('button', { onclick: leave, class: 'row-of' }, icon('back'), 'Library'),
+      h('button', { onclick: leave, class: 'row-of' }, icon('back'), to?.from || 'Library'),
       h('button', { class: 'contents', onclick: () => { toc.hidden = !toc.hidden; const now = toc.querySelector('[aria-current=true]') || toc.firstChild; if (!toc.hidden) { now?.scrollIntoView({ block: 'center' }); now?.focus(); } }, disabled: !book.toc.length }, 'Contents'),
-      h('button', { class: 'return', hidden: true, onclick: () => { const to = view.trail.pop(); if (to) show(to.spine, { fraction: to.fraction }).catch(fail); } }, 'Go back'),
+      h('button', { class: 'return', hidden: true, onclick: () => { const to = view.trail.pop(); visiting = false; if (to) show(to.spine, to).catch(fail); } }, 'Go back'),
       h('b', {}, book.title),
       h('button', { onclick: () => tune('size', Math.max(12, prefs.size - 1)), 'aria-label': 'Smaller text' }, 'A−'),
       h('button', { onclick: () => tune('size', Math.min(36, prefs.size + 1)), 'aria-label': 'Larger text' }, 'A+'),
@@ -83,6 +93,7 @@ function styles() {
     img{height:auto!important}
     img,svg,video{max-width:100%!important;max-height:calc(100vh - 40px)!important;object-fit:contain;break-inside:avoid}
     blockquote blockquote blockquote blockquote{margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:0!important}
+    ::highlight(quire){background-color:${dark ? 'rgba(255,207,92,.3)' : 'rgba(255,205,60,.55)'}}
     pre{white-space:pre-wrap!important} table{max-width:100%}
     ${dark ? '*{color:inherit!important;background-color:transparent!important;border-color:#555!important} a,a *{color:#5aa9ff!important}' : ''}`;
 }
@@ -115,9 +126,10 @@ async function show(spine, where = {}) {
   const target = where.fragment && (doc.getElementById(where.fragment) || doc.getElementsByName(where.fragment)[0]);
   if (target) {
     view.page = pageOf(target);
-  } else if (where.letters) {
+  } else if (where.letters != null) {
     const spot = letter(doc, where.letters);
     view.page = spot ? pageOf(spot) : 0;
+    if (spot && where.length) shine(doc, spot, letter(doc, where.letters + where.length - 1));
   } else view.page = where.end ? view.pages - 1 : Math.floor((where.fraction || 0) * view.pages + 1e-6);
   settle();
   frame.style.visibility = '';
@@ -135,6 +147,15 @@ function letter(doc, before) {
     }
   }
   return null;
+}
+
+// Marks a highlight's words on the page.
+function shine(doc, from, to) {
+  const w = doc.defaultView;
+  if (!to || !w.CSS?.highlights || !w.Highlight) return;  // an older browser still opens at the right page
+  from = from.cloneRange();
+  from.setEnd(to.endContainer, to.endOffset);
+  w.CSS.highlights.set('quire', new w.Highlight(from));
 }
 
 const step = () => frame.clientWidth;
@@ -156,7 +177,7 @@ function measure() {
 }
 
 const pageOf = what => Math.floor((Math.abs(what.getBoundingClientRect().left + frame.contentWindow.scrollX) + 2) / step());
-const remember = () => { view.trail.push({ spine: at, fraction: view.page / view.pages }); if (view.trail.length > 30) view.trail.shift(); };
+const remember = () => { visiting = false; view.trail.push({ spine: at, fraction: view.page / view.pages }); if (view.trail.length > 30) view.trail.shift(); };
 
 // The first letter on the page. After the text is laid out again, the page that holds it is shown.
 function firstLetter() {
@@ -194,12 +215,13 @@ const percent = () => {
 
 function save(now) {
   clearTimeout(timer);
-  if (!view || book.pdf) return;
+  if (!view || book.pdf || visiting) return;
   api(`/api/read/${id}/position`, { method: 'PUT', json: { spine: at, fraction: view.page / view.pages, percent: percent() } }).catch(now === true ? () => {} : fail);
 }
 
 export function turn(by) {
   if (!view || frame.style.visibility === 'hidden') return;
+  visiting = false;
   const next = view.page + by;
   if (next < 0) { if (at > 0) show(at - 1, { end: true }).catch(fail); }
   else if (next >= view.pages) { if (at < book.spine.length - 1) show(at + 1).catch(fail); }

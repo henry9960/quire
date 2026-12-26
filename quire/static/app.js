@@ -1,4 +1,4 @@
-import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, mac, menu, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { api, coverOf, dialog, face, fact, fail, field, h, icon, loadPrefs, mac, menu, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
@@ -232,18 +232,37 @@ function categoryDialog(c, then) {
     },
   });
 }
-// Which categories some books are in. For one book the ticks show where it is now.
-function categoriesDialog(ids, now, tags = []) {
-  const all = S.facets.categories;
-  if (!all.length) return categoryDialog(null, id => api(`/api/categories/${id}/books`, { method: 'POST', json: { ids } }));
-  const boxes = all.map(c => h('input', { type: 'checkbox', checked: !!now?.includes(c.id) }));
-  const el = dialog(now ? 'Categories' : `Add ${plural(ids.length, 'book')} to categories`, h('div', { class: 'pick' }, all.map((c, i) => h('label', { class: `folder ${c.colour}`, style: { '--depth': c.depth } }, boxes[i], icon('files'), c.name, tagsIn(c.id).some(t => tags.includes(t.name)) && h('small', { class: 'hint' }, `Here through ${tagsIn(c.id).filter(t => tags.includes(t.name)).map(t => t.name).join(', ')}`)))), {
-    save: now ? 'Save categories' : 'Add to categories', left: h('button', { type: 'button', onclick: () => { el.close(); categoryDialog(null, id => api(`/api/categories/${id}/books`, { method: 'POST', json: { ids } })); } }, 'New category'),
-    onsave: async () => {
-      for (const [i, c] of all.entries()) if (boxes[i].checked !== !!now?.includes(c.id)) await api(`/api/categories/${c.id}/books`, { method: 'POST', json: { ids, into: boxes[i].checked } });
-      await reload({ keep: true });
-    },
-  });
+// Which categories some books are in, in a small menu beside the button that asked. Every tick counts at once.
+// It isn't inside the panel, which is drawn again after each tick.
+let shutAt = 0;
+function categoryMenu(from, ids, now = [], tags = []) {
+  if (Date.now() - shutAt < 250) return;  // the press that closed it
+  const mine = new Set(now), spot = from.getBoundingClientRect(), under = from.closest('#actions') ? '#actions' : '#detail';
+  let last = Promise.resolve();
+  const later = work => { last = last.then(work).then(() => reload({ keep: true })).catch(e => { fail(e); draw(); }); return last; };
+  const put = (id, into) => later(async () => { await api(`/api/categories/${id}/books`, { method: 'POST', json: { ids, into } }); mine[into ? 'add' : 'delete'](id); });
+  const row = c => {
+    const through = tagsIn(c.id).filter(t => tags.includes(t.name)).map(t => t.name), box = h('input', { type: 'checkbox', checked: mine.has(c.id), onchange: () => put(c.id, box.checked) });
+    return h('label', { class: `folder ${c.colour}`, style: { '--depth': c.depth }, title: through.length ? `Here through ${through.join(', ')}` : null }, box, icon('files'), h('span', {}, c.name), through.length > 0 && h('small', { class: 'hint' }, 'by tag'));
+  };
+  const list = h('div', { class: 'pick' }), name = h('input', { placeholder: 'New category', 'aria-label': 'New category', maxlength: 80 });
+  const draw = () => list.replaceChildren(...S.facets.categories.map(row));
+  const add = h('form', { onsubmit: e => {
+    e.preventDefault();
+    const called = name.value.trim();
+    if (!called) return;
+    name.value = '';
+    later(async () => { const { id } = await api('/api/categories', { method: 'POST', json: { name: called, colour: COLOURS[S.facets.categories.length % COLOURS.length], parent: null } }); await api(`/api/categories/${id}/books`, { method: 'POST', json: { ids } }); mine.add(id); }).then(draw);
+  } }, icon('plus'), name);
+  const box = h('div', { class: 'menu shelve', popover: 'auto', role: 'group', 'aria-label': 'Categories', onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); box.hidePopover(); $(`${under} .add`)?.focus(); } },
+    ontoggle: e => { if (e.newState === 'closed') { shutAt = Date.now(); box.remove(); } } }, list, add);
+  draw();
+  document.body.append(box);
+  box.showPopover();
+  const { width, height } = box.getBoundingClientRect(), below = spot.bottom + 6;
+  box.style.left = `${Math.max(12, Math.min(spot.left, innerWidth - width - 12))}px`;
+  box.style.top = `${below + height <= innerHeight - 12 ? below : Math.max(12, spot.top - height - 6)}px`;
+  (list.querySelector('input') || name).focus({ preventScroll: true, focusVisible: false });
 }
 
 function filter(fieldName, value) {
@@ -307,7 +326,7 @@ function common(b) {
   return {
     'data-id': b.id, tabindex: -1, draggable: 'true',
     onclick: e => click(e, b), ondblclick: () => { clearTimeout(opener); S.opening = null; read(b.id); },
-    onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (e.key === ' ') toggle(b.id); else { choose(b.id); openDetail(b.id).then(() => $('#detail .main-actions button')?.focus()).catch(fail); } } },
+    onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (e.key === ' ') toggle(b.id); else { S.opening = b.id; choose(b.id); openDetail(b.id).then(() => $('#detail .main-actions button')?.focus()).catch(fail); } } },
     ondragend: () => { if (S.lone) clearPick(); S.lone = false; },
     ondragstart: e => { S.lone = !S.picked.has(b.id); if (S.lone) { closeDetail(); choose(b.id); } e.dataTransfer.setData('application/x-quire', '1'); e.dataTransfer.effectAllowed = 'copy'; },
   };
@@ -341,7 +360,7 @@ function click(e, b) {
   }
   // The panel would cover a book at the right, so there it waits to see whether this is a double click.
   clearTimeout(opener);
-  if (!S.detail) S.opening = b.id;
+  S.opening = b.id;
   choose(b.id);
   const open = () => openDetail(b.id).catch(e => { S.opening = null; fail(e); });
   if (S.detail || e.clientX < innerWidth - 380) return open();
@@ -378,10 +397,11 @@ function drawActions() {
       h('button', { class: 'primary', onclick: () => job(`/api/devices/${S.device}/fetch`, { files }) }, 'Copy to library'),
       h('button', { class: 'danger', onclick: () => removeFromDevice(files) }, 'Remove from device'));
   }
-  bar.hidden = S.view !== 'library' || !ids.length || (ids.length === 1 && [S.detail, S.opening].includes(ids[0]));
+  // One book has its details instead. Among covers the bar is only for several.
+  bar.hidden = S.view !== 'library' || !ids.length || (ids.length === 1 && (S.layout === 'grid' || [S.detail, S.opening].includes(ids[0])));
   if (bar.hidden) return;
   const [send, ...others] = sendButtons(ids);
-  bar.replaceChildren(h('b', {}, `${plural(ids.length, 'book')} selected`), send, h('button', { onclick: () => bulkEdit(ids) }, 'Edit details'), h('button', { onclick: () => categoriesDialog(ids) }, 'Categories'),
+  bar.replaceChildren(h('b', {}, `${plural(ids.length, 'book')} selected`), send, h('button', { onclick: () => bulkEdit(ids) }, 'Edit details'), h('button', { onclick: e => categoryMenu(e.currentTarget, ids) }, 'Categories'),
     ...menu('More', [...others, h('button', { onclick: () => exportDialog(ids) }, 'Save copies'), h('button', { onclick: () => convertDialog(ids) }, 'Convert'), ...gather('bulk', ids), h('button', { class: 'danger', onclick: () => remove(ids) }, 'Delete')]),
     h('button', { class: 'icon', 'aria-label': 'Clear selection', title: 'Clear selection', onclick: clearPick }, icon('close')));
 }
@@ -422,18 +442,18 @@ async function openDetail(id) {
       menu('More', [...others, ...gather('detailActions', b), h('button', { onclick: () => exportDialog([id]) }, 'Save a copy'), b.formats.some(f => !f.drm && !['pdf', 'kfx'].includes(f.format)) && h('button', { onclick: () => convertDialog([id]) }, 'Convert'),
         h('button', { onclick: () => api(`/api/books/${id}/reveal`, { method: 'POST', json: {} }).catch(fail) }, 'Show in folder'), h('button', { class: 'danger', onclick: () => remove([id]) }, 'Delete')]),
       h('button', { class: 'icon', 'aria-label': 'Close details', title: 'Close', onclick: () => clearPick() }, icon('close'))),
-    h('div', { class: 'front' }, coverOf(b, true)), h('h2', {}, b.title),
+    h('div', { class: 'hero' }, h('div', { class: 'back', 'aria-hidden': 'true' }, coverOf(b, true)), h('div', { class: 'front' }, coverOf(b, true)), h('div', { class: 'who' }, h('h2', {}, b.title),
     h('p', { class: 'by' }, face(b.authors[0]), b.authors.length ? b.authors.flatMap((a, i) => [i ? ', ' : '', link(a, 'author')]) : 'Unknown author'),
     b.series && h('p', {}, link(seriesOf(b), 'series', b.series)),
-    h('div', { class: 'stars', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5].map(n => h('button', { 'aria-label': plural(n, 'star'), 'aria-pressed': String(b.rating >= n), onclick: () => patch(id, { rating: b.rating === n ? 0 : n }) }, icon('star')))),
+    h('div', { class: 'stars', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5].map(n => h('button', { 'aria-label': plural(n, 'star'), 'aria-pressed': String(b.rating >= n), onclick: () => patch(id, { rating: b.rating === n ? 0 : n }) }, icon('star')))))),
     h('div', { class: 'main-actions' }, locked ? h('p', { class: 'hint' }, 'This book is locked with DRM. It opens only in the app or on the device it was bought for.')
       : h('button', { onclick: () => read(id), title: b.place?.kindle ? 'From your place on the Kindle' : null }, !(b.place?.percent > 0) ? 'Read' : b.place.percent >= (b.place.kindle ? 98 : 100) ? 'Read again' : 'Continue'), send),
-    h('div', { class: 'state' }, h('select', { 'aria-label': 'Reading status', onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t))),
-      b.kindle ? h('p', { class: 'hint' }, onKindle(b.kindle)) : b.place?.percent > 0 && b.status !== 'read' && h('p', { class: 'hint' }, `${whole(b.place.percent)} read`), gather('detail', b)),
-    h('div', { class: 'tags' }, inside.map(c => h('button', { class: `folder ${c.colour}`, onclick: () => enter(c) }, c.name)), tags.map(t => h('button', { onclick: () => filter('tag', t) }, t)),
-      h('button', { class: 'add', 'aria-label': 'Change categories', title: 'Change categories', onclick: () => categoriesDialog([id], b.categories, b.tags) }, icon('plus'), !inside.length && !tags.length && 'Category')),
+    h('div', { class: 'facts' }, fact('Status', h('select', { 'aria-label': 'Reading status', onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
+      b.kindle ? fact('On your Kindle', onKindle(b.kindle)) : b.place?.percent > 0 && b.status !== 'read' && fact('Progress', `${whole(b.place.percent)} read`), gather('detail', b),
+    fact('Categories', h('div', { class: 'tags' }, inside.map(c => h('button', { class: `folder ${c.colour}`, onclick: () => enter(c) }, c.name)), tags.map(t => h('button', { onclick: () => filter('tag', t) }, t)),
+      h('button', { class: 'add', 'aria-label': 'Change categories', title: 'Change categories', onclick: e => categoryMenu(e.currentTarget, [id], b.categories, b.tags) }, icon('plus'), !inside.length && !tags.length && 'Category')))),
     about && h('p', { class: 'about' }, about),
-    b.clippings.some(c => c.text) ? h('div', { class: 'page' }, h('h3', {}, 'Highlights'), inOrder(b.clippings).map(quote)) : null,
+    b.clippings.some(c => c.text) ? h('div', { class: 'page' }, h('h3', {}, 'Highlights'), inOrder(b.clippings).map(c => quote(c, lookUp))) : null,
     h('details', { class: 'extras', open: S.extras, ontoggle: e => { S.extras = e.target.open; } }, h('summary', {}, 'About this file'),
     h('dl', {}, ...[['Published', [b.publisher, b.pubdate].filter(Boolean).join(', ')], ['Language', b.language], ...Object.entries(b.identifiers).map(([k, v]) => k === 'url' && /^https?:/.test(v) ? ['Web page', h('a', { href: v, target: '_blank', rel: 'noopener noreferrer' }, v.replace(/^https?:\/\/(www\.)?/, ''))] : [k.toUpperCase(), v]), ['Added', new Date(b.added).toLocaleDateString()]]
       .filter(x => x[1]).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
@@ -441,16 +461,25 @@ async function openDetail(id) {
       b.formats.length > 1 && h('button', { class: 'icon', 'aria-label': `Remove ${f.format.toUpperCase()} file`, onclick: () => dialog(`Remove the ${f.format.toUpperCase()} file?`, h('p', {}, 'The book and its other files stay. The removed file goes to Quire\u2019s trash.'), { save: 'Remove file', onsave: async () => { const { tokens } = await api(`/api/books/${id}/files/${f.format}`, { method: 'DELETE' }); await reload({ keep: true }); toast(`${f.format.toUpperCase()} file moved to trash`, { action: 'Undo', run: () => restore(tokens) }); } }) }, icon('close')))))),
   ].filter(Boolean));
   box.scrollTop = top;
+  fillPages(id, b.clippings);
   if (spot >= 0) spots()[spot]?.focus({ preventScroll: true });
   drawActions();
 }
 const whole = n => `${n > 0 && n < 1 ? 'under 1' : Math.floor(n)}%`;
 function onKindle(k) {
   const day = k.read_at && new Date(k.read_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-  return `On your Kindle: ${[k.percent != null ? `${whole(k.percent)} read` : 'opened', day && `last opened ${day}`].filter(Boolean).join(', ')}${k.furthest > k.percent + 2 ? `. Furthest page: ${whole(k.furthest)}` : ''}`;
+  const text = `${[k.percent != null ? `${whole(k.percent)} read` : 'opened', day && `last opened ${day}`].filter(Boolean).join(', ')}${k.furthest > k.percent + 2 ? `. Furthest page: ${whole(k.furthest)}` : ''}`;
+  return text[0].toUpperCase() + text.slice(1);
 }
 function closeDetail() { detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; const box = $('#detail'); box.hidden = true; setTimeout(() => box.hidden && box.replaceChildren(), 340); }  // emptied once it has slid away
 async function patch(id, changes) { try { await api(`/api/books/${id}`, { method: 'PATCH', json: changes }); await reload({ keep: true }); } catch (e) { fail(e); } }
+let looking = false;
+async function lookUp(c) {
+  if (looking) return;
+  looking = true;
+  try { const to = await api(`/api/clippings/${c.id}/place`); await openReader(to.book, () => reload({ keep: true }).catch(fail), { ...to, from: S.view === 'highlights' && 'Highlights' }); } catch (e) { fail(e); }
+  looking = false;
+}
 const read = id => openReader(id, () => reload({ keep: true }).catch(fail)).catch(fail);
 const list = v => v.split(',').map(x => x.trim()).filter(Boolean);
 const names = v => v.split(/[;&]/).map(x => x.trim()).filter(Boolean);
@@ -867,7 +896,16 @@ async function search(text) {
   if (S.view === 'find') drawFind();
 }
 // -- highlights ----------------------------------------------------------------------------------------------------
-const quote = c => h('div', { class: `quote${c.kind === 'note' ? ' note' : ''}` }, c.text, h('small', {}, [c.kind === 'note' && 'Note', c.page && `Page ${c.page}`, c.location && `Location ${c.location}`].filter(Boolean).join(', ')));
+// Pressing one opens the book at those words. Selecting some of them to copy doesn't.
+const quote = (c, open) => h('div', { class: `quote${c.kind === 'note' ? ' note' : ''}`, ...open && { role: 'button', tabindex: 0, title: 'Open in the book', onclick: () => { if (!String(getSelection())) open(c); },
+  onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(c); } } } }, c.text, h('small', { 'data-clip': c.id }, whereabouts(c)));
+const whereabouts = (c, found) => [c.kind === 'note' && 'Note', c.page ? `Page ${c.page}` : found && `${found.about ? 'About page' : 'Page'} ${found.page}`, c.location && `Location ${c.location}`].filter(Boolean).join(', ');
+// Most highlights come with only a Kindle location, so their page is worked out from the book and filled in after.
+async function fillPages(book, all) {
+  if (!book || !all.some(c => c.text && !c.page)) return;
+  const pages = await api(`/api/books/${book}/clippings/pages`).catch(() => ({}));
+  for (const c of all) if (pages[c.id]) for (const el of document.querySelectorAll(`small[data-clip="${c.id}"]`)) el.textContent = whereabouts(c, pages[c.id]);
+}
 const placeOf = c => parseInt(c.location || c.page, 10) || 0;
 const inOrder = all => all.filter(c => c.text).sort((x, y) => placeOf(x) - placeOf(y));
 async function drawHighlights() {
@@ -891,10 +929,11 @@ async function drawHighlights() {
     const g = groups.get(S.quotes);
     if (g) {
       const b = bookOf(g);
-      return content.replaceChildren(h('div', { class: 'page' }, h('button', { class: 'link back', onclick: () => show(null) }, 'All highlights'),
+      content.replaceChildren(h('div', { class: 'page' }, h('button', { class: 'link back', onclick: () => show(null) }, 'All highlights'),
         h('header', { class: 'about-book' }, h('div', { class: 'frame' }, coverOf(b)), h('div', {}, h('h2', {}, b.title), h('p', { class: 'hint' }, [b.authors.join(', '), count(g)].filter(Boolean).join('. ')),
           h('div', { class: 'row-of' }, b.id && h('button', { onclick: () => read(b.id) }, 'Read'), b.id && save(`/api/clippings.md?book=${b.id}`), b.id && gather('highlights', b, g)))),
-        inOrder(g).map(quote)));
+        inOrder(g).map(c => quote(c, b.id && lookUp))));
+      return void fillPages(b.id, g);
     }
     S.quotes = null;
     const all = [...groups].sort((x, y) => Math.max(...y[1].map(c => c.id)) - Math.max(...x[1].map(c => c.id)));

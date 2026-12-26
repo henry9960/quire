@@ -121,6 +121,8 @@ export function menu(label, items) {
   return [open, box];
 }
 
+// A line in a book's details.
+export const fact = (label, value) => h('div', { class: 'fact' }, h('span', { class: 'k' }, label), typeof value === 'string' ? h('p', { class: 'hint' }, value) : value);
 export const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', { class: 'hint' }, hint));
 
 // Tints from the palette for books without a cover: [fill, text].

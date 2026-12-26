@@ -17,7 +17,7 @@ from test_library import lib, service, wait  # noqa: F401 - fixtures
 from quire import articles, convert, keychain, mail, server
 from quire.ideas._spelling import Speller
 from quire.library import Library
-from quire.service import _named_path
+from quire.service import _named_path, _pack
 from quire.util import QuireError, same_place
 
 mac = pytest.mark.skipif(sys.platform != "darwin", reason="Mac only")
@@ -182,6 +182,8 @@ def test_books_that_are_folders_and_a_macs_own_files(lib, service, tmp_path):  #
     assert view["failed"] == 0 and {r["title"] for r in view["results"]} == {"Kept as a Folder", "Two"}
     view = wait(service.import_path(str(there / "One.epub")))
     assert view["results"][0]["result"] == "duplicate" or lib.search()["total"] == 2
+    with zipfile.ZipFile(_pack(there / "One.epub", tmp_path / "packed.epub")) as z:
+        assert z.getinfo("mimetype").date_time[0] == 1980, "the time of packing would make it a different file each time"
     assert not list(service.uploads.iterdir())
 
 

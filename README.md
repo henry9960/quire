@@ -71,7 +71,7 @@ Whenever a Kindle is plugged in and unlocked, Quire saves your highlights, your 
 knows. *Sync now* on the Kindle's page does it on request. What has been saved stays, even if you later clear it on the
 Kindle. Your own books there aren't changed. The only files a sync adds or removes are small ones Quire writes itself, such
 as a reminder from *The way back in*. Opening a book in Quire carries on from the Kindle's page. **Highlights** shows the
-covers of the books that have any.
+covers of the books that have any. Click a highlight or note there to open the book in Quire at those words.
 
 It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen.
 

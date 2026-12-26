@@ -125,3 +125,21 @@ def find_letters(parts: int, read, wanted: str, near: int) -> tuple[int, int] | 
             if at >= 0 and (size > 18 or seen[i].find(want, at + 1) < 0):
                 return i, at
     return None
+
+
+def stretch(shown: str, words: str, near: int) -> tuple[int, int] | None:
+    """(letters before it, how many letters) for some words in a part's text, choosing the place closest to `near`."""
+    hay, want = letters(shown), letters(words)
+    if len(hay.casefold()) == len(hay) and len(want.casefold()) == len(want):
+        hay, want = hay.casefold(), want.casefold()
+    for size in dict.fromkeys((len(want), 60, 30)):
+        if not 0 < size <= len(want):
+            continue
+        found, at = [], hay.find(want[:size])
+        while at >= 0:
+            found.append(at)
+            at = hay.find(want[:size], at + 1)
+        if found:
+            at = min(found, key=lambda a: abs(a - near))
+            return at, min(len(want), len(hay) - at)
+    return None

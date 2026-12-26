@@ -38,6 +38,7 @@ from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_n
 log = logging.getLogger("quire")
 # What to start from when a book has to be converted, best first.
 SOURCES = ("epub", "azw3", "mobi", "azw", "prc", "fb2", "docx", "html", "txt", "cbz")
+WORDS_A_PAGE = 275  # in a printed book, roughly
 
 
 class Service:
@@ -136,9 +137,51 @@ class Service:
             near = text and m["location"] and text.at_location(m["at"][0]) or (m["at"][0] / top * reached if top else None)
             spot = text and m["text"] and text.find(m["text"], near)
             chapter = text.chapter(spot.start) if spot else None
-            m.update(passage=spot.start if spot else None, end=spot.end if spot else None,
+            m.update(passage=spot.start if spot else None, end=spot.end if spot else None, offset=spot.offset if spot else None, near=near,
                      percent=text.percent(spot.start) if spot else None, chapter=chapter.title if chapter else None)
         return marks
+
+    def pages(self, book_id: int) -> dict[int, dict]:
+        """{highlight or note: {page, about}} for those whose words are in the book. A PDF has real pages; elsewhere it is about where
+        the page would be in print."""
+        marks = [m for m in self.highlights(book_id) if m["passage"] is not None]
+        if not marks:
+            return {}
+        text, pdf = self.text(book_id), self.readable(book_id)[1] == "pdf"
+        out = {}
+        for m in marks:
+            page = text.passages[m["passage"]].part + 1 if pdf else text.words_before[m["passage"]] // WORDS_A_PAGE + 1
+            for i in {m["id"], m["note_id"]} - {None}:
+                out[i] = {"page": page, "about": not pdf}
+        return out
+
+    def passage(self, clipping_id: int) -> dict:
+        """Where the reader should open for a highlight or note: {book, part, before, text}, where `before` is how many letters
+        of that part come first. Only {book, percent} when its words can't be found, and {book, page} in a PDF."""
+        row = next((c for c in self.lib.clippings() if c["id"] == clipping_id), None)
+        if not row or not row["book"]:
+            raise QuireError("That book isn't in your library.")
+        book, (_, kind) = row["book"], self.readable(row["book"])
+        marks = self.highlights(book)
+        # A note opens at the words it was written on. An older version of one isn't paired, so it goes by its place.
+        mark = next((m for m in marks if clipping_id in (m["id"], m["note_id"])), None)
+        if mark is None:
+            at = clippings.paired([row])[0]["at"][0]
+            mark = next((m for m in marks if at and m["at"][0] <= at <= m["at"][1]), None)
+        if mark and mark["passage"] is not None:
+            passages = self.text(book).passages
+            n = mark["passage"]
+            part = passages[n].part
+            if kind == "pdf":
+                return {"book": book, "page": part + 1}
+            before, i = mark["offset"], n - 1
+            while i >= 0 and passages[i].part == part:
+                before += len(sidecar.letters(passages[i].text))
+                i -= 1
+            return {"book": book, "part": part, "before": before, "text": mark["text"]}
+        if kind == "pdf":
+            return {"book": book, "page": int(row["page"]) if row["page"].isdecimal() else 1}
+        return {"book": book, "percent": mark["near"] if mark else None}
 
     def study(self) -> None:
         """Let the ideas that are on read any book they haven't, in the background."""
@@ -1032,7 +1075,8 @@ def _unpacked(folder: Path) -> bool:
 
 def _pack(folder: Path, dest: Path) -> Path:
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("mimetype", "application/epub+zip", zipfile.ZIP_STORED)
+        # Without the time of packing, so that the same book gives the same file and isn't added twice.
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", zipfile.ZIP_STORED)
         for path in sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()):
             if path.name not in (".DS_Store", "mimetype", "iTunesMetadata.plist"):
                 z.write(path, path.relative_to(folder).as_posix())
