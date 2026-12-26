@@ -61,12 +61,17 @@ class Bench:
         (self.kindle / "documents").mkdir(parents=True)
         (self.kindle / "system" / "thumbnails").mkdir(parents=True)
         self.lib.set_setting("folders", [str(self.kindle)])
-        for i in self.s.ideas.all.values():  # even what is always on, so that each can be tried by itself
-            i.switch = i.ready = True
-        self.lib.set_setting("switches", {i.key: i.key in on for i in self.s.ideas.all.values()})
+        for i in self.s.ideas.all.values():  # each is tried by itself
+            i.ready = i.key in on
         self.s.devices.rescan()
         self.device = self.s.devices.list()[0]["id"]
         self.done()
+
+    def turn(self, key, on):
+        """Have one idea at work, or not."""
+        self.s.ideas.all[key].ready = on
+        if on and self.s.ideas.all[key].studies:
+            self.s.study()
 
     def add(self, path):
         found = self.lib.add_file(path)["book"]

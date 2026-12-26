@@ -10,12 +10,11 @@ before anything is built on it.
 On 26 Dec 2026 everything here was built except 7 and 21, tried, and then cut down to what was wanted. The text below is as it was
 written before building.
 
-- **Part of Quire:** 2, 6, 9, 10, PDFs that reflow, Jackets and Teach it once.
-- **A switch in Design options, on from the start:** 1.
-- **Listed there but not ready:** Sealed notes.
+- **Part of Quire:** 1, 2, 6, 9, 10, PDFs that reflow, Jackets and Teach it once.
+- **Listed in Settings as not ready yet:** Sealed notes.
 - **Taken out again:** the rest. Their code is in the git history, up to commit `56f4380`.
 
-Ten looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Every folder in glass, Zipped when
+Nine looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Zipped when
 finished, Clip a favourite, Author initials, Tidy list, Highlights on paper, Drop into a folder and Search in the sidebar.
 
 ## The big finding

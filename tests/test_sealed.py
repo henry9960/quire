@@ -154,8 +154,8 @@ def test_what_an_assistant_may_not_do(bench, lamp, claude):
     assert web.delete(f"/api/ideas/sealed/{lamp}/notes")["sealed"] == 0
     web.put(f"/api/ideas/sealed/{lamp}", json={"on": False})
     assert "hasn't let" in claude("read_ahead", book_id=lamp)
-    bench.s.ideas.turn("sealed", False)
-    assert "Turn on" in claude("read_ahead", book_id=lamp)
+    bench.turn("sealed", False)
+    assert "ready yet" in claude("read_ahead", book_id=lamp)
     assert claude("read_ahead", book_id=999)
 
 

@@ -1,11 +1,11 @@
-// What the ideas in quire/ideas add to the page, and the switches some of them have in Design options. This file imports nothing, so anything may use it.
-const parts = new Map(), chosen = new Map();
-export const options = { switches: [], built: [], groups: [], modules: [] };
+// What the ideas in quire/ideas add to the page, and what it knows about them. This file imports nothing, so anything may use it.
+const parts = new Map(), chosen = new Set();
+export const ideas = { built: [], later: [], modules: [] };
 
 // What app.js offers to the ideas: S, reload, go, openDetail, job and so on. Filled in when it starts.
 export const app = {};
 
-// An idea's part of the page. Every hook is optional. One with a switch is only called while it is on:
+// An idea's part of the page. Every hook is optional, and none is called for one that isn't ready:
 //   card(b)            something laid over a book's cover (an element, a list or nothing)
 //   cover(b, large)    draws the cover of a book that has none; the first idea to return something wins
 //   detail(b)          elements for the details panel, under the reading status
@@ -17,16 +17,15 @@ export const app = {};
 //   device(d)          something at the top of a connected device's page
 //   synced(result)     after a sync
 //   saved(id, before)  after the person edited a book's details; `before` is the book as it was
-//   turned(on)         the switch was changed, or Quire has just opened. Called whether it is on or off
-//   setup()            opens the idea's own settings, from a button in Design options, or in Settings if it has no switch
+//   setup()            opens the idea's own settings, from Settings
 export function idea(key, hooks) { parts.set(key, hooks); }
 
-export const on = key => chosen.get(key) === true;
-export function learn(found) { Object.assign(options, found); chosen.clear(); for (const b of found.built) chosen.set(b.key, true); for (const s of found.switches) chosen.set(s.key, s.on); tell(); }
-// Styles follow :root[data-on~="key"], and an idea with turned(on) hears about its switch, also when Quire opens.
-export function tell() {
-  document.documentElement.dataset.on = [...chosen].filter(([, is]) => is).map(([key]) => key).join(' ');
-  for (const [key, p] of parts) p.turned?.(on(key));
+export const on = key => chosen.has(key);
+// Styles follow :root[data-on~="key"].
+export function learn(found) {
+  Object.assign(ideas, found); chosen.clear();
+  for (const b of found.built) chosen.add(b.key);
+  document.documentElement.dataset.on = [...chosen].join(' ');
 }
 export const partOf = key => parts.get(key);
 const active = hook => [...parts].filter(([key, p]) => p[hook] && on(key));

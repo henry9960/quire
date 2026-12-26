@@ -1,8 +1,7 @@
 import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
-import { app, first, gather, learn, on, options, partOf, tell, view as ideaView } from './ideas.js';
-import { closeOptions, optionsOpen, toggleOptions } from './options.js';
+import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
 import { folderTile, newFolderTile, travel } from './folders.js';
 
 const $ = s => document.querySelector(s);
@@ -15,11 +14,10 @@ const S = {
 };
 await loadPrefs();
 try {
-  learn(await api('/api/options'));
-  for (const m of options.modules) document.head.append(h('link', { rel: 'stylesheet', href: `/static/ideas/${m}.css` }));
-  const loaded = await Promise.allSettled(options.modules.map(m => import(`./ideas/${m}.js`)));
+  learn(await api('/api/ideas'));
+  for (const m of ideas.modules) document.head.append(h('link', { rel: 'stylesheet', href: `/static/ideas/${m}.css` }));
+  const loaded = await Promise.allSettled(ideas.modules.map(m => import(`./ideas/${m}.js`)));
   for (const r of loaded) if (r.status === 'rejected') console.error(r.reason);
-  tell();
 } catch (e) { console.error(e); }
 for (const k of ['sort', 'desc', 'layout', 'cover']) if (typeof prefs.view[k] === typeof S[k]) S[k] = prefs.view[k];
 const unfolded = new Set(prefs.view.unfolded || ['tags']); // categories open in the sidebar, 'tags' for the tags in none, 'folders' when the big folders are put away
@@ -47,13 +45,6 @@ async function reload({ keep = false } = {}) { // resolves when the page is draw
   drawSections();
   if (S.view === 'library') { drawLibrary(); content.scrollTop = keep ? top : 0; if (keep) refocus(); }
   if (S.detail) openDetail(S.detail).catch(() => closeDetail());
-}
-// After a switch in Design options was turned.
-function refresh() {
-  const own = ideaView(S.view), usual = ['library', 'highlights', 'find', 'device'].includes(S.view);
-  if (!own && !usual) return go('library');
-  if (S.view === 'library') return reload({ keep: true }).catch(fail);
-  reload({ keep: true }).then(() => own ? ideaDraw(own) : S.view === 'highlights' ? drawHighlights() : S.view === 'find' ? drawFind() : loadDevice()).catch(fail);
 }
 const ideaDraw = v => Promise.resolve(v.draw(content)).catch(fail);
 
@@ -900,7 +891,8 @@ async function settingsDialog(send) {
     h('h3', {}, 'Library'), h('p', { class: 'hint' }, s.library),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Fill in missing details when books are added',
       h('span', { class: 'hint' }, 'Sends the title, author and ISBN to Open Library and Google Books. Details a book already has are never changed.')), h('div', { class: 'row-of' }, 'Trash: ', bin, s.trash.items ? h('button', { type: 'button', onclick: () => { el.close(); trashDialog(); } }, 'Show trash') : null, s.trash.items ? h('button', { type: 'button', onclick: e => { const b = e.currentTarget; dialog('Empty the trash?', h('p', {}, `${plural(s.trash.items, 'deleted item')} will be erased. This can\u2019t be undone.`), { save: 'Empty trash', onsave: async () => { const t = await api('/api/trash/empty', { method: 'POST', json: {} }); bin.textContent = `${size(t.size)} in ${plural(t.items, 'item')}`; b.remove(); } }); } }, 'Empty trash') : null),
-    h('h3', {}, 'Extras'), options.built.filter(b => partOf(b.key)?.setup).map(b => h('div', { class: 'way' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what)), h('button', { type: 'button', 'aria-label': `Change ${b.label}`, onclick: () => partOf(b.key).setup() }, 'Change'))),
+    h('h3', {}, 'Extras'), ideas.built.filter(b => partOf(b.key)?.setup).map(b => h('div', { class: 'way' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what)), h('button', { type: 'button', 'aria-label': `Change ${b.label}`, onclick: () => partOf(b.key).setup() }, 'Change'))),
+    ideas.later.length > 0 && [h('h3', {}, 'Not ready yet'), ideas.later.map(b => h('div', { class: 'way later', 'aria-disabled': 'true' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what))))],
     h('h3', {}, 'Devices'), h('div', {}, h('button', { type: 'button', onclick: () => { el.close(); folderDialog(); } }, 'Use a folder or memory card')),
     s.can_quit && h('div', {}, h('button', { type: 'button', onclick: async () => { try { await api('/api/quit', { method: 'POST', json: {} }); document.body.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Quire has closed'), h('p', {}, 'You can close this tab. Start Quire again whenever you like.'))); } catch (e) { fail(e); } } }, 'Quit Quire')),
     h('p', { class: 'hint' }, `Quire ${s.version}`),
@@ -925,7 +917,6 @@ $('#layout').addEventListener('click', e => { const b = e.target.closest('button
 $('#quick').addEventListener('click', quickSend);
 $('#add').addEventListener('click', addDialog);
 $('#settings').addEventListener('click', () => settingsDialog());
-$('#options').addEventListener('click', toggleOptions);
 $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
 $('#main').addEventListener('click', e => { if (!e.target.closest('#menu')) $('#side').classList.remove('open'); });
 
@@ -933,7 +924,6 @@ addEventListener('keydown', e => {
   if (readerOpen()) return readerKeys(e);
   if (document.querySelector('dialog[open]')) return;
   const inField = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'checkbox';
-  if (e.key === 'Escape' && optionsOpen()) return closeOptions();
   if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !$('#search').hidden) { e.preventDefault(); $('#side').classList.toggle('open', on('sidesearch')); $('#search input').select(); return; }
   if (e.key === '/' && !inField) { e.preventDefault(); $('#search input').focus(); }
   if (e.key === 'Escape') { if (inField) e.target.blur(); else { const inPanel = e.target.closest?.('#detail'); clearPick(); if (inPanel) refocus(); } }
@@ -983,7 +973,7 @@ addEventListener('drop', async e => {
   else toast('None of those files are books Quire can read.');
 });
 
-Object.assign(app, { S, content, reload, refresh, go, openDetail, start, track, after: S.after });
+Object.assign(app, { S, content, reload, go, openDetail, start, track, after: S.after });
 drawLayout(); drawDocks();
 api('/api/links').then(({ links }) => { S.links = links; drawSections(); }).catch(() => {});
 go('library');

@@ -42,7 +42,7 @@ LONG = [*prose(2500, "Ash"), "* * *", *SCENE, "<hr/>", *prose(2500, "Cod"), "<p>
 
 
 def test_stops(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     book = bench.add(story(bench.tmp / "a.epub", [("Copyright", ["\u00a9 2020"]), ("1. The Well", LONG), ("Who goes there?", prose(1200)), ("Index",
         prose(900))]))
     bench.send(book)
@@ -62,7 +62,7 @@ def test_stops(bench):
 
 
 def test_stops_find_every_kind_of_break(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     body = [*prose(2200, "Ash"), "<p>\u00a0</p>", *prose(2200, "Bay"), "<p style='margin-top:2em'>Cod starts here, after a wider "
                                                                        "gap.</p>", *prose(2200, "Cod"),
             "<p class='scene-break'><img src='img/cover.png' alt=''/></p>", *prose(2200, "Dab"), "<p style='margin:2em 3em'>A letter, set "
@@ -74,7 +74,7 @@ def test_stops_find_every_kind_of_break(bench):
 
 @pytest.mark.filterwarnings("ignore:Duplicate name")
 def test_breaks_that_only_the_stylesheet_knows(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     p = lambda words, name="": f"<p class='{name or 'body'}'>{words}</p>"  # noqa: E731
     page = ("<html><head><link rel='stylesheet' href='../css/main.css'/></head><body><h1 id='top0'>The Well</h1>" +
         p("Zero opens the chapter without an indent, as is usual.", "x1") + "".join(map(p, prose(2200, "Ash")))
@@ -90,7 +90,7 @@ def test_breaks_that_only_the_stylesheet_knows(bench):
 
 @pytest.mark.filterwarnings("ignore:Duplicate name")
 def test_part_and_chapter_at_one_place(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     nav = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
            '<nav epub:type="toc"><ol><li><a href="text/ch0.xhtml#top0">Part One</a>'
            '<ol><li><a href="text/ch0.xhtml#top0">The Well</a></li>'
@@ -101,7 +101,7 @@ def test_part_and_chapter_at_one_place(bench):
 
 
 def test_stops_in_odd_books(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     plain = bench.add(story(bench.tmp / "a.epub", [("One", ["Hello."])]))
     cjk = bench.add(story(bench.tmp / "b.epub", [("\u4e00", ["\u6d77\u306f\u9759\u304b\u3060\u3063\u305f\u3002" * 20] * 60)], title="Umi",
         language="ja"))
@@ -121,7 +121,7 @@ TALE = [("One", ["The lamp room smelled of oil. Mr Ferris kept the key.", "Nobod
 
 
 def test_a_huge_book(bench):
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     book = bench.add(story(bench.tmp / "a.epub", [(f"Chapter {n}", [*prose(9000, "Ash"), "* * *", *prose(9000, "Bay")]) for n in range(20)]))
     began = time.monotonic()
     bench.send(book)
@@ -131,7 +131,7 @@ def test_a_huge_book(bench):
 
 def test_books_without_pages_of_their_own(bench):
     """A PDF, and a book that went away."""
-    bench.s.ideas.turn("stops", True)
+    bench.turn("stops", True)
     pdf = bench.tmp / "Plain.pdf"
     doc = pypdfium2.PdfDocument.new()
     doc.new_page(300, 400)

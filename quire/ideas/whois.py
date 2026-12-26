@@ -11,12 +11,9 @@ MOST = 400  # notes in one book
 
 
 class WhoIs(Idea):
-    key, group = "whois", "While you read"
+    key = "whois"
     label = "Who's this again?"
     what = "On your Kindle, when someone in a book comes back after a long time, their name opens the sentences that first introduced them."
-    switch = default = True
-    off = "Off: books go to your Kindle without these notes."
-    unproven = "Not yet tried on a real Kindle."
 
     def dress(self, book, text, dressing):
         margin = Margin(dressing, text, self.key, "Notes on names")

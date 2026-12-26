@@ -26,12 +26,10 @@ QUOTED = re.compile(r"[\u201c\"]([^\u201c\u201d\"]{12,})[\u201d\"]")
 
 
 class Sealed(Idea):
-    key, group = "sealed", "Not ready yet"
+    key = "sealed"
     label = "Sealed notes"
     what = "Claude reads ahead in the books you choose and leaves notes that open once you\u2019ve passed their last clue."
-    switch, ready = True, False
-    off = "Off: no assistant can read your books\u2019 text, and sealed notes stay shut."
-    unproven = "Not yet tried on a real Kindle."
+    ready = False
     schema = ("CREATE TABLE IF NOT EXISTS sealed_books(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE);"
               "CREATE TABLE IF NOT EXISTS sealed(id INTEGER PRIMARY KEY AUTOINCREMENT, book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, "
               "after INTEGER NOT NULL, after_words TEXT NOT NULL, about INTEGER NOT NULL, sentence TEXT NOT NULL, text TEXT NOT NULL, "

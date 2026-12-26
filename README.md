@@ -80,15 +80,14 @@ These are part of Quire. Those marked with a star haven't been seen working on a
 - **The way back in\*:** after two weeks away from a book, a two-page reminder appears on your Kindle.
 - **PDFs that reflow\*:** *Make a reflowing copy*, in a PDF's details, makes a book whose text fits the Kindle's screen.
 - **New Kindle, same page\*:** Quire keeps each book as it is on your Kindle, with your page, ready for a new one.
+- **Who's this again?\*:** in a book on your Kindle, the name of someone who comes back after a long time opens the sentences that
+  first introduced them.
 - **Teach it once:** correct an author, series, publisher or tag, and Quire offers to do the same to your other books.
 
 Your reading speed, the days before a reminder, and corrections for new books are in Settings, under *Extras*. Chapter times and
-notes go into a book only the first time it's sent, and only over USB, not by email. Quire never changes a book that is already on the Kindle by itself.
+notes on names go into a book only the first time it's sent, and only over USB, not by email. Quire never changes a book that is already on the Kindle by itself.
 
-## Design options
-
-*Design options*, at the bottom of the sidebar, has switches for how Quire looks and for *Who's this again?*, which puts notes on names into
-books sent to your Kindle. *Sealed notes* and *Generate* are listed there too, but aren't ready to turn on. Everything is in [docs/OPTIONS.md](docs/OPTIONS.md).
+*Sealed notes* and *Generate* are listed in Settings under *Not ready yet*. They do nothing so far.
 
 ## Missing details
 
@@ -166,6 +165,5 @@ The mail password is kept in Windows Credential Manager.
 ## More
 
 - [What changed](CHANGELOG.md)
-- [Every design option](docs/OPTIONS.md)
 - [How Quire works, and how to change it](docs/HOW-IT-WORKS.md), with how to run the tests
 - [Ideas](docs/IDEAS.md), ranked, with the reasons for what was left out

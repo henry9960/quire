@@ -2,17 +2,12 @@
 :root[data-on~=midnight] .nav[aria-current=true] { background: linear-gradient(#2c2c2c, #232323); box-shadow: inset 0 0 0 1px #3b3b3b; }
 
 /* frosted panels */
-:root[data-on~=frost] :is(#detail, #actions, .toast, #filters, #optionpanel) { background: color-mix(in srgb, var(--menu) 62%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] :is(#detail, #actions, .toast, #filters) { background: color-mix(in srgb, var(--menu) 62%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
 :root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 66%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
 :root[data-on~=frost] dialog { background: color-mix(in srgb, var(--menu) 74%, transparent); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog::backdrop { background: rgba(0, 0, 0, .38); }
 :root[data-on~=frost] #detail { top: 58px; right: 12px; bottom: 12px; border: 1px solid rgba(255, 255, 255, .11); border-radius: 16px; } :root[data-on~=frost] #detail .top { background: none; position: static; }
 :root[data-on~=frost] :is(#detail, dialog, #filters) :is(button:not(.primary, .plain, .icon, .link, .choice[aria-pressed=true], .danger, .stars *), select, input:not([type=checkbox], [type=range]), textarea) { background: rgba(255, 255, 255, .075); border-color: rgba(255, 255, 255, .13); }
 :root[data-on~=frost] .stars button { background: none; }
-
-/* every folder in glass */
-:root[data-on~=glass] .tile:not(.zip) .glass { background: linear-gradient(rgb(from var(--top) r g b / .5), rgb(from var(--low) r g b / .6) 55%, rgb(from var(--low) calc(r * .55) calc(g * .55) calc(b * .55) / .92)); backdrop-filter: blur(8px) saturate(1.3); }
-:root[data-on~=glass] .tile .creases { display: none; } :root[data-on~=glass] .tile:not(.zip) .back { fill: color-mix(in srgb, var(--back-low, var(--back)) 60%, #1a1a1a); }
-:root[data-on~=glass] .tile :is(.people, .when) { top: auto; bottom: 11px; } :root[data-on~=glass] .tile .when { color: #fff; background: rgba(255, 255, 255, .18); }
 
 /* initials */
 .face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }

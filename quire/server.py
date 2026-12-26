@@ -487,23 +487,15 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         os.replace(tmp, links_file)
         return jsonify(links=found)
 
-    # -- design options --------------------------------------------------------------------------------------
-    @app.get("/api/options")
-    def options():
+    # -- ideas ----------------------------------------------------------------------------------------------
+    @app.get("/api/ideas")
+    def ideas():
         return jsonify(service.ideas.view())
-
-    @app.put("/api/options")
-    def turn():
-        d = body()
-        service.ideas.turn(str(d.get("key") or ""), d.get("on") is True)
-        return options()
 
     def offered(idea, work):
         def answer(**values):
             if not service.ideas.on(idea.key):
-                if not idea.ready:
-                    raise QuireError(f"\u201c{idea.label}\u201d isn't ready yet.")
-                raise QuireError(f"Turn on \u201c{idea.label}\u201d in Design options first.")
+                raise QuireError(f"\u201c{idea.label}\u201d isn't ready yet.")
             found = work(**values)
             return found if isinstance(found, Response) else started(found) if isinstance(found, Job) else jsonify(found)
         return answer

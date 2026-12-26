@@ -1,6 +1,5 @@
-"""The shared parts under the switches in Design options."""
+"""The shared parts under the ideas."""
 import os
-import runpy
 import sqlite3
 import time
 import zipfile
@@ -26,7 +25,7 @@ SCENES = [("One", ["The lamp room smelled of oil. Mr Ferris kept the key.", "Nob
 
 
 class Adds(ideas.Idea):
-    key, label, studies, switch = "adds", "Adds", True, True
+    key, label, studies, ready = "adds", "Adds", True, False
 
     def __init__(self, service):
         super().__init__(service)
@@ -76,22 +75,21 @@ def test_text(bench):
     assert bench.s.text(book).passages == text.passages  # kept on disk
 
 
-def test_switches(bench):
+def test_studying(bench):
     book, web = bench.add(story(bench.tmp / "a.epub", SCENES)), bench.client()
     assert not bench.idea.seen
-    found = web.put("/api/options", json={"key": "adds", "on": True})
-    assert next(s for s in found["switches"] if s["key"] == "adds")["on"]
+    bench.turn("adds", True)
+    assert "adds" in {b["key"] for b in web.get("/api/ideas")["built"]}
     bench.done()
     assert bench.idea.seen == [(book, bench.s.text(book).words)]
     bench.s.study()
     bench.done()
     assert len(bench.idea.seen) == 1  # only once
-    web.put("/api/options", json={"key": "nothing", "on": True}, expect=400)
 
 
 def test_dressed_copy(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     first = bench.file_of(book).read_bytes()
     shown = bench.shown(bench.file_of(book))
@@ -99,7 +97,7 @@ def test_dressed_copy(bench):
     bench.read_to(book, "The storm went on through night number 7,")
     bench.sync()
     assert bench.s.text(book).passages[bench.s.here(book)].text.startswith("The storm went on through night number 7,")
-    bench.s.ideas.turn("adds", False)
+    bench.turn("adds", False)
     bench.send(book)
     assert bench.file_of(book).read_bytes() == first  # the same file again, so the place still fits
 
@@ -108,14 +106,14 @@ def test_a_book_already_there_is_left_plain(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
     bench.send(book)
     first = bench.file_of(book).read_bytes()
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     assert bench.file_of(book).read_bytes() == first
 
 
 def test_small_books(bench):
     small = bench.s.small
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     small.make("adds", "ask", "A question", [("", "<p>Pick <b>one</b>.</p>"), ("Two", "<p>Or this.</p>")], {"n": 5})
     bench.sync()
     assert list(bench.files()) == ["A question - Quire.azw3"] and small.of("adds")[0].state == "sent"
@@ -136,7 +134,7 @@ def test_small_books(bench):
 
 def test_a_small_book_from_an_earlier_library(bench):
     """After Quire is installed afresh, old answers on the Kindle belong to a book it no longer knows."""
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.mark("A question", "Quire", "An old answer")
     bench.s.small.make("adds", "ask", "A question", [("", "<p>Pick one.</p>")])
     for _ in range(2):
@@ -166,46 +164,32 @@ def test_notes_go_with_their_highlights(bench):
 def test_a_broken_idea_stops_nothing(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
     bench.idea.dress = bench.idea.synced = bench.idea.extra = lambda *_: 1 / 0
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     bench.read_to(book, 50)
     assert bench.sync()["books"] == 1 and bench.client().get("/api/books")["total"] == 1
 
 
-def test_the_list_of_options_is_up_to_date():
-    docs = Path(__file__).parent.parent / "docs"
-    made = runpy.run_path(str(docs / "make_options.py"))["text"]()
-    assert (docs / "OPTIONS.md").read_text("utf-8") == made, "run python docs/make_options.py"
-
-
-def test_what_is_in_design_options(tmp_path):
-    """The looks, and what the person hasn't decided on. The rest is simply part of Quire, whatever an older version saved."""
+def test_what_is_part_of_quire(tmp_path):
+    """Whatever an older version saved about switches."""
     lib = Library(tmp_path / "lib")
-    lib.set_setting("switches", {"edges": False, "stops": False, "copies": True, "frost": False, "sealed": True})
+    lib.set_setting("switches", {"edges": False, "frost": False, "sealed": True})
     s = Service(lib, devices=DeviceManager(lambda: [], mtp=False, drives=False))
     try:
         view = s.ideas.view()
-        assert {r["key"] for r in view["switches"] if r["group"] == "While you read"} == {"whois"}
-        later = [r for r in view["switches"] if not r["ready"]]
-        assert {r["key"] for r in later} == {"sealed", "generate"} and not any(r["on"] for r in later)
-        assert {r["key"] for r in view["switches"] if not r["on"]} == {"sealed", "generate", "glass", "frost"}  # frost was turned off
-        assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "teach", "wayback"}
-        assert all(s.ideas.on(b["key"]) for b in view["built"]) and s.ideas.on("whois") and not s.ideas.on("frost")
-        assert not s.ideas.on("sealed") and not s.ideas.on("copies")
-        for key in ("edges", "sealed", "generate"):
-            with pytest.raises(QuireError):
-                s.ideas.turn(key, True)
+        assert {b["key"] for b in view["later"]} == {"sealed", "generate"} and not s.ideas.on("sealed")
+        assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "teach", "wayback", "whois", "midnight", "frost",
+                                                     "zipped", "clipped", "faces", "ledger", "paper", "mouth", "sidesearch"}
+        assert all(s.ideas.on(b["key"]) for b in view["built"])
     finally:
         s.close()
 
 
-def test_every_switch_is_described(bench):
+def test_every_idea_is_described(bench):
     files = {p.stem for p in Path(ideas.__file__).parent.glob("*.py") if p.name[0] != "_"}
     assert set(bench.s.ideas.modules) == files  # one that can't start is left out and only logged
     for i in bench.s.ideas.all.values():
-        assert i.key and i.label and (i.key == "adds" or i.what.endswith(".")) and i.group in ideas.GROUPS
-    for r in bench.s.ideas.view()["switches"]:
-        assert not r["off"] or r["off"].startswith("Off: ")
+        assert i.key and i.label and (i.key == "adds" or i.what.endswith("."))
     assert base.TAG.search("A question - Quire.azw3") is None
 
 
@@ -215,7 +199,7 @@ def text_there(bench, book):
 
 def test_new_details_keep_the_added_text(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     first = text_there(bench, book)
     assert "Added by Quire." in first
@@ -231,26 +215,26 @@ def test_new_details_keep_the_added_text(bench):
     assert text_there(bench, book) == first
 
 
-def test_a_new_first_copy_follows_the_switches(bench):
+def test_a_new_first_copy_follows_what_is_on(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     bench.file_of(book).unlink()
-    bench.s.ideas.turn("adds", False)
+    bench.turn("adds", False)
     bench.send(book)
     assert "Added by Quire." not in text_there(bench, book)
 
 
 def test_half_an_addition_is_left_out(bench):
     class Half(ideas.Idea):
-        key, label, switch = "half", "half", True
+        key, label = "half", "half"
 
         def dress(self, book, text, dressing):
             next(dressing.tree(dressing.parts[0]).iter("p")).text = "RUINED"
             raise KeyError("half-way")
     bench.s.ideas.all = {"half": Half(bench.s), **bench.s.ideas.all}
-    bench.s.ideas.turn("half", True)
-    bench.s.ideas.turn("adds", True)
+    bench.turn("half", True)
+    bench.turn("adds", True)
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
     bench.send(book)
     assert "RUINED" not in text_there(bench, book) and "Added by Quire." in text_there(bench, book)
@@ -258,7 +242,7 @@ def test_half_an_addition_is_left_out(bench):
 
 def test_a_book_still_goes_when_adding_to_it_fails(bench, monkeypatch):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.idea.dress = lambda book, text, dressing: dressing.styles.append(5) or setattr(dressing, "changed", True)
     bench.send(book)
     assert "Nobody went up after dark." in text_there(bench, book)
@@ -275,7 +259,7 @@ def test_a_sync_that_stops_half_way(bench, monkeypatch):
     one, two = bench.add(story(bench.tmp / "a.epub", SCENES)), bench.add(story(bench.tmp / "b.epub", SCENES, title="Zed"))
     seen, reads = [], []
     bench.idea.synced = lambda sync: seen.append(([c["text"] for c in sync.new], sorted(sync.moved)))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(one, two)
     bench.mark("The Lamp Room", "Ada Quill", "Nobody went up after dark.")
     bench.read_to(one, 30)
@@ -298,7 +282,7 @@ def test_a_sync_that_stops_half_way(bench, monkeypatch):
 
 def test_one_small_book_never_holds_up_another(bench, monkeypatch):
     small, real, refuse = bench.s.small, StorageDevice.send, ["First"]
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     for title in ("First", "Second"):
         small.make("adds", title, title, [("", "<p>Hello.</p>")])
 
@@ -316,7 +300,7 @@ def test_one_small_book_never_holds_up_another(bench, monkeypatch):
 
 def test_a_small_book_replaced_on_its_way(bench, monkeypatch):
     small, real = bench.s.small, StorageDevice.send
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     small.make("adds", "ask", "Older", [("", "<p>Hello.</p>")])
 
     def send(self, source, name, progress):
@@ -331,7 +315,7 @@ def test_a_small_book_replaced_on_its_way(bench, monkeypatch):
 
 def test_a_small_book_leaves_the_kindle_it_is_on(bench):
     small = bench.s.small
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     made = small.make("adds", "ask", "A question", [("", "<p>Hello.</p>")])
     bench.sync()
     other = bench.tmp / "Other"
@@ -361,7 +345,7 @@ def test_small_books_with_nearly_the_same_name(bench):
 
 
 def test_a_small_book_copied_to_the_library(bench):
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.s.small.make("adds", "ask", "A question", [("", "<p>Hello.</p>")])
     bench.sync()
     (there,) = bench.s.device_books(bench.device)
@@ -372,7 +356,7 @@ def test_a_small_book_copied_to_the_library(bench):
 
 def test_deleting_and_restoring_keeps_what_ideas_know(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     first = text_there(bench, book)
     bench.read_to(book, 30)
@@ -396,9 +380,10 @@ def test_deleting_and_restoring_keeps_what_ideas_know(bench):
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_every_switch_at_once(bench, caplog, on):
+def test_everything_at_once(bench, caplog, on):
     bench.s.ideas.all.pop("adds")
-    bench.lib.set_setting("switches", {key: on for key in bench.s.ideas.all})
+    for i in bench.s.ideas.all.values():
+        i.ready = on
     long = [(f"Chapter {c}", [f"{'Mr Ferris' if c in (0, 7) else 'Somebody'} walked past the lamp room on evening {c}-{n}, and the sullen wind "
                               "kept on with a fathom of rain behind it, over the wall and the grey water." for n in range(60)]) for c in range(8)]
     books = [bench.add(story(bench.tmp / "a.epub", long)), bench.add(story(bench.tmp / "b.epub", [("一", ["吾輩は猫である。名前はまだ無い。"] * 9)], "猫", "夏目", "ja")),
@@ -427,7 +412,7 @@ def test_every_switch_at_once(bench, caplog, on):
     assert not [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
 
 
-def test_a_library_from_before_the_switches(bench):
+def test_a_library_from_before_the_ideas(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
     bench.send(book)
     bench.read_to(book, 30)
@@ -440,7 +425,6 @@ def test_a_library_from_before_the_switches(bench):
         if table not in OWN - {"studied"} | {"books", "settings", "categories"}:
             db.execute(f"DROP TABLE IF EXISTS {table}")
     db.execute("ALTER TABLE kindle DROP COLUMN words")
-    db.execute("DELETE FROM settings WHERE key='switches'")
     db.commit()
     db.close()
     lib = bench.lib = Library(bench.lib.root)
@@ -468,7 +452,7 @@ def test_a_note_at_the_back_is_not_a_place(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
     bench.idea.dress = lambda book, text, dressing: dressing.new_page(
         "notes", '<h2 id="quire-back">Notes</h2><p>What they are.</p><div class="quire-note"><p>The first note.</p></div>', "Notes")
-    bench.s.ideas.turn("adds", True)
+    bench.turn("adds", True)
     bench.send(book)
     bench.read_to(book, "The storm went on through night number 7,")
     bench.sync()

@@ -8,17 +8,16 @@
 - **Filter** above your books: reading status, format and rating. *Finished* and *Not started* have left the sidebar.
 - Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.
 - Smaller buttons, and menus in Quire's own style. The sidebar has no scrollbar, and a thin line parts the folders from your books.
-- Ten looks in *Design options*, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
+- Nine looks, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
 
 ### PDFs
 - *PDFs that reflow* handles scanned books. It parts words that were read as one and corrects common scanning slips.
 
-### Design options
-- Seven extras are now simply part of Quire: *Books with edges*, *Jackets*, *Good places to stop*, *The way back in*,
-  *PDFs that reflow*, *New Kindle, same page* and *Teach it once*. What can be adjusted is in Settings, under *Extras*.
-- The panel keeps the looks and *Who's this again?* They all start on, except *Every folder in glass*. See [docs/OPTIONS.md](docs/OPTIONS.md).
-- *Sealed notes* and *Generate* are listed as not ready yet, and can't be turned on.
-- Twenty that weren't wanted were removed.
+### Extras
+- *Design options* is gone. What was picked is now simply part of Quire: *Books with edges*, *Jackets*, *Good places to stop*, *The way back in*,
+  *PDFs that reflow*, *New Kindle, same page*, *Teach it once*, *Who's this again?* and the looks. What can be adjusted is in Settings, under *Extras*.
+- *Sealed notes* and *Generate* are in Settings under *Not ready yet*.
+- Twenty-one that weren't wanted were removed.
 
 ### Adding books
 - Paste links to essays and articles, and each becomes a book.

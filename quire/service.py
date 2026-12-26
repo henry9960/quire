@@ -178,7 +178,7 @@ class Service:
     def dressed(self, book_id: int, there: int | None, progress=None) -> Path | None:
         """The book's AZW3 with what the ideas add to it, or None when it goes as it is.
         `there` is the size of the copy on the Kindle, or None without one. Only a first copy is added to. A copy with additions
-        that is on the Kindle already goes again with the same text, whatever the switches say, so its place and highlights still fit."""
+        that is on the Kindle already goes again with the same text, so its place and highlights still fit."""
         book = self.lib.book(book_id)
         rows = self.lib.db.execute("SELECT format, sha256, made FROM files WHERE book=? ORDER BY format", (book_id,)).fetchall()
         # A PDF is never the source itself: that is the copy Quire made from it.

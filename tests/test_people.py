@@ -96,7 +96,7 @@ def test_no_capitals_no_names():
 
 # -- who's this again ----------------------------------------------------------------------------------
 def test_a_name_that_comes_back(bench):
-    bench.s.ideas.turn("whois", True)
+    bench.turn("whois", True)
     book = bench.add(story(bench.tmp / "a.epub", BOOK))
     bench.send(book)
     shown = bench.shown(bench.file_of(book))
@@ -132,7 +132,7 @@ def test_links_lead_to_the_right_note(bench):
 
 
 def test_the_end_of_the_book_is_still_the_end(bench):
-    bench.s.ideas.turn("whois", True)
+    bench.turn("whois", True)
     book = bench.add(story(bench.tmp / "a.epub", BOOK))
     bench.send(book)
     bench.read_to(book, "Boris</a> said he had set")
@@ -142,7 +142,7 @@ def test_the_end_of_the_book_is_still_the_end(bench):
 
 def test_the_book_s_own_notes_get_no_links(bench):
     """A note at the back is opened from the first chapter, where "what comes before" it hasn't been read."""
-    bench.s.ideas.turn("whois", True)
+    bench.turn("whois", True)
     notes = ["<p id='n1'><a href='#n2'>1.</a> Boris is a common name there.</p>", "<p id='n2'>Boris is short. <a href='ch0.xhtml#r1'>Back</a></p>",
              "<ul><li id='n3'><p>Boris again.</p><p><a href='ch0.xhtml#r1'>Back</a></p></li></ul>"]
     book = bench.add(story(bench.tmp / "a.epub", [("One", ["<p id='r1'>It rained.<a href='ch3.xhtml#n1'>1</a></p>"]),
@@ -153,7 +153,7 @@ def test_the_book_s_own_notes_get_no_links(bench):
 
 
 def test_names_that_cannot_carry_a_link(bench):
-    bench.s.ideas.turn("whois", True)
+    bench.turn("whois", True)
     chapters = [BOOK[0], BOOK[1], ("Back", ["<p><a href='ch0.xhtml'>Anna</a> found the stair.</p>", "<p>Then <i>An</i>na slept.</p>",
             "<div>So <b>Anna</b> said.<p>Rain.</p>It stopped.</div>",
                                             "<p>It was <b>Anna</b> who woke.</p>"])]
@@ -165,7 +165,7 @@ def test_names_that_cannot_carry_a_link(bench):
 
 @pytest.mark.parametrize("chapters", [[("一", ["彼は来た。"] * 30)], [("", ["Anna Pell said no."])], BOOK[:1]])
 def test_books_with_nothing_to_note_go_as_they_are(bench, chapters):
-    bench.s.ideas.turn("whois", True)
+    bench.turn("whois", True)
     book = bench.add(story(bench.tmp / "a.epub", chapters))
     bench.send(book)
     assert "quire-" not in bench.shown(bench.file_of(book))
@@ -175,7 +175,7 @@ def test_books_with_nothing_to_note_go_as_they_are(bench, chapters):
 @pytest.fixture
 def away(bench, monkeypatch):
     """A book left at the key, with the days since then to choose."""
-    bench.s.ideas.turn("wayback", True)
+    bench.turn("wayback", True)
     book = bench.add(story(bench.tmp / "a.epub", BOOK))
     bench.send(book)
     bench.read_to(book, "Mr Ferris laughed when he saw")
@@ -242,7 +242,7 @@ def test_only_a_few_at_once(bench, away):
 
 
 def test_a_way_back_without_chapters_or_capitals(bench, monkeypatch):
-    bench.s.ideas.turn("wayback", True)
+    bench.turn("wayback", True)
     book = bench.add(story(bench.tmp / "a.epub", [("一", ["".join(f"{n}番目の夜の{k}時にも灯は回り続けた。" for k in range(40)) for n in range(9)])], title="灯台",
             author="Mori", language="ja"))
     bench.send(book)

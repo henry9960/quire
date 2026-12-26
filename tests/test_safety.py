@@ -119,7 +119,7 @@ def second_kindle(bench, name="New Kindle"):
 
 
 def test_a_new_kindle_gets_the_same_files_and_records(bench):
-    bench.s.ideas.turn("samepage", True)
+    bench.turn("samepage", True)
     lamp = bench.add(story(bench.tmp / "a.epub", chapters(LONG)))
     tide = bench.add(story(bench.tmp / "b.epub", chapters(LONG[:4]), title="Low Tide"))
     unread = bench.add(story(bench.tmp / "c.epub", chapters(LONG[:3]), title="Unread"))
@@ -177,7 +177,7 @@ def test_books_sent_before_the_switch_and_odd_moments(bench):
     for p in bench.s.cache.glob(f"{lost}-*.azw3"):
         p.unlink()  # Quire has no copy of this one, so it is fetched
     exact = bench.file_of(lost).read_bytes()
-    bench.s.ideas.turn("samepage", True)
+    bench.turn("samepage", True)
     bench.sync()
     idea = bench.s.ideas.all["samepage"]
     kept = {p.read_bytes() for p in idea.store.glob("*.book")}
@@ -202,7 +202,7 @@ def test_books_sent_before_the_switch_and_odd_moments(bench):
 
 
 def test_a_reset_kindle_that_got_one_book_back_keeps_the_rest(bench):
-    bench.s.ideas.turn("samepage", True)
+    bench.turn("samepage", True)
     books = [bench.add(story(bench.tmp / f"{n}.epub", chapters(LONG[:3]), title=f"Book {n}")) for n in range(5)]
     bench.send(*books)
     for b in books:

@@ -21,7 +21,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/sources.py` | Z-Library search results and the shared HTTP checks for article import |
 | `quire/articles.py` | Turning a link into a book |
 | `quire/mcp.py` | The server for assistants |
-| `quire/ideas/` | Reading aids, looks and other extras. Some have a switch in Design options |
+| `quire/ideas/` | Reading aids, looks and other extras |
 | `quire/static/` | The page: `app.js` the library, `folders.js` the category folders, `reader.js` the reader, `ui.js` shared pieces |
 
 ## Categories and tags
@@ -35,12 +35,11 @@ browser's View Transitions move one to the other. With reduced motion switched o
 
 ## Adding an extra
 
-1. Make a class in `quire/ideas/<key>.py` with a `key`, `label` and `what`. That makes it part of Quire. To put it in Design options,
-   set `switch = True` and add `off` and `group`, with `default = True` if it starts on.
-2. Fill in only the hooks it needs. They are listed in `quire/ideas/__init__.py`, and run only while its switch, if it has one, is on.
+1. Make a class in `quire/ideas/<key>.py` with a `key`, `label` and `what`. That makes it part of Quire.
+   With `ready = False` it is only listed in Settings, under *Not ready yet*.
+2. Fill in only the hooks it needs. They are listed in `quire/ideas/__init__.py`.
 3. Put its part of the page in `quire/static/ideas/<key>.js` and `<key>.css`. The page's hooks are listed at the top of `quire/static/ideas.js`.
 4. If it only changes how things look, add a class to `quire/ideas/looks.py` and style it in `looks.css` under `:root[data-on~=key]`.
-5. Run `python docs/make_options.py`.
 
 ## Book search
 
