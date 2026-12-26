@@ -1,0 +1,11 @@
+[
+  {
+    "type": "zlibrary_mcp",
+    "name": "Z-Library",
+    "source": "zlibrary",
+    "env": {
+      "ZLIBRARY_EMAIL": "${ZLIB_EMAIL}",
+      "ZLIBRARY_PASSWORD": "${ZLIB_PASSWORD}"
+    }
+  }
+]

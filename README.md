@@ -123,7 +123,9 @@ claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python
 by default Quire reads `quire_sources.json` in the app folder. Only its first Z-Library entry is
 used. `${NAME}` placeholders read environment variables or the `.env` beside the JSON file.
 `ZLIBRARY_EMAIL` and `ZLIBRARY_PASSWORD` are also accepted directly, with `ZLIB_EMAIL` and
-`ZLIB_PASSWORD` supported for existing local setups. These files are ignored by Git.
+`ZLIB_PASSWORD` supported for existing local setups. To set your login, copy `.env.example` to `.env` and fill in the
+email and password. Git ignores `.env` but not `quire_sources.json`, so never type a login into that one.
+`ZLIB_URL` is only a note of the website: Quire doesn't read it.
 Restart Quire after changing settings. No credentials are sent in command-line arguments.
 
 The shared HTTP transport used by article import still supports `QUIRE_TIMEOUT` (25 seconds),

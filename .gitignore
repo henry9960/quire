@@ -6,8 +6,7 @@ build/
 dist/
 *.log
 .claude/
-# Your own sources and their secrets
-quire_sources.json
+# Your own login. .env.example is the blank one
 .env
 node_modules/
 /.t/

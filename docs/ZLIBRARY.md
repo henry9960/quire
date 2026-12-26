@@ -42,7 +42,8 @@ Add this entry to the JSON list named by `QUIRE_CUSTOM_SOURCES_FILE`:
 }
 ```
 
-Place the values in the environment or the `.env` beside that JSON file. Credentials are passed
+Quire comes with this entry in `quire_sources.json`. Place the values in the environment or the `.env` beside that JSON file:
+copy `.env.example` to `.env` and fill it in. Git ignores only `.env`, so keep logins out of the JSON file. Credentials are passed
 in the child environment, not command-line arguments. Upstream error bodies and stderr are not
 displayed because they can contain credentials. Restart Quire after changing its sources file.
 Do not map an old website's URL to `ZLIBRARY_EAPI_DOMAIN` automatically: by default the MCP
