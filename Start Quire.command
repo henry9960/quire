@@ -1,0 +1,74 @@
+#!/bin/bash
+# Starts Quire on a Mac. The first run sets up its own Python environment in your home folder.
+APP="$(cd "$(dirname "$0")" && pwd)"
+HOMEDIR="$HOME/.quire"
+ENVDIR="$HOMEDIR/env"
+PY="$ENVDIR/bin/python"
+STAMP="$ENVDIR/installed.txt"
+
+ready() {
+  cmp -s "$APP/requirements.txt" "$STAMP" && "$PY" -c "import pip" >/dev/null 2>&1
+}
+
+stop() {
+  echo
+  echo "$1"
+  [ -t 0 ] && read -r -p "Press Return to close."
+  exit 1
+}
+
+# The Python in /usr/bin is too old, and on a new Mac only offers to install Apple's developer tools.
+usable() {
+  case "$1" in /usr/bin/*) return 1 ;; esac
+  [ -x "$1" ] && "$1" -c "import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1
+}
+
+find_python() {
+  local v p
+  for v in 3.14 3.13 3.12 3.11 3; do
+    for p in "/Library/Frameworks/Python.framework/Versions/$v/bin/python$v" "/opt/homebrew/bin/python$v" "/usr/local/bin/python$v"; do
+      usable "$p" && echo "$p" && return
+    done
+  done
+  while read -r p; do
+    usable "$p" && echo "$p" && return
+  done < <(type -ap python3.14 python3.13 python3.12 python3.11 python3)
+}
+
+setup() {
+  local base
+  base="$(find_python)"
+  [ -n "$base" ] || { "$PY" -c "import pip" >/dev/null 2>&1 && base="$PY"; }
+  [ -n "$base" ] || stop "Quire needs Python 3.11 or newer. Install it from https://www.python.org/downloads/ and run this again."
+  # The lock lasts as long as this window has the file open, so that a second start can't get in its way.
+  exec 9>"$HOMEDIR/setup.lock"
+  "$base" -c "import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)" 2>/dev/null ||
+    stop "Quire is already being set up in another window. It opens there when that finishes."
+  if ! ready; then
+    echo "Setting up Quire. This happens once and needs the internet."
+    # An environment that was half made, or whose Python has been removed, is made again.
+    "$PY" -c "import pip, sys; sys.exit(sys.version_info < (3, 11))" >/dev/null 2>&1 || rm -rf "$ENVDIR"
+    [ -x "$PY" ] || "$base" -m venv "$ENVDIR" || stop "Setup didn't finish. Quire couldn't make its folder $ENVDIR."
+    "$PY" -m pip install --disable-pip-version-check -q -r "$APP/requirements.txt" ||
+      stop "Setup didn't finish. Check your internet connection and run this again."
+    cp "$APP/requirements.txt" "$STAMP"
+  fi
+  exec 9>&-
+}
+
+mkdir -p "$HOMEDIR"
+ready || setup
+
+for a in "$@"; do
+  case "$a" in
+    # This window stays open: closing it stops Quire.
+    --browser | --no-open | --help | -h) exec "$PY" "$APP/start_quire.py" "$@" ;;
+  esac
+done
+
+# Quire.app gives Quire its own name and icon in the Dock, and doesn't need this window.
+if (cd "$APP" && "$PY" -m quire.mac) && open -n "$HOMEDIR/Quire.app" --args --from "$PWD" "$PATH" "$@"; then
+  echo "Quire is opening in a window of its own. You can close this one."
+else
+  nohup "$PY" "$APP/start_quire.py" "$@" >/dev/null 2>&1 &
+fi

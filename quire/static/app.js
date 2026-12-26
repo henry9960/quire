@@ -1,4 +1,4 @@
-import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, menu, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, mac, menu, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
@@ -621,6 +621,8 @@ async function addLinks(text) {
   try { await start('/api/import/links', { text, category: only }); return true; } catch (e) { fail(e); return false; }
 }
 const allLinks = text => /^\s*https?:\/\/\S+(\s+https?:\/\/\S+)*\s*$/i.test(text);
+// A Mac only offers to paste outside a text field when the page says it wants that.
+if (mac) addEventListener('beforepaste', e => { if (S.view === 'library' && !e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault(); });
 addEventListener('paste', e => {
   const text = e.clipboardData?.getData('text/plain') || '', field = e.target.closest?.('input, textarea, [contenteditable]');
   if (!allLinks(text) || readerOpen() || document.querySelector('dialog[open]') || (field && field !== $('#search input'))) return;
@@ -793,7 +795,7 @@ async function loadDevice() {
   drawWhere();
   $('#tools').replaceChildren(...[
     d.profile === 'kindle' && h('button', { class: 'plain', title: 'Saves highlights, notes and your place in each book. This also happens whenever you plug the Kindle in.', onclick: () => job(`/api/devices/${id}/sync`, {}) }, 'Sync now'),
-    d.can_eject && h('button', { class: 'plain', onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast('Windows is ejecting the device. Wait for it to disappear before unplugging.'); } catch (e) { fail(e); } } }, 'Eject'),
+    d.can_eject && h('button', { class: 'plain', onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast(`${mac ? 'Your Mac' : 'Windows'} is ejecting the device. Wait for it to disappear before unplugging.`); } catch (e) { fail(e); } } }, 'Eject'),
     d.connection === 'folder' && h('button', { class: 'plain', onclick: async () => { try { S.devices = (await api(`/api/folders/${id}`, { method: 'DELETE' })).devices; go('library'); } catch (e) { fail(e); } } }, 'Stop using this folder')].filter(Boolean));
   content.replaceChildren(h('div', { class: 'page device-page' }, gather('device', d),
     onlyHere.length > 0 && h('p', { class: 'aside' }, `${plural(onlyHere.length, 'book')} here ${onlyHere.length === 1 ? 'isn\u2019t' : 'aren\u2019t'} in your library.`, h('button', { class: 'link', onclick: () => { S.filesPicked = new Set(onlyHere.map(f => f.id)); sync(); } }, onlyHere.length === 1 ? 'Select it' : 'Select them')),
@@ -904,7 +906,7 @@ async function mailDialog(send) {
   const el = dialog('Send to Kindle by email', [
     h('p', { class: 'hint' }, 'Quire emails books from your own account. Find your Kindle\u2019s address, and approve the address you send from, on Amazon under Content and Devices, Preferences, Personal Document Settings.'),
     field('Kindle address', kindle), field('Your email', sender), h('div', { class: 'pair w' }, field('Outgoing mail server', host), field('Port', port)), field('Sign-in name', user),
-    field('App password', password, 'Gmail, iCloud and Yahoo need an app password made in your account\u2019s security settings. It is kept in Windows Credential Manager. Outlook.com no longer allows this kind of sign-in.'),
+    field('App password', password, `Gmail, iCloud and Yahoo need an app password made in your account\u2019s security settings. It is kept in ${mac ? 'your Mac\u2019s Keychain' : 'Windows Credential Manager'}. Outlook.com no longer allows this kind of sign-in.`),
   ], {
     save: 'Test and save', left: s.mail && h('button', { type: 'button', class: 'danger', onclick: async () => { try { await api('/api/settings/mail', { method: 'DELETE' }); el.close(); toast('Email settings removed'); } catch (e) { fail(e); } } }, 'Remove'),
     onsave: async () => { await api('/api/settings/mail', { method: 'PUT', json: { kindle: kindle.value, sender: sender.value, host: host.value, port: port.value, user: user.value, password: password.value } }); ready = true; toast('Signed in. Send to Kindle is ready.'); },
@@ -933,7 +935,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (inField) e.target.blur(); else { const inPanel = e.target.closest?.('#detail'); clearPick(); if (inPanel) refocus(); } }
   if (S.view !== 'library' || inField) return;
   if (e.key === 'a' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pickAll(); }
-  if (e.key === 'Delete' && S.picked.size) remove([...S.picked]);
+  if ((e.key === 'Delete' || mac && e.key === 'Backspace') && S.picked.size) remove([...S.picked]); // a Mac's Delete key
   const here = e.target.closest?.('[data-id]');
   if (here && /^Arrow/.test(e.key)) {
     const all = [...content.querySelectorAll('[data-id]')], i = all.indexOf(here);

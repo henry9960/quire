@@ -1,4 +1,10 @@
 import { first, on } from './ideas.js';
+export const mac = /^Mac/.test(navigator.platform);
+// Links to other sites belong in the person's own browser. The Mac's window opens only those that come from a link.
+export function openOutside(url) {
+  if (mac) h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }).click();
+  else window.open(url, '_blank', 'noopener');
+}
 // Small building blocks. Book data only ever reaches the page as text, never as HTML.
 export function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);

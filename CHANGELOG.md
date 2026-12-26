@@ -2,6 +2,12 @@
 
 ## 26 December 2026
 
+### On a Mac
+- Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.
+- Kindles and Kobos are found, filled, read and ejected on a Mac. This hasn't been tried with a real one yet.
+- Passwords are kept in your Mac's Keychain. Covers use the Mac's own fonts, and books that Apple Books keeps as folders can be added.
+- *Find books* works on a Mac. Set it up once, on a Mac or Windows, with `python -m quire.setup_search` (`python3` on a Mac).
+
 ### New look
 - Categories are folders that open as you point at them. They stay in one row: drag it sideways to see more.
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.

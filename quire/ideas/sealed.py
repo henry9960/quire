@@ -47,8 +47,10 @@ class Sealed(Idea):
 
     # -- for the person ---------------------------------------------------------------
     def connect(self):
-        """The line that adds this copy of Quire to Claude Code. It works in PowerShell and cmd."""
-        python = Path(sys.executable).with_name("python.exe")  # the window runs on pythonw.exe, which can't talk back
+        """The line that adds this copy of Quire to Claude Code. It works in PowerShell and cmd, and in a Mac's Terminal."""
+        python = Path(sys.executable)
+        if sys.platform == "win32":
+            python = python.with_name("python.exe")  # the window runs on pythonw.exe, which can't talk back
         own = "" if self.lib.root == Path.home() / "Quire Library" else f' --library "{self.lib.root}"'
         return {"command": f'claude mcp add quire --scope user -- "{python}" "{Path(__file__).parents[2] / "quire_mcp.py"}"{own}'}
 

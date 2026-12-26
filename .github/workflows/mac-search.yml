@@ -3,7 +3,7 @@ name: Mac, Find books
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/mac-search-**']
+    branches: ['claude/mac-search-**', mac-support]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
