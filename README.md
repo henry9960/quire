@@ -16,14 +16,14 @@ with *Quit Quire* in Settings or by closing the console window. `--no-usb` leave
 You need macOS 13 or newer, [Python 3.11+](https://www.python.org/downloads/) (from python.org or Homebrew; the one that
 comes with Apple's developer tools is too old) and, for the first run, the internet.
 
-1. Put the `quire` folder in your home folder. In Downloads, Documents or on the Desktop it works too, but macOS then asks
+1. Put the `quire` folder in your home folder. If it's in Downloads, Documents or on the Desktop, macOS may ask
    whether Quire may look there.
 2. Double-click **Start Quire.command**. A Terminal window sets Quire up and says when you can close it.
 3. Quire opens in a window of its own. To start it without Terminal from then on, right-click its icon in the Dock and choose
    *Options*, *Keep in Dock*.
 
-**If your Mac says it can't check the file.** macOS stops programs downloaded in a browser that Apple hasn't been paid to
-check, and Quire is one. If you trust where your copy came from, allow this one file: double-click it once and close the message,
+**If your Mac says it can't check the file.** macOS stops programs downloaded in a browser whose maker isn't
+registered with Apple, and Quire's isn't. If you trust where your copy came from, allow this one file: double-click it once and close the message,
 then open *System Settings*, *Privacy & Security*, scroll down to the line about *Start Quire.command* and press
 *Open Anyway*. You do this once. There is no need to switch off any of your Mac's protection for other programs. A copy
 fetched with `git clone` isn't stopped.
