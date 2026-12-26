@@ -449,7 +449,7 @@ function onKindle(k) {
   const day = k.read_at && new Date(k.read_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   return `On your Kindle: ${[k.percent != null ? `${whole(k.percent)} read` : 'opened', day && `last opened ${day}`].filter(Boolean).join(', ')}${k.furthest > k.percent + 2 ? `. Furthest page: ${whole(k.furthest)}` : ''}`;
 }
-function closeDetail() { detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; $('#detail').hidden = true; $('#detail').replaceChildren(); }
+function closeDetail() { detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; const box = $('#detail'); box.hidden = true; setTimeout(() => box.hidden && box.replaceChildren(), 340); }  // emptied once it has slid away
 async function patch(id, changes) { try { await api(`/api/books/${id}`, { method: 'PATCH', json: changes }); await reload({ keep: true }); } catch (e) { fail(e); } }
 const read = id => openReader(id, () => reload({ keep: true }).catch(fail)).catch(fail);
 const list = v => v.split(',').map(x => x.trim()).filter(Boolean);

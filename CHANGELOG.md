@@ -8,6 +8,9 @@
 - Type your Z-Library login in *Find books* or Settings. A `.env` file still works, but isn't needed.
 - *Find books* has its search at the top, and empty pages are centred. Without a Kindle, the sidebar shows one with its cable.
 
+### Your library
+- A selected book fills with blue. Its details open in a pane that slides in from the right edge.
+
 ### Kindle
 - Covers show in the library of newer Kindles, which hide the folder that covers go in. Books that are there already need sending once more.
 
