@@ -1,7 +1,0 @@
-.openeds:not(:empty) { margin-bottom: 20px; display: grid; gap: 8px; }
-.opened { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
-.opened b { font-weight: 500; }
-.opened button { white-space: normal; }
-.openeds .opened { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-#detail .opened { margin-top: 12px; }
-@media (max-width: 760px) { .openeds .opened { grid-template-columns: minmax(0, 1fr); } }

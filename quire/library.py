@@ -75,7 +75,7 @@ log = logging.getLogger("quire")
 MAX_ROOT = 100
 # Tables that _delete and _restore look after themselves. A restored book is studied again, which fills "studied".
 OWN = {"authors", "tags", "identifiers", "files", "positions", "kindle", "shelved", "once_called", "clippings", "studied"}
-STATUSES = ("", "reading", "read", "paused")
+STATUSES = ("", "reading", "read")
 COLOURS = ("blue", "purple", "pink", "red", "orange", "yellow", "green", "grey")
 FINISHED = 98  # percent; few people page through the notices at the very end
 SORTS = {
@@ -745,7 +745,7 @@ class Library:
 
     @staticmethod
     def _attached(db, book_id: int) -> list[dict]:
-        """What the ideas in Design options keep about a book, in the order it can be put back."""
+        """What the ideas keep about a book, in the order it can be put back."""
         links: dict[str, list] = {}
         for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
             for r in db.execute(f'PRAGMA foreign_key_list("{table}")') if table not in OWN else ():

@@ -15,7 +15,7 @@ from ..jobs import each
 from ..library import now
 from ..sidecar import HEAD
 from ..util import QuireError, sha256_file
-from . import GROUPS, Idea
+from . import Idea
 
 VERSIONS = 5
 PATIENCE = 20    # seconds of one sync that may go on catching up with what is on the Kindle. The rest follows next time.
@@ -30,12 +30,9 @@ def who(device) -> str:
 
 
 class SamePage(Idea):
-    key, group = "samepage", GROUPS[4]
+    key = "samepage"
     label = "New Kindle, same page"
     what = "Keep each book exactly as it is on your Kindle, with your page and highlights, ready for a new Kindle."
-    off = "Off: a new Kindle gets fresh copies that start at the beginning."
-    default = True
-    unproven = "Quire keeps everything needed, but no Kindle has been seen opening such a copy at the same page yet."
     # `tag` is the short id in the file's name. It stays the same when a book is deleted and restored.
     schema = """CREATE TABLE IF NOT EXISTS samepage(device TEXT NOT NULL, tag TEXT NOT NULL, called TEXT NOT NULL, name TEXT NOT NULL,
           size INTEGER NOT NULL, sha256 TEXT NOT NULL, seen TEXT NOT NULL, PRIMARY KEY(device, tag));

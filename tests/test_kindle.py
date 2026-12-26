@@ -182,8 +182,6 @@ def test_stops_find_every_kind_of_break(bench):
 @pytest.mark.filterwarnings("ignore:Duplicate name")
 def test_breaks_that_only_the_stylesheet_knows(bench):
     bench.s.ideas.turn("stops", True)
-    bench.s.ideas.turn("fitting", True)
-    bench.lib.set_setting("fitting", {"paragraphs": "indent"})
     p = lambda words, name="": f"<p class='{name or 'body'}'>{words}</p>"  # noqa: E731
     page = ("<html><head><link rel='stylesheet' href='../css/main.css'/></head><body><h1 id='top0'>The Well</h1>" +
         p("Zero opens the chapter without an indent, as is usual.", "x1") + "".join(map(p, prose(2200, "Ash")))
@@ -195,9 +193,6 @@ def test_breaks_that_only_the_stylesheet_knows(bench):
     book = bench.add(epub(bench.tmp / "a.epub", chapters=1, extra={"OEBPS/text/ch0.xhtml": page, "OEBPS/css/main.css": css}))
     bench.send(book)
     assert [w[:10] for t, w in lines(bench.file_of(book)) if t.startswith("Stop")] == ["Bay begins", "Dab begins"]
-    shown = bench.shown(bench.file_of(book))
-    assert re.search(r'class="x1 quire-line quire-text"[^>]*>Bay begins', shown)  # the gap above it is kept
-    assert re.search(r'class="sign quire-line"', shown)
 
 
 @pytest.mark.filterwarnings("ignore:Duplicate name")
@@ -226,159 +221,14 @@ def test_stops_in_odd_books(bench):
     assert [t for t, _ in lines(bench.file_of(none))][-1] == "Stop 1, then 18 min"
 
 
-# -- the fitting ------------------------------------------------------------------------------------
-def test_the_fitting(bench):
-    bench.s.ideas.turn("fitting", True)
-    web, idea = bench.client(), bench.s.ideas.all["fitting"]
-    before = bench.add(story(bench.tmp / "0.epub", [("One", prose(300))], title="Before"))
-    bench.send(before)
-    assert "quire-text" not in bench.shown(bench.file_of(before))  # nothing chosen yet, nothing changed
-    web.post("/api/ideas/fitting/book", json={}, expect=202)
-    bench.done()
-    (name, path), = bench.files().items() if len(bench.files()) == 1 else [i for i in bench.files().items() if "fitting" in i[0]]
-    shown = bench.shown(path)
-    assert name == "The fitting - Quire.azw3" and shown.count("Highlight this line to choose") == 12
-    pairs = bench.s.small.of("fitting")[0].data["pairs"]
-    side = lambda n, choice: next(s for s in "AB" if pairs[n - 1][s] == choice)  # noqa: E731
-    pick = lambda n, choice, **more: bench.mark(name[:11], "Quire", f"Highlight this line to choose {n}{side(n, choice)}.", **more)  # noqa: E731
-    pick(1, "1.2")
-    pick(1, "1.45")
-    bench.mark("The fitting", "Quire", "It had one window, a table and a bed that sloped.")
-    said = bench.sync()["said"]
-    assert "pair 2" in said[0] and "1 of 6" in said[1] and idea.profile() == {"lines": "1.45"}
-    pick(2, "space")
-    pick(3, "left")
-    pick(4, "1.7")
-    pick(5, "7")
-    pick(6, "1.12")
-    assert bench.sync()["said"] == ["Your fitting is done. Books you send for the first time are set the way you chose."]
-    assert idea.profile() == {"lines": "1.7", "margins": "7", "paragraphs": "space", "align": "left", "size": "1.12"}
-    assert not [n for n in bench.files() if "fitting" in n]
-    assert web.put("/api/ideas/fitting", json={"size": ""})["profile"].get("size") is None
-    web.put("/api/ideas/fitting", json={"size": "9"}, expect=400)
-    web.post("/api/ideas/fitting/book", json={}, expect=202)
-    bench.done()
-    assert "The fitting 2 - Quire.azw3" in bench.files() and web.get("/api/ideas/fitting")["done"]
-    bench.mark("The fitting 2", "Quire", "Highlight this line if you’re done and some pairs looked the same to you.")
-    assert "saw no difference" in bench.sync()["said"][0] and idea.profile()["lines"] == "1.7"
-
-
-def test_a_fitted_book(bench):
-    bench.s.ideas.turn("fitting", True)
-    bench.lib.set_setting("fitting", {"lines": "1.7", "paragraphs": "indent", "align": "left", "margins": "0"})
-    body = [*prose(200), "<p align='center'>THE SIGN SAID CLOSED</p>", "<blockquote><p>A letter, with its own margins, long enough to look like "
-                                                                       "prose to a careless reader.</p></blockquote>",
-            "<p>One line<br/>and another<br/>and a third, which makes it a verse</p>", "<table><tr><td>Six</td></tr></table>", "<hr/>", *prose(100),
-                "<p><img src='img/cover.png' alt=''/></p>"]
-    book = bench.add(story(bench.tmp / "a.epub", [("One", body), ("Two", prose(100))]))
-    bench.send(book)
-    shown = bench.shown(bench.file_of(book))
-    mark = lambda words: re.search(r"<(\w+)([^<>]*)>[^<>]*" + words, shown).group(2)  # noqa: E731
-    assert "quire-text quire-first" in mark("0. The tide") and "quire-text quire-next" in mark("1. The tide")
-    for words in ("THE SIGN", "A letter, with", "One line"):
-        assert "quire-line" in mark(words) and "quire-text" not in mark(words)
-    assert "quire" not in mark("Six") and "quire" not in mark("One</h1>") and "quire-page" in shown
-    f = MobiFile(bench.file_of(book))
-    whole = f.raw_text(f.main).decode("utf-8", "ignore")
-    assert "line-height: 1.7em !important" in whole and "text-align: left !important" in whole and "margin-left: 0% !important" in whole
-    poems = bench.add(story(bench.tmp / "p.epub", [("Tide", ["The tide goes out,", "the boats lie down,", "and no one minds."] * 20)], title="Poems"))
-    bench.send(poems)
-    shown = bench.shown(bench.file_of(poems))
-    assert "quire-line" in shown and "quire-text" not in shown and "quire-page" not in shown
-
-
-def test_a_ragged_edge_from_right_to_left(bench):
-    bench.s.ideas.turn("fitting", True)
-    bench.lib.set_setting("fitting", {"align": "left"})
-    line = "كان المصباح يدور فوق الماء بلا توقف حتى الصباح في تلك الليلة"
-    book = bench.add(story(bench.tmp / "a.epub", [("واحد", [line] * 30)], title="المصباح", language="ar"))
-    bench.send(book)
-    f = MobiFile(bench.file_of(book))
-    whole = f.raw_text(f.main).decode("utf-8", "ignore")
-    assert "text-align: right !important" in whole and "text-align: left !important" not in whole
-
-
-def test_fitting_and_stops_together(bench):
-    bench.s.ideas.turn("fitting", True)
-    bench.s.ideas.turn("stops", True)
-    bench.lib.set_setting("fitting", {"paragraphs": "indent"})
-    book = bench.add(story(bench.tmp / "a.epub", [("The Well", LONG)]))
-    bench.send(book)
-    assert [w[:4] for t, w in lines(bench.file_of(book)) if t.startswith("Stop")] == ["Bay ", "Cod "]
-    bench.read_to(book, "Cod 3.")
-    bench.sync()
-    assert bench.s.text(book).passages[bench.s.here(book)].text.startswith("Cod 3.")
-
-
-# -- favourite scenes ---------------------------------------------------------------------------------
 TALE = [("One", ["The lamp room smelled of oil. Mr Ferris kept the key.", "Nobody went up after dark, <not even> Anna.",
     "She counted the steps: ninety-one."]),
         ("Two", ["Anna came on the Tuesday boat.", "“Where is the key?” she asked, and he laughed.", "Nobody laughed with him.", LINE + " " + LINE +
             " " + LINE, "The end of it."])]
 
 
-def test_scenes(bench):
-    bench.s.ideas.turn("scenes", True)
-    book, web = bench.add(story(bench.tmp / "a.epub", TALE)), bench.client()
-    assert web.get(f"/api/ideas/scenes/{book}")["scenes"] == []
-    web.post(f"/api/ideas/scenes/{book}/send", json={}, expect=400)
-    bench.lib.update(book, {"status": "read"})
-    bench.mark("The Lamp Room", "Ada Quill", "Nobody went up after dark", note="Would you? <I> would")
-    bench.mark("The Lamp Room", "Ada Quill", "the key?” she asked")
-    bench.mark("The Lamp Room", "Ada Quill", "Words from another edition altogether")
-    bench.sync()
-    found = web.get(f"/api/ideas/scenes/{book}")
-    a, b, c = found["scenes"]
-    assert (a["chapter"], a["paras"][1]["notes"], len(a["paras"])) == ("One", ["Would you? <I> would"], 3)
-    assert a["paras"][1]["runs"] == [["Nobody went up after dark,", True], [" <not even> Anna.", False]]
-    assert b["paras"][1]["runs"] == [["“Where is ", False], ["the key?” she asked,", True], [" and he laughed.", False]]
-    assert not c["placed"] and c["paras"] == [{"runs": [["Words from another edition altogether", True]], "notes": []}]
-    web.post(f"/api/ideas/scenes/{book}/send", json={"ids": [a["id"], b["id"]]}, expect=202)
-    bench.done()
-    (name, path), = bench.files().items()
-    shown = bench.shown(path)
-    assert name == "The Lamp Room_ your scenes - Quire.azw3" and "&lt;I&gt; would" in shown and "another edition" not in shown
-    assert re.search(r"<b[^>]*>Nobody went up after dark,</b>", shown) and [t for t, _ in lines(path)] == ["One", "Two"]
-    made = web.post(f"/api/ideas/scenes/{book}/epub", json={"ids": [a["id"], b["id"], c["id"]]})
-    assert bench.lib.book(made["book"])["title"] == "The Lamp Room: your scenes" and bench.lib.book(made["book"])["authors"] == ["Ada Quill"]
-    assert "already" in web.post(f"/api/ideas/scenes/{book}/epub", json={}, expect=400)["error"]
-    bench.mark("The Lamp Room: your scenes", "Quire", "Nobody went up")
-    assert "isn’t added" in bench.sync()["said"][0]
-    web.get("/api/ideas/scenes/999", expect=400)
-
-
-def test_scenes_keep_to_what_was_read(bench):
-    bench.s.ideas.turn("scenes", True)
-    book, web = bench.add(story(bench.tmp / "a.epub", TALE)), bench.client()
-    bench.send(book)
-    bench.mark("The Lamp Room", "Ada Quill", "Anna came on the Tuesday boat.")
-    bench.read_to(book, "Anna came")
-    bench.sync()
-    one, = web.get(f"/api/ideas/scenes/{book}")["scenes"]
-    assert len(one["paras"]) == 1 and "Where is the key" not in str(one)
-    bench.mark("The Lamp Room", "Ada Quill", "Nobody laughed with him. " + LINE)  # over two paragraphs, and next to the first
-    bench.read_to(book, "The end of it")
-    bench.sync()
-    one, = web.get(f"/api/ideas/scenes/{book}")["scenes"]
-    assert len(one["paras"]) == 4 and one["paras"][3]["runs"][0][1] and not one["paras"][3]["runs"][1][1]
-
-
-def test_a_word_marked_in_two_places(bench):
-    """The later one is past their place, so it can't be the one they marked."""
-    bench.s.ideas.turn("scenes", True)
-    book = bench.add(story(bench.tmp / "a.epub", [("One", ["The lantern stood by the door.", *prose(900, "Ash")]), ("Two", prose(900, "Bay")),
-                                                  ("Three", ["The lantern had been the weapon all along.", *prose(900, "Cod")])]))
-    bench.send(book)
-    bench.read_to(book, "Bay 12.")
-    bench.mark("The Lamp Room", "Ada Quill", "The lantern")
-    bench.sync()
-    assert "weapon" not in str(bench.s.ideas.all["scenes"].scenes(book))
-
-
 def test_a_huge_book(bench):
-    for key in ("stops", "fitting"):
-        bench.s.ideas.turn(key, True)
-    bench.lib.set_setting("fitting", {"paragraphs": "space", "lines": "1.45"})
+    bench.s.ideas.turn("stops", True)
     book = bench.add(story(bench.tmp / "a.epub", [(f"Chapter {n}", [*prose(9000, "Ash"), "* * *", *prose(9000, "Bay")]) for n in range(20)]))
     began = time.monotonic()
     bench.send(book)
@@ -388,16 +238,13 @@ def test_a_huge_book(bench):
 
 def test_books_without_pages_of_their_own(bench):
     """A PDF, and a book that went away."""
-    for key in ("tasting", "stops", "fitting", "scenes"):
+    for key in ("tasting", "stops"):
         bench.s.ideas.turn(key, True)
-    bench.lib.set_setting("fitting", {"lines": "1.7"})
     pdf = bench.tmp / "Plain.pdf"
     doc = pypdfium2.PdfDocument.new()
     doc.new_page(300, 400)
     doc.save(pdf)
     book, web = bench.add(pdf), bench.client()
     bench.send(book)
-    assert web.get(f"/api/ideas/scenes/{book}")["scenes"] == []
     assert _openings.opening(bench.s.text(book), "Plain", []) == []
     bench.lib.delete([book])
-    web.get(f"/api/ideas/scenes/{book}", expect=400)

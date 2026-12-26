@@ -7,7 +7,7 @@ from html import escape
 from ..booktext import CJK, count_words
 from ..util import QuireError
 from . import Idea
-from ._margin import asks, heading, quoted, reached, small_book, where
+from ._margin import heading, quoted, reached, small_book, where
 from ._names import Cast, clip, sentences
 
 DAYS = 14
@@ -19,11 +19,9 @@ def today() -> datetime:
 
 
 class WayBack(Idea):
-    key, group = "wayback", "While you read"
+    key = "wayback"
     label = "The way back in"
     what = "After two weeks away from a book, a two-page reminder appears on your Kindle: where you stopped, what you marked and who comes next."
-    off = "Off: a book you left waits at your place, without a reminder."
-    unproven = "Not yet tried on a real Kindle."
     schema = """CREATE TABLE IF NOT EXISTS wayback(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
         percent REAL NOT NULL, read_at TEXT NOT NULL)"""  # the place each book's last pause was dealt with
 
@@ -104,7 +102,7 @@ class WayBack(Idea):
 
     def marked(self, book_id: int, here) -> str:
         rows = [m for m in self.service.highlights(book_id) if m["text"] and m["passage"] is not None and m["passage"] <= here[0]
-                and not asks(m["note"]) and (m["note"] or count_words(m["text"]) > 3)]   # no questions or single words
+                and (m["note"] or count_words(m["text"]) > 3)]   # no single words
         rows = sorted(sorted(rows, key=lambda m: m["id"])[-4:], key=lambda m: m["at"])
         if not rows:
             return ""

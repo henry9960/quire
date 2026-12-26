@@ -112,13 +112,6 @@ def clip(text: str, at: int = 0, most: int = 320) -> str:
 
 
 # -- people ------------------------------------------------------------------------------------------
-def title_before(text: str, at: int) -> str:
-    """The title in front of a name, as Form.title has it, or ""."""
-    word = re.search(r"(\w+)\.?\s+$", text[:at])
-    word = word.group(1).lower() if word else ""
-    return _SAME.get(word, word) if word in TITLES else ""
-
-
 @dataclass(frozen=True)
 class Form:
     """One way of naming someone: a title or none, and the names themselves."""

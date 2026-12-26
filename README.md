@@ -67,20 +67,26 @@ up there by itself. Tags without a category are under *Other tags*.
 | Delete | Move the selected books to the trash |
 | Esc | Clear the selection, or close a panel |
 
+## Reading aids and other extras
+
+These are part of Quire. Those marked with a star haven't been seen working on a real Kindle yet.
+
+- **Books with edges:** covers show how long a book is, your place and your highlights.
+- **Jackets:** a book without a cover gets one drawn from its own chapters.
+- **Good places to stop\*:** the Kindle's contents say how long each chapter takes, and long chapters gain places to pause.
+- **The way back in\*:** after two weeks away from a book, a two-page reminder appears on your Kindle.
+- **Blind tasting\*:** openings of up to five unread books without their names. Highlight the one to read next.
+- **PDFs that reflow\*:** *Make a reflowing copy*, in a PDF's details, makes a book whose text fits the Kindle's screen.
+- **New Kindle, same page\*:** Quire keeps each book as it is on your Kindle, with your page, ready for a new one.
+- **Teach it once:** correct an author, series, publisher or tag, and Quire offers to do the same to your other books.
+
+Your reading speed, the days before a reminder, and corrections for new books are in Settings, under *Extras*. Reading aids go into
+a book only the first time it's sent. Quire never changes a book that is already on the Kindle by itself.
+
 ## Design options
 
-*Design options*, at the bottom of the sidebar, has a switch for everything beyond the basics, each with a line saying what
-it is like turned off. Some have a *Set up* button. All of them are listed in [docs/OPTIONS.md](docs/OPTIONS.md).
-
-- **Looks:** a darker Quire, frosted panels, folders that zip shut when you've finished them, highlights on paper.
-- **Covers and shelves:** covers with page edges and a ribbon at your place, drawn jackets, *Not for now*.
-- **While you read:** notes on who's who, questions asked in the margin, reminders, good places to stop, audio for a walk.
-- **Finding and choosing:** search inside every book, a blind tasting, a reading list from your own books.
-- **Looking after your books:** a checked second copy, comparing and swapping copies, PDFs that reflow, typo fixes.
-
-Those marked "Not yet tried on a real Kindle" haven't been seen working there. Turn one on, send one book, and see how it
-looks before using it for the rest. Reading aids go into a book only the first time it's sent. Quire never
-changes a book that is already on the Kindle by itself.
+*Design options*, at the bottom of the sidebar, has switches for how Quire looks and for two reading aids that start off:
+*Sealed notes* and *Who's this again?* All of them are listed in [docs/OPTIONS.md](docs/OPTIONS.md).
 
 ## Missing details
 
@@ -135,7 +141,7 @@ Manager, and so is an address that seems to hold a private key.
 | | Add | Read here | Convert from |
 |---|---|---|---|
 | EPUB, AZW3, MOBI, AZW, PRC, FB2, DOCX, HTML, TXT, CBZ | yes | yes | yes, to EPUB or AZW3 |
-| PDF | yes | yes | with *PDFs that reflow*, to a copy whose text fits the Kindle |
+| PDF | yes | yes | with *Make a reflowing copy*, to one whose text fits the Kindle |
 | KFX | yes | no | no |
 
 ## Limits

@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import posixpath
-import re
 from html import escape
 
-from ..booktext import BLOCKS, CJK, SKIPPED, WORD, blocks
+from ..booktext import BLOCKS, SKIPPED, blocks
 from ..epub import TocEntry, resolve_href
 from ..util import QuireError, local
-from ._names import clip, sentence_at
+from ._names import clip
 
 
 # -- places. A place is (passage, letters into its text), so two of them compare as they stand. ----------
@@ -21,21 +20,6 @@ def reached(service, book_id: int) -> tuple[int, int] | None:
     text = service.text(book_id)
     spot = text.find_letters(service.lib.kindle_words(book_id), place["percent"])
     return (spot.start, letter(text.passages[spot.start].text, spot.offset)) if spot else None
-
-
-def marked_at(text, words: str, near: float | None, here: tuple[int, int] | None):
-    """The Spot of highlighted words. Which of several places was marked is a guess, so it's never one past `here`, and the first
-    one when `here` isn't known."""
-    spot = text.find(words, near)
-    return text.find(words, 0) if spot and (here is None or spot.start > here[0]) else spot
-
-
-ASKS = re.compile(r"\s*[?？]\s*(?:$|[\s?？]*\w)")
-
-
-def asks(note: str) -> bool:
-    """Whether a note is a question for Ask in the margin. "??" and "?!" are only surprise."""
-    return bool(ASKS.match(note))
 
 
 def letter(text: str, count: int) -> int:
@@ -54,36 +38,8 @@ def where(text, n: int) -> str:
     return f"From “{clip(chapter.title, 0, 80)}”" if chapter and chapter.title.strip() else f"{text.percent(n):.0f}% in"
 
 
-def pattern(words: str, bend: bool = True) -> re.Pattern | None:
-    """Finds these words whole, whatever stands between them, and with a plural or possessive ending."""
-    found = WORD.findall(words)
-    if not found:
-        return None
-    if CJK.search(words):   # written without spaces
-        return re.compile(r"[\W_]*".join(map(re.escape, found)), re.I)
-    return re.compile(rf"(?<!\w){r'[\W_]+'.join(map(re.escape, found))}{r"(?:['’]s|e?s)?" if bend else ''}(?!\w)", re.I)
-
-
-def uses(text, wanted: re.Pattern, end: tuple[int, int] | None = None) -> list[tuple[int, int, int]]:
-    """[(passage, start, end)] of every match before a place, or in the whole book. Headings don't count."""
-    out = []
-    for n, p in enumerate(text.passages[:end[0] + 1] if end else text.passages):
-        if not heading(p):
-            out += [(n, m.start(), m.end()) for m in wanted.finditer(p.text) if not end or (n, m.end()) <= end]
-    return out
-
-
 def heading(passage) -> bool:
     return passage.kind in ("h1", "h2", "h3", "h4", "h5", "h6")
-
-
-def sentence(text, n: int, at: int, end: tuple[int, int] | None = None, most: int = 320) -> str:
-    """The sentence at this letter of a passage, and never a letter from after `end`."""
-    whole = text.passages[n].text
-    first, last = sentence_at(whole, at)
-    if end and n == end[0]:
-        last = min(last, end[1])
-    return clip(whole[first:last], at - first, most)
 
 
 # -- links in a book on its way to the Kindle ----------------------------------------------------------

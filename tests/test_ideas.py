@@ -26,7 +26,7 @@ SCENES = [("One", ["The lamp room smelled of oil. Mr Ferris kept the key.", "Nob
 
 
 class Adds(ideas.Idea):
-    key, label, studies = "adds", "Adds", True
+    key, label, studies, switch = "adds", "Adds", True, True
 
     def __init__(self, service):
         super().__init__(service)
@@ -165,7 +165,7 @@ def test_notes_go_with_their_highlights(bench):
 
 def test_a_broken_idea_stops_nothing(bench):
     book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.idea.dress = bench.idea.synced = bench.idea.extra = bench.idea.judge = lambda *_: 1 / 0
+    bench.idea.dress = bench.idea.synced = bench.idea.extra = lambda *_: 1 / 0
     bench.s.ideas.turn("adds", True)
     bench.send(book)
     bench.read_to(book, 50)
@@ -178,50 +178,31 @@ def test_the_list_of_options_is_up_to_date():
     assert (docs / "OPTIONS.md").read_text("utf-8") == made, "run python docs/make_options.py"
 
 
+def test_what_is_in_design_options(tmp_path):
+    """The looks, and what the person hasn't decided on. The rest is simply part of Quire, whatever an older version saved."""
+    lib = Library(tmp_path / "lib")
+    lib.set_setting("switches", {"edges": False, "stops": False, "copies": True, "frost": True})
+    s = Service(lib, devices=DeviceManager(lambda: [], mtp=False, drives=False))
+    try:
+        view = s.ideas.view()
+        assert {r["key"] for r in view["switches"] if r["group"] != "Looks"} == {"sealed", "whois"}
+        assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "tasting", "teach", "wayback"}
+        assert all(s.ideas.on(b["key"]) for b in view["built"]) and s.ideas.on("frost")
+        assert not s.ideas.on("sealed") and not s.ideas.on("copies")
+        with pytest.raises(QuireError):
+            s.ideas.turn("edges", False)
+    finally:
+        s.close()
+
+
 def test_every_switch_is_described(bench):
     files = {p.stem for p in Path(ideas.__file__).parent.glob("*.py") if p.name[0] != "_"}
     assert set(bench.s.ideas.modules) == files  # one that can't start is left out and only logged
     for i in bench.s.ideas.all.values():
-        assert i.key and i.label and (i.key == "adds" or (i.what.endswith(".") and i.off.startswith("Off: "))) and i.group in ideas.GROUPS
+        assert i.key and i.label and (i.key == "adds" or i.what.endswith(".")) and i.group in ideas.GROUPS
+    for r in bench.s.ideas.view()["switches"]:
+        assert not r["off"] or r["off"].startswith("Off: ")
     assert base.TAG.search("A question - Quire.azw3") is None
-
-
-def test_putting_a_book_down(bench):
-    book = bench.add(story(bench.tmp / "a.epub", SCENES))
-    bench.s.ideas.turn("paused", True)
-    bench.send(book)
-    bench.read_to(book, 30)
-    bench.sync()
-    bench.lib.update(book, {"status": "paused"})
-    assert bench.lib.search("status:paused")["total"] == 1
-    bench.sync()
-    assert bench.lib.book(book)["status"] == "paused"
-    bench.read_to(book, 40)
-    assert "picked up" in bench.sync()["said"][0] and bench.lib.book(book)["status"] == "reading"
-
-
-def test_turning_not_for_now_off_and_on(bench):
-    book, web = bench.add(story(bench.tmp / "a.epub", SCENES)), bench.client()
-    turn = lambda on: web.put("/api/options", json={"key": "paused", "on": on})  # noqa: E731
-    turn(True)
-    bench.send(book)
-    bench.read_to(book, 30)
-    bench.sync()
-    bench.lib.update(book, {"status": "paused"})
-    turn(False)
-    assert bench.lib.book(book)["status"] == "reading"  # not in a list that has gone
-    turn(True)
-    assert bench.lib.book(book)["status"] == "paused"
-    bench.read_to(book, 30)
-    assert bench.sync()["said"] == [] and bench.lib.book(book)["status"] == "paused"  # opened and closed again
-    turn(False)
-    bench.read_to(book, 40)
-    bench.sync()
-    turn(True)
-    assert bench.lib.book(book)["status"] == "reading"  # read in between
-    bench.lib.update(book, {"status": "paused"})
-    bench.read_to(book, 100)
-    assert "finished" in bench.sync()["said"][0] and bench.lib.book(book)["status"] == "read"
 
 
 def text_there(bench, book):
@@ -234,7 +215,7 @@ def test_new_details_keep_the_added_text(bench):
     bench.send(book)
     first = text_there(bench, book)
     assert "Added by Quire." in first
-    bench.lib.update(book, {"title": "The Lantern Room", "status": "paused"})
+    bench.lib.update(book, {"title": "The Lantern Room", "status": "reading"})
     bench.send(book)
     (path,) = bench.files().values()
     assert bench.shown(path) == first and MobiFile(path).metadata(False).title == "The Lantern Room"
@@ -258,7 +239,7 @@ def test_a_new_first_copy_follows_the_switches(bench):
 
 def test_half_an_addition_is_left_out(bench):
     class Half(ideas.Idea):
-        key = label = "half"
+        key, label, switch = "half", "half", True
 
         def dress(self, book, text, dressing):
             next(dressing.tree(dressing.parts[0]).iter("p")).text = "RUINED"
@@ -387,20 +368,18 @@ def test_deleting_and_restoring_keeps_what_ideas_know(bench):
     bench.read_to(book, 30)
     bench.sync()
     with bench.lib.tx() as db:
-        db.execute("INSERT INTO asked VALUES(7,?,'An answer')", (book,))
+        db.execute("INSERT INTO wayback VALUES(?,30,'2026-12-01')", (book,))
         for table, column, above in (("parents", "book", "books"), ("children", "parent", "parents")):
             db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, {column} INTEGER NOT NULL REFERENCES {above}(id) ON DELETE CASCADE)")
         db.execute("INSERT INTO parents VALUES(3,?)", (book,))
         db.execute("INSERT INTO children VALUES(4,3)")
-        db.execute("INSERT INTO words(word,same,language,book,title,sentence) VALUES('oil','oil','en',?,'The Lamp Room','')", (book,))
     web, seen = bench.client(), len(bench.idea.seen)
     tokens = web.post("/api/books/delete", json={"ids": [book]})["tokens"]
-    assert not bench.lib.db.execute("SELECT 1 FROM asked").fetchone() and not bench.lib.reads(book)
+    assert not bench.lib.db.execute("SELECT 1 FROM wayback").fetchone() and not bench.lib.reads(book)
     assert web.post("/api/trash/restore", json={"tokens": tokens})["ids"] == [book]
     bench.done()
     assert len(bench.lib.reads(book)) == 1 and len(bench.idea.seen) == seen + 1
-    assert tuple(bench.lib.db.execute("SELECT note, book, answer FROM asked").fetchone()) == (7, book, "An answer")
-    assert bench.lib.db.execute("SELECT book FROM words").fetchone()[0] == book
+    assert tuple(bench.lib.db.execute("SELECT * FROM wayback").fetchone()) == (book, 30, "2026-12-01")
     assert tuple(bench.lib.db.execute("SELECT * FROM children").fetchone()) == (4, 3)
     bench.send(book)
     assert text_there(bench, book) == first
@@ -447,8 +426,6 @@ def test_a_library_from_before_the_switches(bench):
     bench.s.close()
     db = sqlite3.connect(bench.lib.private / "library.db")
     db.execute("DROP VIEW filed")
-    db.execute("DROP TRIGGER passages_gone")
-    db.execute("DROP TABLE passages_text")
     for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
         if table not in OWN - {"studied"} | {"books", "settings", "categories"}:
             db.execute(f"DROP TABLE IF EXISTS {table}")

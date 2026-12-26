@@ -11,11 +11,9 @@ log = logging.getLogger("quire")
 
 
 class Edges(Idea):
-    key, group = "edges", "Covers and shelves"
+    key = "edges"
     label = "Books with edges"
     what = "Covers show their pages: thicker for longer books, with a ribbon at your place and a flag for each highlight."
-    off = "Off: every cover is flat, whatever the book's length."
-    default = True
     studies = True
     schema = """CREATE TABLE IF NOT EXISTS edges(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
         words INTEGER NOT NULL, marks TEXT NOT NULL, seen TEXT NOT NULL)"""

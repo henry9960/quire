@@ -1,6 +1,6 @@
 import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
-import { app, first, gather, learn, on, options, tell, view as ideaView } from './ideas.js';
+import { app, first, gather, learn, on, options, partOf, tell, view as ideaView } from './ideas.js';
 import { closeOptions, optionsOpen, toggleOptions } from './options.js';
 import { folderTile, newFolderTile, travel } from './folders.js';
 
@@ -27,9 +27,7 @@ const quoted = v => `"${v.replaceAll('"', '""')}"`;
 // One series is read in its own order, whatever the chosen sort.
 const inSeries = () => S.filters.length === 1 && S.filters[0].field === 'series' && !S.text;
 const query = () => [S.text, ...S.filters.map(f => f.field === 'raw' ? f.value : f.field === 'rating' ? `rating:${f.value}` : `${f.field}:${quoted(f.value)}`)].join(' ').trim();
-const STATUS = { '': 'Not started', reading: 'Reading', read: 'Finished', paused: 'Not for now' };
-// "Not for now" can be chosen while its switch is on, and stays on a book that already has it.
-const statuses = now => Object.entries(STATUS).filter(([v]) => v !== 'paused' || now === 'paused' || on('paused'));
+const STATUS = { '': 'Not started', reading: 'Reading', read: 'Finished' };
 
 // -- loading ----------------------------------------------------------------------
 async function reload({ keep = false } = {}) { // resolves when the page is drawn
@@ -87,7 +85,6 @@ async function loadMore() {
     const seen = new Set(S.books.map(b => b.id)), fresh = data.books.filter(b => !seen.has(b.id));
     S.books.push(...fresh);
     if (!fresh.length) S.total = S.books.length;
-    if (S.special) return drawLibrary();
     const holder = content.querySelector('.grid, tbody');
     holder?.append(...fresh.map(S.layout === 'grid' ? card : row));
   } catch (e) { fail(e); } finally { more = false; }
@@ -112,17 +109,14 @@ function drawSections() {
   if (!f) return;
   const group = (label, key, rows) => rows.length ? h('details', { open: openGroups.has(label), ontoggle: e => openGroups[e.target.open ? 'add' : 'delete'](label) }, h('summary', {}, label),
     tree(rows, label, r => item(key === 'format' ? r.name.toUpperCase() : r.name, r.count, has(key, r.name), () => filter(key, r.name), key === 'author' && face(r.name)))) : null;
-  // What the switches add: lists of books go with the others, pages of their own under Tools.
-  const extra = gather('nav'), tools = extra.filter(x => !x.lists), own = x => item(x.label, x.n, x.current ?? S.view === x.view, x.go || (() => go(x.view)), x.icon);
   const scroll = $('#sections').scrollTop;
   $('#sections').replaceChildren(...[
     item('All books', f.total, S.view === 'library' && !S.filters.length, () => home(), 'books'),
     item('Reading', f.status.reading || 0, has('status', 'reading'), () => filter('status', 'reading'), 'open'),
-    ...extra.filter(x => x.lists).map(own),
     item('Highlights', f.clippings, S.view === 'highlights', () => go('highlights'), 'mark'),
     item('Find free books', undefined, S.view === 'find', () => go('find'), 'search'),
+    ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
     h('button', { class: 'nav soon', disabled: true, title: 'Write your own stories with Quire. Coming soon.' }, icon('spark'), h('span', {}, 'Generate'), h('span', { class: 'pill' }, 'Soon')),
-    tools.length > 0 && h('div', { class: 'group' }, h('div', { class: 'label' }, 'Tools'), tools.map(own)),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
       f.categories.filter(c => c.parent === null).map(branch), looseTags()),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'link', onclick: linksDialog }, S.links.length ? 'Edit' : 'Add')),
@@ -195,7 +189,7 @@ function drawFilters() {
   const row = (label, field, all) => all.length > 0 && h('fieldset', {}, h('legend', {}, label), h('div', { class: 'row-of' }, all.map(([v, t, n]) => h('button', { type: 'button', class: 'choice', 'aria-pressed': String(has(field, v)), onclick: () => set(field, v) }, t, n !== undefined && h('span', { class: 'n' }, n.toLocaleString())))));
   const focus = $('#filters').contains(document.activeElement) ? [...$('#filters').querySelectorAll('button')].indexOf(document.activeElement) : -1;
   $('#filters').replaceChildren(...[
-    row('Reading', 'status', statuses().map(([v, t]) => [v || 'unread', t, f.status[v] || 0])),
+    row('Reading', 'status', Object.entries(STATUS).map(([v, t]) => [v || 'unread', t, f.status[v] || 0])),
     row('Format', 'format', f.formats.map(x => [x.name, x.name.toUpperCase(), x.count])),
     row('Rating', 'rating', [['>=3', '3 and up'], ['>=4', '4 and up'], ['5', '5 stars']]),
     chosen.length > 0 && h('footer', {}, h('button', { type: 'button', class: 'link', onclick: () => { S.filters = S.filters.filter(x => !chosen.includes(x)); drawChips(); reload().catch(fail); } }, 'Clear filters')),
@@ -305,15 +299,14 @@ const tileOf = (c, more) => {
   const tile = folderTile(c, { tags: tagsIn(c.id), inside: S.facets.categories.filter(x => x.parent === c.id).length, open: () => enter(c), more });
   return takesTags(takesBooks(tile, () => shelve(c, [...S.picked])), c.id);
 };
-function folders(short) { // short when something else draws the books and what is around them
+function folders() {
   const c = S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value);
   if (S.text || (S.filters.length && !c) || !S.facets.total) return [];
   const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null)), tags = c ? tagsIn(c.id) : [], away = !c && unfolded.has('folders');
   const add = h('button', { onclick: () => categoryDialog() }, icon('plus'), 'New category');
   const books = h('header', { class: 'band' }, h('h2', {}, 'Books'));
-  if (short && !c) return [];
   if (c) return [h('header', { class: 'band' }, h('h2', { class: c.colour }, icon('files'), c.name), h('div', { class: 'row-of' }, h('button', { onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit'), add)),
-    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), !short && mine.length > 0 && [h('div', { class: 'tiles' }, mine.map(x => tileOf(x))), books]];
+    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), mine.length > 0 && [h('div', { class: 'tiles' }, mine.map(x => tileOf(x))), books]];
   const show = h('button', { class: 'twist', 'aria-expanded': String(!away), 'aria-label': 'Show the category folders', onclick: () => { unfolded[away ? 'delete' : 'add']('folders'); remember(); drawLibrary(); } }, icon('chevron'));
   return [h('header', { class: 'band' }, h('h2', {}, show, 'Categories'), mine.length > 0 && add), !away && h('div', { class: 'tiles' }, mine.length ? mine.map(x => tileOf(x)) : newFolderTile(() => categoryDialog())), books];
 }
@@ -331,11 +324,8 @@ function drawLibrary() {
         : h('button', { onclick: () => { S.text = ''; S.filters = []; $('#search input').value = ''; drawChips(); reload().catch(fail); } }, 'Clear search'))));
     return;
   }
-  const banner = S.filters.length || S.text ? [] : gather('banner'), special = S.layout === 'grid' && first('library', S.books);
-  S.special = !!special;
-  banner.push(...folders(!!special).flat().filter(Boolean));
-  if (special) content.replaceChildren(...banner, special);
-  else if (S.layout === 'grid') content.replaceChildren(...banner, h('div', { class: 'grid', role: 'listbox', 'aria-label': 'Books', 'aria-multiselectable': 'true' }, S.books.map(card)));
+  const banner = folders().flat().filter(Boolean);
+  if (S.layout === 'grid') content.replaceChildren(...banner, h('div', { class: 'grid', role: 'listbox', 'aria-label': 'Books', 'aria-multiselectable': 'true' }, S.books.map(card)));
   else content.replaceChildren(...banner, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Select all', onchange: e => e.target.checked ? pickAll() : clearPick() })),
     h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'Author'), h('th', { class: 'hide-s' }, 'Series'), on('ledger') && h('th', { class: 'hide-s num' }, 'Added'), h('th', { class: 'num wide' }, 'Formats'))), h('tbody', {}, S.books.map(row))));
   rove();
@@ -455,7 +445,7 @@ async function openDetail(id) {
     h('div', { class: 'main-actions' }, locked ? h('p', { class: 'hint' }, 'This book is locked with DRM. It opens only in the app or on the device it was bought for.')
       : h('button', { onclick: () => read(id) }, !(b.place?.percent > 0) ? 'Read' : b.place.percent >= (b.place.kindle ? 98 : 100) ? 'Read again' : `Continue ${b.place.kindle ? 'from your Kindle' : 'reading'} (${whole(b.place.percent)})`), ...sendButtons([id]),
     h('div', { class: 'row-of' }, h('button', { onclick: () => editDialog(b) }, 'Edit details'), h('button', { onclick: () => exportDialog([id]) }, 'Save a copy'), h('button', { class: 'danger', onclick: () => remove([id]) }, 'Delete')), more.length > 0 && h('details', { class: 'extras', open: S.extras, ontoggle: e => { S.extras = e.target.open; } }, h('summary', {}, 'More'), more)),
-    h('label', { class: 'field' }, h('span', {}, 'Reading status'), h('select', { onchange: e => patch(id, { status: e.target.value }) }, statuses(b.status).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
+    h('label', { class: 'field' }, h('span', {}, 'Reading status'), h('select', { onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
     b.kindle && h('p', { class: 'hint' }, onKindle(b.kindle)),
     ...gather('detail', b),
     h('div', { class: 'tags' }, b.categories.map(category).filter(Boolean).map(c => h('button', { class: `folder ${c.colour}`, onclick: () => filter('category', String(c.id)) }, icon('files'), c.name)),
@@ -538,7 +528,7 @@ async function lookup(i, useCover) {
 }
 
 function bulkEdit(ids) {
-  const add = h('input'), gone = h('input'), author = h('input'), series = h('input'), status = h('select', {}, h('option', { value: '-' }, 'Leave as it is'), statuses().map(([v, t]) => h('option', { value: v }, t)));
+  const add = h('input'), gone = h('input'), author = h('input'), series = h('input'), status = h('select', {}, h('option', { value: '-' }, 'Leave as it is'), Object.entries(STATUS).map(([v, t]) => h('option', { value: v }, t)));
   dialog(`Edit ${plural(ids.length, 'book')}`, [h('p', { class: 'hint' }, 'Fields you leave empty stay as they are.'), field('Add tags', add, 'Separate tags with commas.'), field('Remove tags', gone), field('Set author', author), field('Set series', series), field('Reading status', status)], {
     save: 'Save details', onsave: async () => {
       const c = {};
@@ -842,10 +832,10 @@ function drawFind() {
     h('small', { class: 'hint' }, [f.source_name, f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
   h('div', { class: 'row-of' }, h('button', { onclick: () => get(f) }, 'Get'), h('button', { class: 'primary', onclick: () => get(f, deliver) }, 'Get and send')));
   content.replaceChildren(h('div', { class: 'page' },
-    h('header', {}, h('div', {}, h('h2', {}, 'Find free books'), h('p', { class: 'hint' }, 'Searches Project Gutenberg, Standard Ebooks and any catalogue you add.')), h('button', { onclick: sourcesDialog }, 'Catalogues')), gather('findIntro'),
+    h('header', {}, h('div', {}, h('h2', {}, 'Find free books'), h('p', { class: 'hint' }, 'Searches Project Gutenberg, Standard Ebooks and any catalogue you add.')), h('button', { onclick: sourcesDialog }, 'Catalogues')),
     h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy }, 'Search')),
     hunt.busy ? h('p', { class: 'hint' }, 'Searching. The first search takes a little longer, because Gutenberg\u2019s catalogue is downloaded once a month.')
-      : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'Nothing found. Newer books are usually still in copyright, so they aren\u2019t free here.'), gather('find', hunt.text)]));
+      : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'Nothing found. Newer books are usually still in copyright, so they aren\u2019t free here.')]));
 }
 async function search(text) {
   if (!text.trim() || S.hunt.busy) return;
@@ -867,7 +857,7 @@ async function sourcesDialog() {
 }
 
 // -- highlights ----------------------------------------------------------------------------------------------------
-const quote = c => h('div', { class: `quote${c.kind === 'note' ? ' note' : ''}` }, c.text, h('small', {}, [c.kind === 'note' && 'Note', c.page && `Page ${c.page}`, c.location && `Location ${c.location}`].filter(Boolean).join(', ')), gather('quote', c));
+const quote = c => h('div', { class: `quote${c.kind === 'note' ? ' note' : ''}` }, c.text, h('small', {}, [c.kind === 'note' && 'Note', c.page && `Page ${c.page}`, c.location && `Location ${c.location}`].filter(Boolean).join(', ')));
 const placeOf = c => parseInt(c.location || c.page, 10) || 0;
 const inOrder = all => all.filter(c => c.text).sort((x, y) => placeOf(x) - placeOf(y));
 async function drawHighlights() {
@@ -921,6 +911,7 @@ async function settingsDialog(send) {
     h('h3', {}, 'Library'), h('p', { class: 'hint' }, s.library),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Fill in missing details when books are added',
       h('span', { class: 'hint' }, 'Sends the title, author and ISBN to Open Library and Google Books. Details a book already has are never changed.')), h('div', { class: 'row-of' }, 'Trash: ', bin, s.trash.items ? h('button', { type: 'button', onclick: () => { el.close(); trashDialog(); } }, 'Show trash') : null, s.trash.items ? h('button', { type: 'button', onclick: e => { const b = e.currentTarget; dialog('Empty the trash?', h('p', {}, `${plural(s.trash.items, 'deleted item')} will be erased. This can\u2019t be undone.`), { save: 'Empty trash', onsave: async () => { const t = await api('/api/trash/empty', { method: 'POST', json: {} }); bin.textContent = `${size(t.size)} in ${plural(t.items, 'item')}`; b.remove(); } }); } }, 'Empty trash') : null),
+    h('h3', {}, 'Extras'), options.built.filter(b => partOf(b.key)?.setup).map(b => h('div', { class: 'way' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what)), h('button', { type: 'button', 'aria-label': `Change ${b.label}`, onclick: () => partOf(b.key).setup() }, 'Change'))),
     h('h3', {}, 'Devices'), h('div', {}, h('button', { type: 'button', onclick: () => { el.close(); folderDialog(); } }, 'Use a folder or memory card')),
     s.can_quit && h('div', {}, h('button', { type: 'button', onclick: async () => { try { await api('/api/quit', { method: 'POST', json: {} }); document.body.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Quire has closed'), h('p', {}, 'You can close this tab. Start Quire again whenever you like.'))); } catch (e) { fail(e); } } }, 'Quit Quire')),
     h('p', { class: 'hint' }, `Quire ${s.version}`),
@@ -1003,7 +994,7 @@ addEventListener('drop', async e => {
   else toast('None of those files are books Quire can read.');
 });
 
-Object.assign(app, { S, tileOf, content, reload, refresh, go, filter, card, category, takesBooks, shelve, categoryDialog, openDetail, closeDetail, patch, read, editDialog, sendButtons, sendWireless, destination, deliver, job, start, track, after: S.after, seriesOf, placeOf, inOrder, quote, folderField, marks, drawSections });
+Object.assign(app, { S, content, reload, refresh, go, openDetail, start, track, after: S.after });
 drawLayout(); drawDocks();
 api('/api/links').then(({ links }) => { S.links = links; drawSections(); }).catch(() => {});
 go('library');

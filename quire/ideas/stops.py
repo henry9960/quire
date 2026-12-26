@@ -28,11 +28,9 @@ def timed(title: str, minutes: float) -> str:
 
 
 class Stops(Idea):
-    key, group = "stops", "While you read"
+    key = "stops"
     label = "Good places to stop"
     what = "The Kindle’s contents say how long each chapter takes, and long chapters gain stops at the author’s own scene breaks."
-    off = "Off: the contents are as the book has them."
-    unproven = "Not yet tried on a real Kindle."
 
     def routes(self):
         return [("GET", "", self.view), ("PUT", "", self.save)]

@@ -20,11 +20,9 @@ def lengths(text) -> list[int]:
 
 
 class Jackets(Idea):
-    key, group = "jackets", "Covers and shelves"
+    key = "jackets"
     label = "Jackets"
     what = "Books without a cover get one drawn from their own chapters, a line for each."
-    off = "Off: books without a cover show their title on a plain colour."
-    default = True
     studies = True
     schema = "CREATE TABLE IF NOT EXISTS jackets(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, lines TEXT NOT NULL)"
 

@@ -1,9 +1,9 @@
-"""Looking after your books: comparing copies, swapping one in, correcting typos, and PDFs that reflow."""
+"""PDFs that reflow, and the words in a scan."""
 import io
 import random
-import os
 import re
-import sqlite3
+import subprocess
+import sys
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from bench import Bench, story
-from helpers import png
 
 from quire import booktext
-from quire.epub import Epub, parse_html
-from quire.ideas import _copies, _reflow, _scan, typo
+from quire.epub import Epub
+from quire.ideas import _copies, _reflow, _scan
 from quire.ideas._spelling import Speller
+from quire.meta import Meta
 
 WHO = "Marit Oskar Ferris Anna Tobias Hedda Pell Ines Jonah Solveig".split()
 THING = "lantern kettle ledger oar compass anchor violin mirror ladder saddle candle parcel barrel bucket hammer basket trunk spade".split()
@@ -46,24 +46,9 @@ def tale(chapters=8, paras=14, seed=4, other=False):
     return out
 
 
-def scanned(chapters, every=6, seed=1):
-    """The same text with the mistakes a scanner makes."""
-    r, out = random.Random(seed), []
-    for name, lines in chapters:
-        bad = []
-        for line in lines:
-            words = line.split(" ")
-            for i, w in enumerate(words):
-                if len(w) > 3 and r.random() < 1 / every / 3:
-                    words[i] = w.replace("m", "rn", 1) if "m" in w else f"{w[:3]}- {w[3:]}" if len(w) > 6 and w.isalpha() else w.replace("l", "1", 1)
-            bad.append(" ".join(words))
-        out.append((name, bad))
-    return out
-
-
 @pytest.fixture
 def bench(tmp_path):
-    b = Bench(tmp_path, on=("compare", "swap", "typo", "pdf"))
+    b = Bench(tmp_path, on=("pdf",))
     b.web = b.client()
 
     def ask(method, path, **more):
@@ -73,107 +58,6 @@ def bench(tmp_path):
     b.ask = ask
     yield b
     b.close()
-
-
-def upload(path):
-    return {"data": {"file": (io.BytesIO(Path(path).read_bytes()), Path(path).name)}, "content_type": "multipart/form-data"}
-
-
-def with_pictures(path, n, lose=()):
-    """Add n pictures to an EPUB from story(), leaving out the files of some."""
-    spare = path.with_suffix(".tmp")
-    with zipfile.ZipFile(path) as old, zipfile.ZipFile(spare, "w") as new:
-        for name in old.namelist():
-            data = old.read(name)
-            if name.endswith("ch0.xhtml"):
-                data = data.replace(b"</body>", "".join(f'<p><img src="img/p{i}.png" alt=""/></p>' for i in range(n)).encode() + b"</body>")
-            if name.endswith(".opf"):
-                data = data.replace(b"</manifest>", "".join(f'<item id="i{i}" href="img/p{i}.png" media-type="image/png"/>' for i in range(n)
-                                                            if i not in lose).encode() + b"</manifest>")
-            new.writestr(name, data)
-        for i in set(range(n)) - set(lose):
-            new.writestr(f"OEBPS/img/p{i}.png", png(size=(40 + i, 40)))
-    spare.replace(path)
-    return path
-
-
-# -- Which copy is better? ---------------------------------------------------------------------
-
-def test_compare_a_poor_copy(bench):
-    good, text = with_pictures(story(bench.tmp / "good.epub", tale()), 4), tale()
-    bad = [(f"Part {i}", lines) for i, (_, lines) in enumerate(scanned(text)) if i not in (2, 5)]  # other titles, two chapters gone
-    a = bench.add(good)
-    r = bench.ask("post", f"/api/ideas/compare/{a}/file", **upload(story(bench.tmp / "bad.epub", bad)))["report"]
-    said = [f["text"] for f in r["findings"]]
-    assert r["relation"] == "same" and r["verdict"]["better"] == "a"
-    assert r["verdict"]["text"].startswith("Your copy is better, because it has 2 chapters the other lacks"), r["verdict"]
-    assert said[0] == "The file you chose lacks 2 chapters that your copy has."
-    assert [i.split(" (")[0] for i in r["findings"][0]["items"]] == ["Chapter 3", "Chapter 6"]
-    assert any("has no pictures. Your copy has 4." in t for t in said) and any("more scanning errors" in t for t in said)
-    errors = r["b"]["errors"]
-    assert errors["rate"] > 20 and len(errors["examples"]) == 3 and r["a"]["errors"]["count"] == 0
-    assert {e["kind"] for e in errors["examples"]} >= {"Letters mixed up", "A stray hyphen"}
-    assert not list(bench.s.uploads.iterdir())  # the chosen file isn't kept
-
-
-def test_compare_two_in_the_library(bench):
-    a = bench.add(story(bench.tmp / "a.epub", tale()))
-    b = bench.add(story(bench.tmp / "b.epub", tale(), title="The Lamp Room again"))
-    r = bench.ask("post", f"/api/ideas/compare/{a}/with/{b}", json={})["report"]
-    assert r["verdict"] == {"better": "equal", "text": "They're equally good. Keep whichever you like."} and r["b"]["title"] == "The Lamp Room again"
-    c = bench.add(story(bench.tmp / "c.epub", tale(other=True), title="Another hand"))
-    r = bench.ask("post", f"/api/ideas/compare/{a}/with/{c}", json={})["report"]
-    assert r["relation"] == "translation" and r["verdict"]["better"] == "unsure" and "different translations" in r["verdict"]["text"]
-    assert len(r["pair"]) == 2 and r["pair"][0] in " ".join(x for _, lines in tale() for x in lines)
-    d = bench.add(story(bench.tmp / "d.epub", tale(seed=99), title="Something else"))
-    words = lambda text: [w for _, lines in text for w in lines]  # noqa: E731
-    assert words(tale(seed=99)) != words(tale())
-    r = bench.ask("post", f"/api/ideas/compare/{c}/with/{d}", json={})["report"]
-    assert r["relation"] == "different" and "two different books" in r["verdict"]["text"]
-    bench.web.post(f"/api/ideas/compare/{a}/with/{a}", json={}, expect=400)
-    bench.web.post(f"/api/ideas/compare/{a}/with/999", json={}, expect=400)
-
-
-def test_compare_never_gives_the_story_away(bench):
-    text = tale()
-    text[7][1][3] += " The butler hid the rnoney himself, and the money was gone."
-    text[0][1][0] = "Marit had no money. " + text[0][1][0].replace("carried", "carrled")
-    a = bench.add(story(bench.tmp / "a.epub", text))
-    clean = [(n, [x.replace("rnoney", "money") for x in lines]) for n, lines in text]
-    clean[6][1].append("Money, money and money.")
-    r = bench.ask("post", f"/api/ideas/compare/{a}/file", **upload(story(bench.tmp / "b.epub", clean)))["report"]
-    late = r["a"]["errors"]["examples"][-1]
-    assert (late["word"], late["maybe"], late["text"]) == ("rnoney", "money", "")  # the word alone, without its sentence
-    bench.lib.update(a, {"status": "read"})
-    r = bench.ask("post", f"/api/ideas/compare/{a}/file", **upload(story(bench.tmp / "b.epub", clean)))["report"]
-    assert "butler" in r["a"]["errors"]["examples"][-1]["text"]
-
-
-def test_compare_odd_books(bench):
-    a = bench.add(story(bench.tmp / "a.epub", tale(2)))
-    tiny = story(bench.tmp / "tiny.epub", [("One", ["Hello."])])
-    r = bench.ask("post", f"/api/ideas/compare/{a}/file", **upload(tiny))["report"]
-    assert r["verdict"]["better"] == "a" and "almost no text" in r["verdict"]["text"]
-    plain = bench.tmp / "plain.txt"
-    plain.write_text("\n\n".join(x for _, lines in tale(2) for x in lines), encoding="utf-8")
-    assert bench.ask("post", f"/api/ideas/compare/{a}/file", **upload(plain))["report"]["relation"] == "same"
-    japanese = "灯台の部屋は油のにおいがした。鍵は老人が持っていた。夜になると誰も上がらなかった。火曜日の船で女が来た。"
-    cjk = bench.add(story(bench.tmp / "j.epub", [("一", [japanese] * 6), ("二", [japanese[::-1]] * 6)], title="灯台", language="ja"))
-    assert bench.ask("post", f"/api/ideas/compare/{cjk}/file", **upload(story(bench.tmp / "j2.epub", [("一", [japanese] * 6)], title="灯台",
-                                                                              language="ja")))["report"]["verdict"]["better"] == "a"
-    (bench.tmp / "broken.epub").write_bytes(b"PK\x03\x04 nonsense")
-    job = bench.s.jobs.get(bench.web.post(f"/api/ideas/compare/{a}/file", expect=202, **upload(bench.tmp / "broken.epub"))["job"]["id"])
-    bench.done()
-    assert job.state == "failed" and "damaged" in job.error
-
-
-def copy_of(name, chapters, seen=0, language="en"):
-    """A Copy straight from chapters, without a file."""
-    passages, starts = [], []
-    for i, (title, lines) in enumerate(chapters):
-        starts.append(booktext.Chapter(title, len(passages)))
-        passages += [booktext.Passage(i, n, x, "p" if n else "h1") for n, x in enumerate([title, *lines])]
-    return _copies.Copy(name, booktext.BookText(passages, starts), _copies.Meta(language=language), pictures=0, contents=len(chapters), seen=seen)
 
 
 def manual(seed, chapters=12):
@@ -190,47 +74,6 @@ def prose(seed, small="the a of and to in was he she it that his her with for on
     made = ["".join(r.choice(["ba", "lo", "mi", "ter", "san", "quo", "den", "ri", "fal", "mor"]) for _ in range(r.randint(2, 4))) for _ in range(900)]
     return [(f"Chapter {c + 1}", [" ".join(r.choice(small if r.random() < .45 else made) for _ in range(50)) + "." for _ in range(15)])
             for c in range(chapters)]
-
-
-def test_compare_a_text_that_repeats_itself():
-    one = manual(1)
-    r = _copies.compare(copy_of("A", one), copy_of("B", one[:6] + one[7:]))
-    assert r["verdict"]["better"] == "a" and r["findings"][0]["items"][0].startswith("Section 7 (")
-    assert _copies.compare(copy_of("A", one), copy_of("B", manual(2)))["relation"] == "different"  # another volume, not an equal copy
-    assert _copies.compare(copy_of("A", one), copy_of("B", one))["verdict"]["better"] == "equal"
-    dull = [("One", ["All work and no play makes a dull boy."] * 60)]
-    r = _copies.compare(copy_of("A", dull), copy_of("B", [("One", ["No play and all work makes a dull boy."] * 60)]))
-    assert r["relation"] == "unknown" and "repeats itself" in r["verdict"]["text"]
-
-
-def test_compare_two_volumes_and_other_languages():
-    one, two = prose(1, chapters=12), prose(2, chapters=12)
-    r = _copies.compare(copy_of("A", one), copy_of("B", two[:9] + one[:3]))
-    assert r["relation"] == "different" and "two volumes" in r["findings"][0]["text"] and r["verdict"]["better"] == "unsure"
-    french = "le la de et il elle un une dans que qui ne pas sur pour avec ses son au ce".split()
-    assert _copies.compare(copy_of("A", one, language=""), copy_of("B", prose(3, french), language=""))["relation"] == "language"
-    assert _copies.compare(copy_of("A", one), copy_of("B", two, language="fr"))["relation"] == "different"  # whatever the file says
-    r = _copies.compare(copy_of("A", one), copy_of("B", [(n, x[:-1] if i % 3 else x) for i, (n, x) in enumerate(one)]))
-    assert r["verdict"]["better"] == "unsure" and "fewer" in r["findings"][-1]["text"]  # not "the same text"
-
-
-def test_compare_shows_nothing_of_a_book_not_yet_read():
-    one, two = prose(1), prose(2)
-    two[7][1][10] += " The rnoney was in the well. money money money money."
-    read = copy_of("A", one, seen=10 ** 6)
-    read.seen = len(read.text.passages)
-    late = _copies.compare(read, copy_of("B", two))["b"]["errors"]["examples"][0]
-    assert (late["word"], late["text"]) == ("rnoney", "")
-    # The first volume is in the collection as well: what comes after it hasn't been read.
-    r = _copies.compare(copy_of("A", one, seen=len(read.text.passages)), copy_of("B", one + two))
-    assert r["relation"] == "same" and r["b"]["errors"]["examples"][0]["text"] == ""
-
-
-def test_compare_with_a_pdf(bench):
-    book = bench.add(story(bench.tmp / "a.epub", prose(1)))
-    pdf = write_pdf(bench.tmp / "a.pdf", paged([x for n, lines in prose(1) for x in [n, *lines]]))
-    r = bench.ask("post", f"/api/ideas/compare/{book}/file", **upload(pdf))["report"]
-    assert r["relation"] == "same" and r["verdict"]["better"] == "a" and "Kindle's screen" in r["verdict"]["text"] and not r["b"]["errors"]["count"]
 
 
 WORDS = set("""a the and of to in you if we is it that manager managers customer performance bring brings brought smoothness invaluable customers talent people they
@@ -269,99 +112,6 @@ def test_windows_knows_its_words():
         assert real("the") and real("colour") and real("color") and not real("ofthe") and not real("managerand")
 
 
-def test_scanning_errors_and_ordinary_words():
-    say = lambda *lines, title="": _copies.Copy("x", booktext.BookText([booktext.Passage(0, i, t, "p") for i, t in enumerate(lines)]),
-                                                _copies.Meta(title=title), seen=99)  # noqa: E731
-
-    def kinds(*lines, extra="", title=""):
-        known = _copies.Counter(re.findall(r"[^\W_]+", " ".join((*lines, extra)).casefold()))
-        return [(s["kind"], s["word"], s["maybe"]) for s in _copies.slips(say(*lines, title=title), known)]
-    assert kinds("He saw the rnoon.", extra="moon moon moon moon") == [("Letters mixed up", "rnoon", "moon")]
-    assert kinds("The dis- tance was", extra="distance") == [("A stray hyphen", "dis- tance", "distance")]
-    assert kinds("The dis tance was", extra="distance distance") == [("A broken word", "dis tance", "distance")]
-    assert kinds("He went.She stayed inthe house ,alone") == [("A missing space", "went.She", "went. She"), ("A missing space", "inthe", "in the")]
-    assert kinds("Then 1 was afraid.", "and he walked to the", "142", "door of the house.")[0][2] == "I"
-    assert kinds("and he walked to the", "142", "door of the house.") == [("A page header in the text", "142", "")]
-    assert kinds("The boat was 142 THE LAMP ROOM late that evening, he thought.", title="The Lamp Room")[0][1] == "142 THE LAMP ROOM"
-    fine = "A modern modem, two- and three-storey houses, a part of it, version 1 had it at 10.30. Yes . . . no. The corn, com, barn. Dr. Pell of www.example.com came."
-    assert kinds(fine, extra="modern modern modern modern apart apart corn corn corn corn") == []
-
-
-# -- Swap in a better copy ------------------------------------------------------------------------
-
-def test_swap_keeps_everything_and_can_be_undone(bench):
-    text = tale()
-    text[3][1][2] = "The old anchor lay under the jetty like a sleeping dog, and nobody dared to wake it."
-    old = story(bench.tmp / "old.epub", scanned(text, every=60)[:7])
-    book = bench.add(old)
-    bench.lib.update(book, {"title": "The Lamp Room", "rating": 4, "tags": ["Sea"]})
-    shelf = bench.lib.save_category(None, "Winter", "blue", None)
-    bench.lib.shelve(shelf, [book])
-    bench.send(book)
-    first, inside = bench.file_of(book).read_bytes(), bench.s.text(book).passages
-    bench.mark("The Lamp Room", "Ada Quill", inside[5].text)
-    bench.mark("The Lamp Room", "Ada Quill", "The old anchor lay under the jetty like a sleeping dog", note="lovely")
-    bench.read_to(book, inside[50].text[:30])
-    bench.sync()
-    bench.lib.set_position(book, 3, .5, 45)
-    here = bench.s.text(book).passages[bench.s.here(book)].text
-    changed = [(n, [x.replace("like a sleeping dog, and nobody dared to wake it", "as a dog sleeps, and no one dared wake it") for x in lines]) for n,
-               lines in text]
-    new = story(bench.tmp / "new.epub", [("Title page", ["The Lamp Room, a new edition. " * 3]), *changed], title="Lamp room, the (retail)",
-                author="A. Quill")
-
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", **upload(new))
-    assert (r["marks"]["total"], r["marks"]["found"], r["marks"]["close"]) == (2, 1,
-                                                                               1) and r["kindle"] and r["old"] == ["EPUB"] and "sync first" in r["again"]
-    odd = r["marks"]["odd"][0]
-    assert odd["note"] == "lovely" and odd["near"].startswith("The old anchor lay under the jetty as a dog sleeps")
-    assert r["report"]["verdict"]["better"] == "b"
-    assert bench.lib.db.execute("SELECT count(*) FROM swaps").fetchone()[0] == 0 and bench.s.text(book).passages == inside  # nothing has changed yet
-
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]})
-    b = bench.web.get(f"/api/books/{book}")
-    assert (b["title"], b["authors"], b["rating"], b["tags"], b["categories"], len(b["clippings"])) == ("The Lamp Room", ["Ada Quill"], 4, ["Sea"],
-                                                                                                        [shelf], 3)
-    assert [f["format"] for f in b["formats"]] == ["epub"] and b["x"]["swap"]["swapped"] and b["kindle"]["percent"]
-    assert bench.s.text(book).chapters[0].title == "Title page" and bench.s.text(book).passages[bench.s.here(book)].text == here
-    assert bench.lib.position(book)["spine"] == 4  # the same words, one file further on
-    assert bench.file_of(book).read_bytes() == first  # the Kindle's copy is as it was
-    assert [t["only"] for t in bench.lib.trash_list()] == ["EPUB file"]
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]}, expect=400)
-    bench.read_to(book, 80)
-    bench.sync()
-    assert 79 < bench.lib.kindle(book)["percent"] < 81  # still read from the old file on the Kindle
-
-    bench.web.post(f"/api/ideas/swap/{book}/undo", json={})
-    assert bench.lib.file(book, "epub").read_bytes() == old.read_bytes() and bench.lib.position(book)["spine"] == 3
-    assert "swap" not in bench.web.get(f"/api/books/{book}")["x"] and len(bench.lib.trash_list()) == 1
-    bench.web.post(f"/api/ideas/swap/{book}/undo", json={}, expect=400)
-
-
-def test_swap_with_another_book_and_its_dangers(bench):
-    book = bench.add(story(bench.tmp / "a.epub", tale()))
-    bench.done(bench.s.convert_books([book], "azw3"))
-    other = bench.add(story(bench.tmp / "b.epub",
-                            [*tale(), ("Afterword", ["Some last words about the sea and the people who live by it, by the author herself. " * 3])],
-                            title="Lamp Room, complete"))
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", json={"other": other})
-    assert r["marks"] == {"total": 0, "found": 0, "close": 0, "odd": []} and r["other"] == other and not r["kindle"] and r["old"] == ["EPUB", "AZW3"]
-    bench.lib.set_cover(book, png("green"))  # editing the details is no obstacle, a changed file is
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"], "trash_other": True})
-    assert [f["format"] for f in bench.lib.book(book)["formats"]] == ["epub"] and bench.lib.search()["total"] == 1
-    assert bench.s.text(book).chapters[-1].title == "Afterword"
-    bench.web.post(f"/api/ideas/swap/{book}/undo", json={})
-    assert [f["format"] for f in bench.lib.book(book)["formats"]] == ["epub", "azw3"] and bench.lib.search()["total"] == 2
-    same = bench.s.jobs.get(bench.web.post(f"/api/ideas/swap/{book}/check", expect=202, **upload(bench.tmp / "a.epub"))["job"]["id"])
-    bench.done()
-    assert same.state == "failed" and "same file" in same.error
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", **upload(story(bench.tmp / "c.epub", tale(3))))
-    bench.lib.remove_format(book, "azw3")
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]}, expect=400)
-    bench.lib.delete([book])
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]}, expect=400)
-
-
 def test_a_failed_change_loses_nothing(bench, monkeypatch):
     path = story(bench.tmp / "a.epub", tale(2))
     book = bench.add(path)
@@ -374,267 +124,6 @@ def test_a_failed_change_loses_nothing(bench, monkeypatch):
     with pytest.raises(Exception, match="Nothing was lost"):
         _copies.put(bench.lib, book, [(story(bench.tmp / "b.epub", tale(1)), "epub", False, False)], set())
     assert bench.lib.file(book, "epub").read_bytes() == path.read_bytes() and not bench.lib.trash_list()
-
-
-def state(bench, book):
-    """Everything a change must leave alone when it fails, and undoing must bring back."""
-    lib = bench.lib
-    return (sorted((f["format"], f["made"], lib.file(book, f["format"]).read_bytes()) for f in lib.book(book)["formats"]), lib.position(book),
-            len(lib.trash_list()), lib.db.execute("SELECT count(*) FROM swaps").fetchone()[0],
-            lib.db.execute("SELECT count(*) FROM typo_batches").fetchone()[0])
-
-
-def test_a_swap_or_undo_that_fails_at_the_end(bench, monkeypatch):
-    book = bench.add(story(bench.tmp / "a.epub", tale()))
-    bench.done(bench.s.convert_books([book], "azw3"))
-    bench.lib.set_position(book, 3, .5, 45)
-    before = state(bench, book)
-
-    def full(*_):
-        raise sqlite3.OperationalError("database or disk is full")
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", **upload(story(bench.tmp / "b.epub", tale(7))))
-    with monkeypatch.context() as m:
-        m.setattr("quire.ideas.swap.now", full)
-        said = bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]}, expect=400)["error"]
-    assert "Nothing was lost" in said and state(bench, book) == before
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]})
-    after = state(bench, book)
-    assert after != before
-    with bench.lib.tx() as db:
-        db.execute("CREATE TRIGGER stop BEFORE DELETE ON swaps BEGIN SELECT RAISE(ABORT, 'the disk is full'); END")
-    bench.web.post(f"/api/ideas/swap/{book}/undo", json={}, expect=400)
-    assert state(bench, book) == after
-    with bench.lib.tx() as db:
-        db.execute("DROP TRIGGER stop")
-    bench.web.post(f"/api/ideas/swap/{book}/undo", json={})
-    assert state(bench, book)[:2] == before[:2]
-
-
-def test_undo_a_swap_much_later(bench):
-    text = tale()
-    book = bench.add(story(bench.tmp / "a.epub", text))
-    bench.lib.set_position(book, 3, .5, 45)
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", **upload(story(bench.tmp / "b.epub", [("Title page", ["The Lamp Room. " * 9]), *text])))
-    bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]})
-    bench.done(bench.s.convert_books([book], "azw3"))  # made from the new copy, so it goes with it
-    bench.lib.set_position(book, 7, 0, 76)  # read on in the new copy
-    words = bench.s.text(book).passages[bench.s.text(book).at(76)].text
-    bench.done()
-    from quire.library import Library
-    from quire.ideas.swap import Swap
-    bench.lib.close()
-    again = Library(bench.lib.root)  # as after a restart
-    bench.s.lib = bench.s.ideas.all["swap"].lib = bench.lib = again
-    Swap.undo(bench.s.ideas.all["swap"], book)
-    bench.done()
-    assert [f["format"] for f in again.book(book)["formats"]] == ["epub"] and again.file(book, "epub").read_bytes() == (bench.tmp / "a.epub").read_bytes()
-    place, old = again.position(book), bench.s.text(book)
-    assert place["percent"] == 76 and place["spine"] == old.passages[old.find(words, 76).start].part
-
-
-def test_two_swaps_keep_the_kindles_own_copy(bench):
-    from quire import convert
-    from quire.meta import Meta
-    paths = []
-    for n in range(3):
-        story(bench.tmp / f"{n}.epub", tale(3 + n))
-        paths.append(bench.tmp / f"{n}.azw3")
-        convert.convert(bench.tmp / f"{n}.epub", "epub", paths[-1], "azw3", Meta(title="The Lamp Room", authors=["Ada Quill"]))
-    book = bench.add(paths[0])
-    for path in paths[1:]:
-        r = bench.ask("post", f"/api/ideas/swap/{book}/check", **upload(path))
-        bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"]})
-    kept = [p.read_bytes() for p in bench.s.kept.iterdir()]
-    assert paths[0].read_bytes() in kept  # the one on the Kindle, which the place there is read from
-
-
-def test_swap_says_when_the_other_book_stays(bench, monkeypatch):
-    book, other = bench.add(story(bench.tmp / "a.epub", tale(3))), bench.add(story(bench.tmp / "b.epub", tale(4), title="Lamp Room"))
-    r = bench.ask("post", f"/api/ideas/swap/{book}/check", json={"other": other})
-    monkeypatch.setattr(bench.lib, "delete", lambda ids: {"tokens": [], "errors": ["It's open in another program."]})
-    assert bench.web.post(f"/api/ideas/swap/{book}/do", json={"token": r["token"], "trash_other": True})["problems"] == ["It's open in another program."]
-
-
-# -- Fix a typo from the Kindle --------------------------------------------------------------------
-
-SLIPS = [("One", ["They left there coats in the hall.", "There was a lamp. There, by the door, it burned.",
-                  "<p>He put it over th<i>er</i>e and <b>slept</b>, for teh night was long.</p>"]),
-         ("Two", ["<p epub:type=\"bridgehead\">Teh boat was late.</p>".replace("epub:type=\"bridgehead\"", 'class="x"'),
-                  "She waited, and teh gulls waited too.", "Could of been worse, he said."])]
-
-
-def test_typo_from_highlight_to_book(bench):
-    path = story(bench.tmp / "a.epub", SLIPS)
-    book = bench.add(path)
-    bench.send(book)
-    raw = bench.shown(bench.file_of(book))
-    bench.at = raw.index("there coats") // 150 - 9  # mark() adds ten, and locations count from one
-    bench.mark("The Lamp Room", "Ada Quill", "there", note="fix their")
-    bench.at = raw.index("teh night") // 150 - 9
-    bench.mark("The Lamp Room", "Ada Quill", "teh", note="Fix: the")
-    bench.mark("The Lamp Room", "Ada Quill", "She waited", note="fixed on the sea")
-    said = bench.sync()["said"]
-    assert said == ["You marked 2 typos to fix. Look under Typos to correct the book."] and bench.web.get("/api/ideas/typo/count") == {"n": 2}
-    assert [b["id"] for b in bench.web.get("/api/ideas/typo")["books"]] == [book]
-    look = bench.web.get(f"/api/ideas/typo/{book}")
-    there, teh = look["fixes"]
-    assert (there["old"], there["new"]) == ("there", "their") and there["common"] and there["places"][0]["before"] == "They left "
-    assert [p["tick"] for p in there["places"]] == [True, False] and there["places"][1]["words"] == "there"  # "There" isn't the same words
-    assert (teh["old"], teh["new"], len(teh["places"])) == ("teh", "the", 2) and all(p["tick"] for p in teh["places"])
-    assert any(p["later"] for p in teh["places"]) and look["kindle"] and "sync first" in look["again"]
-    before = bench.lib.file(book, "epub").read_bytes()
-    assert before == path.read_bytes()
-
-    fixes = [{"mark": f["mark"], "old": f["old"], "new": f["new"], "places": [p["id"] for p in f["places"] if p["tick"]]} for f in look["fixes"]]
-    done = bench.web.post(f"/api/ideas/typo/{book}/fix", json={"stamp": look["stamp"], "fixes": fixes})
-    assert done["count"] == 3
-    with Epub(bench.lib.file(book, "epub")) as fixed, Epub(path) as was:
-        one, two = (fixed.read(f"OEBPS/ch{i}.xhtml").decode() for i in (0, 1))
-        assert "They left their coats" in one and "over th<i>er</i>e and <b>slept</b>, for the night" in one and "and the gulls" in two
-        assert "Teh boat" in two and 'id="t0"' in one and '<html xmlns="http://www.w3.org/1999/xhtml"' in one
-        assert fixed.read("OEBPS/content.opf") == was.read("OEBPS/content.opf")
-    assert bench.web.get("/api/ideas/typo/count") == {"n": 0}
-    page = bench.web.get("/api/ideas/typo")
-    assert not page["books"] and page["done"][0]["undo"] and page["done"][0]["fixes"][0] == {"old": "there", "new": "their", "places": 1}
-    bench.web.post(f"/api/ideas/typo/{book}/fix", json={"stamp": look["stamp"], "fixes": fixes}, expect=400)
-    bench.sync()
-    assert bench.web.get("/api/ideas/typo/count") == {"n": 0}
-    bench.web.post(f"/api/ideas/typo/{book}/undo/{done['batch']}", json={})
-    assert bench.lib.file(book, "epub").read_bytes() == before and bench.web.get("/api/ideas/typo/count") == {"n": 2}
-    bench.web.post(f"/api/ideas/typo/skip/{there['mark']}", json={})
-    assert bench.web.get("/api/ideas/typo/count") == {"n": 1}
-    bench.web.post(f"/api/ideas/typo/skip/{there['mark']}", json={"undo": True})
-    assert bench.web.get("/api/ideas/typo/count") == {"n": 2}
-
-
-def test_typo_without_the_kindles_copy_finds_the_right_place(bench):
-    text = prose(5, chapters=10)
-    text[0][1][2] += " And teh boat left."
-    text[9][1][12] += " So teh money was in the well."
-    book = bench.add(story(bench.tmp / "a.epub", text))
-    bench.at = 5  # near the front, and the only highlight there is
-    bench.mark("The Lamp Room", "Ada Quill", "teh", note="fix the")
-    bench.sync()
-    f = bench.web.get(f"/api/ideas/typo/{book}")["fixes"][0]
-    assert "boat" in f["places"][0]["after"] and f["places"][0]["marked"] and [p["later"] for p in f["places"]] == [False, True]
-
-
-def test_typo_looks_the_place_up_in_the_copy_on_the_kindle(bench):
-    text = prose(5, chapters=10)
-    for c in range(0, 10, 2):
-        text[c][1][6] += f" Then teh boat came in {c}."
-    book = bench.add(story(bench.tmp / "a.epub", text))
-    bench.send(book)
-    there = bench.file_of(book)
-    raw = bench.shown(there)
-    longer = story(bench.tmp / "b.epub", [("Before", [" ".join(["A long foreword."] * 60)] * 25), *text])
-    from quire import convert
-    from quire.meta import Meta
-    convert.convert(longer, "epub", bench.tmp / "b.azw3", "azw3", Meta(title="x"))
-    for n, (name, data) in enumerate((("right", there.read_bytes()), ("wrong", (bench.tmp / "b.azw3").read_bytes()))):
-        path = bench.s.kept / f"{book}-{name}-1-1.azw3"
-        path.write_bytes(data)
-        os.utime(path, (1.7e9 + n, 1.7e9 + n))  # the newest isn't always the one that is there
-    bench.at = raw.encode().index(b"teh boat came in 4") // 150 - 9
-    bench.mark("The Lamp Room", "Ada Quill", "teh", note="fix the")
-    said = " ".join(text[6][1][3].split()[:20])
-    bench.at = raw.encode().index(said.encode()) // 150 - 9
-    bench.mark("The Lamp Room", "Ada Quill", said)
-    bench.sync()
-    f = bench.web.get(f"/api/ideas/typo/{book}")["fixes"][0]
-    assert "came in 4" in f["places"][0]["after"] and f["sure"]
-    idea = bench.s.ideas.all["typo"]
-    assert b"A long foreword" in idea._on_kindle(book, [])[0]  # with nothing to go by, the newest
-
-
-def test_typo_leaves_the_rest_of_the_file_alone(tmp_path):
-    path = story(tmp_path / "a.epub", SLIPS)
-    with zipfile.ZipFile(path) as z:
-        files = {n: z.read(n) for n in z.namelist()}
-    files["OEBPS/content.opf"] = files["OEBPS/content.opf"].replace(b'"ch1.xhtml"', "\"caf\u00e9.xhtml\"".encode())
-    files["OEBPS/caf#.xhtml"] = files.pop("OEBPS/ch1.xhtml").replace(b"<title>c</title>", b'<title></title><script src="x.js"></script>')
-    # As an old zip tool writes it: the name in UTF-8, without a word about that.
-    with zipfile.ZipFile(path, "w") as z:
-        for name, data in files.items():
-            z.writestr(name.replace("caf#.xhtml", "cafXX.xhtml"), data)
-    path.write_bytes(path.read_bytes().replace(b"cafXX.xhtml", b"caf\xc3\xa9.xhtml"))
-    assert len(booktext.read(path, "epub").parts) == 2
-    with Epub(path) as book:
-        raw = typo.stretches(parse_html(book.read(book.spine[1].href)))[1][0]
-    assert typo.rewrite(path, tmp_path / "b.epub", {1: [(1, 0, 3, "The")]}, {(1, 1, 0): raw[:3]}) == 1
-    after = booktext.read(tmp_path / "b.epub", "epub")
-    assert len(after.parts) == 2 and any(p.text == "The boat was late." for p in after.passages)
-    with zipfile.ZipFile(tmp_path / "b.epub") as z:
-        assert "OEBPS/caf\u00e9.xhtml" in z.namelist()
-        page = z.read("OEBPS/caf\u00e9.xhtml")
-    assert b"<title></title>" in page and b'<script src="x.js"></script>' in page  # <title/> hides a page from careless readers
-
-
-def test_typo_in_a_kindle_book_adds_an_epub(bench):
-    from quire import convert
-    from quire.meta import Meta
-    path = story(bench.tmp / "a.epub", SLIPS)
-    convert.convert(path, "epub", bench.tmp / "a.azw3", "azw3", Meta(title="The Lamp Room", authors=["Ada Quill"]))
-    book = bench.add(bench.tmp / "a.azw3")
-    bench.mark("The Lamp Room", "Ada Quill", "Could of", note="fix could have")
-    bench.sync()
-    look = bench.web.get(f"/api/ideas/typo/{book}")
-    f = look["fixes"][0]
-    assert "is in AZW3" in look["about"] and (f["old"], f["new"], f["sure"]) == ("Could of", "Could have", True)
-    r = bench.web.post(f"/api/ideas/typo/{book}/fix", json={"stamp": look["stamp"], "fixes": [{"mark": f["mark"], "old": f["old"], "new": f["new"],
-                                                                                               "places": [f["places"][0]["id"]]}]})
-    assert [x["format"] for x in bench.lib.book(book)["formats"]] == ["epub", "azw3"] and "Could have been worse" in " ".join(p.text
-                                                                                                                              for p in bench.s.text(book).passages)
-    bench.send(book)
-    assert "Could have been worse" in bench.shown(bench.file_of(book))
-    bench.web.post(f"/api/ideas/typo/{book}/undo/{r['batch']}", json={})
-    assert [x["format"] for x in bench.lib.book(book)["formats"]] == ["azw3"]
-
-
-@pytest.mark.parametrize("marked,note,want", [
-    ("there", "their", ("there", "their")), ("there,", "their", ("there", "their")), ("There", "their", ("There", "Their")),
-    ("THERE", "their", ("THERE", "THEIR")),
-    ("They left there coats", "their", ("there", "their")), ("the boat sank slowly", "elephant", None), ("mrs pell", "Mrs Pell",
-                                                                                                         ("mrs pell", "Mrs Pell")),
-    ("their", "their", None), ("Could of", "could have", ("Could of", "Could have")), ("\u201cTeh", "the", ("Teh", "The")),
-    ("end", "end.", ("end", "end."))])
-def test_what_a_note_means(marked, note, want):
-    assert typo.meant(marked, note) == want
-
-
-def test_words_over_markup():
-    page = b"<html xmlns='http://www.w3.org/1999/xhtml'><body><div>Loose text <p>It was a <i>very</i> <b>da</b>rk<br/>nite, he sa<!-- x -->id.</p> tail <ul><li>one</li></ul> end</div></body></html>"
-    root = parse_html(page)
-    assert [" ".join(r.split()) for r, _ in typo.stretches(root)] == [t for _, t, _ in booktext.blocks(root)]
-    raw, nodes = typo.stretches(root)[1]
-    m = typo.pattern("very dark nite").search(raw)
-    typo.replace(raw, nodes, m.start(), m.end(), "very bright night")
-    from lxml import etree
-    out = etree.tostring(root).decode()
-    assert "<i>very</i> <b>bright</b>" in out and "<br/>night, he said." in out
-    for new, want in (("dark", "It was a <i></i><b>da</b>rk"), ("a very very dark", "<i>very</i> very <b>da</b>rk")):
-        root = parse_html(page)
-        raw, nodes = typo.stretches(root)[1]
-        m = typo.pattern("very dark" if new == "dark" else "a very dark").search(raw)
-        typo.replace(raw, nodes, m.start(), m.end(), new)
-        assert want in etree.tostring(root).decode()
-    assert not typo.pattern("the").search("then other the-re the're") and typo.pattern("don't").search("I don\u2019t know")
-
-
-def test_typo_odd_cases(bench):
-    book = bench.add(story(bench.tmp / "a.epub", SLIPS))
-    bench.mark("The Lamp Room", "Ada Quill", "not in this book", note="fix nothing")
-    bench.mark("The Lamp Room", "Ada Quill", "She waited, and teh gulls waited too", note="fix sea birds")
-    bench.mark("Some other book", "Nobody", "teh", note="fix the")
-    bench.sync()
-    a, b = bench.web.get(f"/api/ideas/typo/{book}")["fixes"]
-    assert not a["places"] and "can't find" in a["why"] and "can't tell" in b["why"] and b["new"] == b["old"]
-    bench.web.post(f"/api/ideas/typo/{book}/fix", json={"stamp": "old", "fixes": [{"mark": b["mark"], "old": "x", "new": "y",
-                                                                                   "places": [[0, 0, 0, 1]]}]}, expect=400)
-    bench.web.post(f"/api/ideas/typo/{book}/fix", json={"fixes": []}, expect=400)
-    bench.lib.delete([book])
-    assert bench.web.get("/api/ideas/typo") == {"books": [], "done": []}
-    bench.web.get(f"/api/ideas/typo/{book}", expect=400)
 
 
 # -- PDFs that reflow ------------------------------------------------------------------------------
@@ -763,7 +252,7 @@ def test_pages_that_stay_pictures(tmp_path):
     assert [p for _, k, p in blocks if k == "picture"] == sorted(why) and [p for _, k, p in blocks if k == "figure"] == [8]
     lines[:0] = [(50, 40, 18, "A Chapter With a Table")]
     pdf = _reflow.analyse(write_pdf(tmp_path / "head.pdf", [[(50, 40, 18, "A Plain Chapter"), *lines[1:20]], lines[:12] + table, lines[1:20]]))
-    _reflow.write(pdf, tmp_path / "head.pdf", {}, _copies.Meta(title="x"), tmp_path / "head.epub")
+    _reflow.write(pdf, tmp_path / "head.pdf", {}, Meta(title="x"), tmp_path / "head.epub")
     assert [c.title for c in booktext.read(tmp_path / "head.epub", "epub").chapters] == ["A Plain Chapter", "A Chapter With a Table"]
     _, flipped = reflowed(tmp_path / "odd.pdf", {4: "text", 1: "picture"})
     assert ("", "picture", 1) in flipped and any("words under the scan" in t for t, _, p in flipped if p == 4)
@@ -974,3 +463,26 @@ def test_pdf_refusals(bench):
     assert "already has a file that reflows" in bench.web.post(f"/api/ideas/pdf/{scans}/look", json={}, expect=400)["error"]
     bench.web.post("/api/ideas/pdf/999/look", json={}, expect=400)
     assert not list(bench.s.cache.glob("*.reflow"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+@pytest.mark.parametrize("mode", [0, 2])
+def test_the_spell_checker_on_any_kind_of_thread(mode):
+    """In a program of its own, because the failure this looks for ends the program."""
+    code = f"""
+import ctypes, threading
+from quire.ideas._spelling import Speller
+done = []
+def work():
+    ctypes.windll.ole32.CoInitializeEx(None, {mode})
+    for _ in range(5):
+        with Speller() as real:
+            done.append(real and (real("lantern"), real("lanternofthe")))
+work()
+threads = [threading.Thread(target=work) for _ in range(3)]
+[t.start() for t in threads]
+[t.join(60) for t in threads]
+assert len(done) == 20 and set(done) in ({{None}}, {{(True, False)}}), done
+"""
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=100)
+    assert r.returncode == 0, r.stderr[-1500:]

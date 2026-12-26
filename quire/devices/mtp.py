@@ -20,7 +20,7 @@ from comtypes import CLSCTX_INPROC_SERVER, COMError, GUID
 from ..jobs import Cancelled
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size
-from .base import (CLIPPINGS, LISTED, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, NotReady, Progress, is_screenshot, same_book,
+from .base import (CLIPPINGS, LISTED, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, NotReady, Progress, same_book,
                    settle_name, sidecar_names)
 
 api = comtypes.client.GetModule("portabledeviceapi.dll")
@@ -534,25 +534,6 @@ class MtpKindle(Device):
                     self._delete([old.id])
                 self._upload(parent, last, io.BytesIO(files[name]), len(files[name]), lambda _: None)
                 self._confirm(parent, last, len(files[name]))
-        except COMError as x:
-            raise _friendly(x, self.name) from x
-
-    def screenshots(self):
-        try:
-            top = self._storage()[0]
-            folder = self._find(top, "screenshots", True)
-            found = [(e, False) for e in self._children(top, strict=False)] + [(e, True) for e in (self._children(folder.id, strict=False) if folder else [])]
-            return [(e.id, e.name, e.size, "") for e, inside in found if not e.folder and is_screenshot(e.name, inside)]
-        except COMError as e:
-            raise _friendly(e, self.name) from e
-
-    def fetch_screenshot(self, file_id, dest):
-        e = self._seen.get(file_id)
-        if e is None or e.folder or not is_screenshot(e.name, True):
-            raise QuireError("That file is no longer on the device.")
-        try:
-            with open(dest, "wb") as out:
-                self._read(file_id, e.size, out, lambda _: None)
         except COMError as x:
             raise _friendly(x, self.name) from x
 

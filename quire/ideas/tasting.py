@@ -25,12 +25,10 @@ INTRO = ("<h1>{title}</h1><p class='first'>Here are the openings of {n} books yo
 
 
 class Tasting(Idea):
-    key, group = "tasting", "Finding and choosing"
+    key = "tasting"
     label = "Blind tasting"
     what = ("Can’t decide what’s next? Quire sends the openings of up to five unread books without their names, and you highlight the one to carry "
             "on with.")
-    off = "Off: you choose your next book by its title and cover."
-    unproven = "Not yet tried on a real Kindle."
     schema = "CREATE TABLE IF NOT EXISTS tastings(small INTEGER PRIMARY KEY, title TEXT NOT NULL, made TEXT NOT NULL, openings TEXT NOT NULL, " \
              "picked TEXT NOT NULL DEFAULT '', shown INTEGER NOT NULL DEFAULT 0, missed TEXT NOT NULL DEFAULT '[]')"
 

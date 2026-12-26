@@ -1,5 +1,0 @@
-.reach .hint b { display: inline; font-weight: 600; color: var(--text-2); }
-.reach-way > .row-of { justify-content: flex-end; }
-.reach-intro { margin-top: 4px; }
-.reach-under { max-width: 760px; } .reach-under h3 { margin-bottom: 10px; }
-@media (max-width: 760px) { .reach-way { grid-template-columns: minmax(0, 1fr); } .reach-way > .row-of { justify-content: flex-start; } }

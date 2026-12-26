@@ -138,7 +138,7 @@ def test_add_and_send_in_one_step(web, tmp_path):
     j = go([("a.epub", src.read_bytes()), ("b.mobi", (tmp_path / "k.azw3").read_bytes()), ("notes.txt", b"hello"), ("bad.xyz", b"?")])
     assert (j["kind"], j["ok"], j["failed"], j["percent"]) == ("addsend", 3, 1, 100), j
     sent = sorted(p.name.split(" - ")[0] + p.suffix for p in (k / "documents" / "Quire").iterdir())
-    assert sent == ["Kindle Only.mobi", "One Step.azw3", "notes.azw3"]
+    assert sent == ["Kindle Only.azw3", "One Step.azw3", "notes.azw3"]  # the first with the times of its chapters added
     assert all(MobiFile(p).main for p in (k / "documents" / "Quire").iterdir())
     j = go([("a.epub", src.read_bytes()), ("again.epub", src.read_bytes())])  # already here: sent all the same, once
     assert [r["result"] for r in j["results"]] == ["duplicate"] and j["ok"] == 1

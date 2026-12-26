@@ -14,11 +14,9 @@ FIELDS = ("authors", "series", "publisher", "tags")
 
 
 class Teach(Idea):
-    key, group = "teach", "Looking after your books"
+    key = "teach"
     label = "Teach it once"
     what = "When you correct an author, series, publisher or tag, Quire offers to do the same to your other books."
-    off = "Off: a correction changes only the book you edited."
-    default = True
 
     def __init__(self, service):
         super().__init__(service)
@@ -29,11 +27,6 @@ class Teach(Idea):
     def routes(self):
         return [("POST", "/offer", self.offer), ("POST", "/apply", self.apply), ("POST", "/undo/<int:n>", self.undo),
                 ("GET", "/rules", self.rules), ("DELETE", "/rules/<int:n>", self.forget)]
-
-    def turned(self, on):
-        if on and self._saved()["rules"]:  # books added while it was off were left as they are
-            with self.lib.tx():
-                self.lib.set_setting("teach", {**self._saved(), "upto": self._newest()})
 
     # -- what was corrected -----------------------------------------------------------------
     def offer(self):

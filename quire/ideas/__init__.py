@@ -1,4 +1,5 @@
-"""The switches in Design options. Every idea is a class in one of the modules here, and its hooks run only while it is on."""
+"""What Quire does beyond the basics. Every idea is a class in one of the modules here. Most are simply part of Quire. One with
+a switch is in Design options, and its hooks run only while it is on."""
 from __future__ import annotations
 
 import importlib
@@ -10,7 +11,7 @@ from dataclasses import dataclass, field
 from ..util import QuireError
 
 log = logging.getLogger("quire")
-GROUPS = ("Looks", "Covers and shelves", "While you read", "Finding and choosing", "Looking after your books")
+GROUPS = ("Looks", "While you read")
 
 
 @dataclass
@@ -36,7 +37,8 @@ class Sync:
 class Idea:
     key = ""
     label = ""           # sentence case, a few words
-    what = ""            # one sentence: what turning it on does
+    what = ""            # one sentence: what it does
+    switch = False       # in Design options, for the person to turn on and off. The four below are only for these
     off = ""             # "Off: ..." says what happens instead
     group = GROUPS[1]
     default = False
@@ -72,10 +74,6 @@ class Idea:
     def dress(self, book: dict, text, dressing) -> None:
         """Add to a book's first copy for the Kindle. Set dressing.changed, or call new_page, when something was done."""
 
-    def judge(self, book_id: int, percent, furthest, read_at: str) -> tuple:
-        """Correct the place a Kindle reports before it's saved."""
-        return percent, furthest
-
     def answered(self, small, answers: list, sync: Sync) -> None:
         """Highlights and notes made in one of this idea's small books."""
 
@@ -104,15 +102,14 @@ class Ideas:
                        "source TEXT NOT NULL, PRIMARY KEY(idea, book))")
 
     def on(self, key: str) -> bool:
-        idea = self.all.get(key)
-        return bool(idea) and (self.lib.setting("switches") or {}).get(key, idea.default)
+        return any(i.key == key for i in self.active())
 
     def active(self) -> list[Idea]:
         chosen = self.lib.setting("switches") or {}
-        return [i for i in self.all.values() if chosen.get(i.key, i.default)]
+        return [i for i in self.all.values() if not i.switch or chosen.get(i.key, i.default)]
 
     def turn(self, key: str, on: bool) -> None:
-        if key not in self.all:
+        if key not in self.all or not self.all[key].switch:
             raise QuireError("That option doesn't exist.")
         with self.lib.tx():  # both or neither
             self.lib.set_setting("switches", {**(self.lib.setting("switches") or {}), key: on})
@@ -123,9 +120,10 @@ class Ideas:
     def view(self) -> dict:
         chosen = self.lib.setting("switches") or {}
         rows = [{"key": i.key, "label": i.label, "what": i.what, "off": i.off, "group": i.group, "unproven": i.unproven,
-                 "on": chosen.get(i.key, i.default)} for i in self.all.values()]
+                 "on": chosen.get(i.key, i.default)} for i in self.all.values() if i.switch]
         rows.sort(key=lambda r: GROUPS.index(r["group"]))
-        return {"switches": rows, "groups": GROUPS, "modules": self.modules}
+        built = [{"key": i.key, "label": i.label, "what": i.what} for i in self.all.values() if not i.switch]
+        return {"switches": rows, "built": built, "groups": GROUPS, "modules": self.modules}
 
     def each(self, hook: str, *args) -> None:
         """Run a hook of every idea that is on. One that fails is noted in the log and never stops the others."""
@@ -153,14 +151,6 @@ class Ideas:
             except Exception:
                 log.exception("%s failed on the covers", idea.key)
         return books
-
-    def judge(self, book_id: int, percent, furthest, read_at: str) -> tuple:
-        for idea in self.active():
-            try:
-                percent, furthest = idea.judge(book_id, percent, furthest, read_at)
-            except Exception:
-                log.exception("%s failed on a place", idea.key)
-        return percent, furthest
 
     def dresses(self) -> list[Idea]:
         return [i for i in self.active() if type(i).dress is not Idea.dress]

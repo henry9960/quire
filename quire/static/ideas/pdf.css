@@ -9,3 +9,4 @@
 .pdf-text { max-height: 460px; overflow-y: auto; overflow-wrap: anywhere; font-size: 13px; } .pdf-text p + p { margin-top: 8px; }
 .pdf-ways { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; } .pdf-ways legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
 .pdf-way { display: flex; gap: 10px; align-items: flex-start; } .pdf-way > span { display: grid; gap: 2px; } .pdf-way b { font-weight: 500; }
+.pdf-wait { display: grid; gap: 12px; } .pdf-wait progress { width: 100%; height: 4px; accent-color: var(--accent); }

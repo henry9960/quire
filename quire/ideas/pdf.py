@@ -11,12 +11,10 @@ from ..util import QuireError
 
 
 class Pdf(Idea):
-    key, group = "pdf", "Looking after your books"
+    key = "pdf"
     label = "PDFs that reflow"
     what = "Makes a copy of a PDF whose text fits the Kindle's screen. Pages with tables or formulas stay pictures. " \
            "So do scans, unless you use their text."
-    off = "Off: a PDF goes to the Kindle as it is, with pages you have to zoom into."
-    unproven = "A copy made from a PDF hasn't been read on a real Kindle yet."
 
     def __init__(self, service):
         super().__init__(service)

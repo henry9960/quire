@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size, within
-from .base import (CLIPPINGS, LISTED, PROFILES, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, Progress, is_screenshot, same_book, settle_name,
+from .base import (CLIPPINGS, LISTED, PROFILES, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, Progress, same_book, settle_name,
                    sidecar_names)
 
 SKIP_DIRS = {"system", ".kobo", ".adobe-digital-editions", "system volume information", "$recycle.bin", ".trashes",
@@ -185,28 +185,6 @@ class StorageDevice(Device):
                     os.replace(tmp, dest)
                 finally:
                     tmp.unlink(missing_ok=True)
-        except OSError as e:
-            raise self._gone(e) from e
-
-    def screenshots(self):
-        out = []
-        for folder in (self.root / "screenshots", self.root) if self.profile == "kindle" else ():
-            try:
-                for path in folder.iterdir() if folder.is_dir() else ():
-                    if is_screenshot(path.name, folder != self.root) and path.is_file():
-                        st = path.stat()
-                        out.append((path.relative_to(self.root).as_posix(), path.name, st.st_size,
-                                    datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
-            except OSError as e:
-                raise self._gone(e) from e
-        return out
-
-    def fetch_screenshot(self, file_id, dest):
-        path = self.root / file_id
-        if path.parent not in (self.root, self.root / "screenshots") or not is_screenshot(path.name, path.parent != self.root):
-            raise QuireError("That file isn't a screenshot.")
-        try:
-            copy(path, dest, path.stat().st_size, lambda _: None)
         except OSError as e:
             raise self._gone(e) from e
 

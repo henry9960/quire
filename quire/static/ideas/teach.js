@@ -16,7 +16,7 @@ function show(l) {
   const boxes = l.books.map(() => h('input', { type: 'checkbox', checked: true })), later = h('input', { type: 'checkbox' });
   dialog(l.new.length ? `Change ${l.old} to ${value(l)}` : `Take off the tag ${l.old}`, [
     h('div', { class: 'teach-list' }, l.books.map((b, i) => h('label', { class: 'check' }, boxes[i], b.title, h('span', { class: 'hint' }, b.authors.join(', ') || 'Unknown author')))),
-    h('label', { class: 'check teach-later' }, later, 'Do the same to books you add later', h('span', { class: 'hint' }, 'You can stop this in Design options, under Teach it once.')),
+    h('label', { class: 'check teach-later' }, later, 'Do the same to books you add later', h('span', { class: 'hint' }, 'You can stop this in Settings, under Teach it once.')),
   ], { save: 'Change these books', onsave: async () => {
     const ids = l.books.filter((_, i) => boxes[i].checked).map(b => b.id);
     const r = await post('apply', { field: l.field, old: l.old, new: l.new, ids, remember: later.checked });

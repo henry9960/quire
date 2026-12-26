@@ -92,14 +92,6 @@ class Device:
         """Write such files back beside the book, over those with the same names. Others stay."""
         raise QuireError(f"{self.name} doesn't keep reading records beside its books.")
 
-    def screenshots(self) -> list[tuple[str, str, int | None, str]]:
-        """[(id, name, size, modified)] of the pictures a Kindle took of its own pages. Size is None and modified "" when it doesn't say."""
-        return []
-
-    def fetch_screenshot(self, file_id: str, dest: Path) -> None:
-        """Copy one that screenshots() listed."""
-        raise QuireError(f"{self.name} has no screenshots.")
-
     def thumbnail(self, name: str, data: bytes) -> bool:
         """Store a cover for the Kindle's library view. Best effort."""
         return False
@@ -111,11 +103,6 @@ class Device:
         free, total = self.space()
         return {"id": self.id, "name": self.name, "profile": self.profile, "connection": self.connection,
                 "free": free, "total": total, "can_eject": self.can_eject}
-
-
-def is_screenshot(name: str, folder: bool) -> bool:
-    """Newer Kindles keep them in a folder of their own, older ones among the files at the top."""
-    return bool(re.search(r"\.(png|jpe?g|gif|bmp)$", name, re.I)) and name[:1] != "." and (folder or name.lower().startswith("screenshot"))
 
 
 def sidecar_names(files: dict[str, bytes]) -> dict[str, list[str]]:

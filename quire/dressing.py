@@ -1,4 +1,4 @@
-"""A copy of an EPUB on its way to the Kindle for the first time, which the switches in Design options may add to.
+"""A copy of an EPUB on its way to the Kindle for the first time, which the ideas may add to.
 
 Only a first copy is ever changed. Once a book is on the Kindle its file stays as it is, because a different file can
 lose the place and the highlights in it.

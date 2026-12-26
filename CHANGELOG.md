@@ -15,7 +15,10 @@
 - *PDFs that reflow* handles scanned books. It parts words that were read as one and corrects common scanning slips.
 
 ### Design options
-- 29 more switches, from *Books with edges* to *Blind tasting*. All of them are in [docs/OPTIONS.md](docs/OPTIONS.md).
+- Eight extras are now simply part of Quire: *Books with edges*, *Jackets*, *Good places to stop*, *The way back in*, *Blind tasting*,
+  *PDFs that reflow*, *New Kindle, same page* and *Teach it once*. What can be adjusted is in Settings, under *Extras*.
+- The panel keeps the looks, *Sealed notes* and *Who's this again?* See [docs/OPTIONS.md](docs/OPTIONS.md).
+- Nineteen that weren't wanted were removed.
 
 ### Adding books
 - Paste links to essays and articles, and each becomes a book.

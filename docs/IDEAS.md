@@ -7,9 +7,12 @@ They come from 12 separate reviews on 26 Dec 2026, with overlaps merged.
 before anything is built on it.
 
 ## Built
-On 26 Dec 2026 everything here was built except 7 and 21, which are about reading inside Quire. Each one is a switch in
-**Design options**, at the bottom of the sidebar. Most of the ones that put something new on the Kindle start off, because none of them
-has been tried on a real Kindle yet. The panel says so under each, and [OPTIONS.md](OPTIONS.md) lists them all. The text below is as it was written before building.
+On 26 Dec 2026 everything here was built except 7 and 21, tried, and then cut down to what was wanted. The text below is as it was
+written before building.
+
+- **Part of Quire:** 2, 3, 6, 9, 10, PDFs that reflow, Jackets and Teach it once.
+- **Switches in Design options, not decided yet:** 1 and Sealed notes.
+- **Taken out again:** the rest. Their code is in the git history, up to commit `56f4380`.
 
 Ten looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Every folder in glass, Zipped when
 finished, Clip a favourite, Author initials, Tidy list, Highlights on paper, Drop into a folder and Search in the sidebar.

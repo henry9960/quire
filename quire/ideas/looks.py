@@ -5,7 +5,7 @@ from . import Idea
 
 
 class Look(Idea):
-    group = "Looks"
+    group, switch = "Looks", True
 
 
 class Midnight(Look):

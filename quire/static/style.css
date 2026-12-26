@@ -370,5 +370,4 @@ body:has(#reader:not([hidden])) .toast:has(ul) { display: none; }
 .opt i { width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); position: relative; } .opt i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #cfcfcf; }
 .opt input:checked + i { background: var(--fill); } .opt input:checked + i::after { left: 14px; background: #fff; } .opt input:focus-visible + i { outline: 2px solid var(--link); outline-offset: 2px; }
 .opt > .link { margin: -4px 10px 8px; font-size: 12.500px; }
-.badge.paused { background: var(--surface); color: var(--text-2); border-color: var(--line-strong); }
 .extras summary { cursor: pointer; color: var(--link); padding: 5px 2px; } .extras[open] { display: grid; gap: 8px; } .extras > button { width: 100%; margin-top: 8px; }

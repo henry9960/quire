@@ -12,8 +12,6 @@ HEAD = """# Design options
 Every switch in *Design options*, at the bottom of Quire's sidebar. **On** and **off** say how each one starts; a change
 is kept with your library.
 
-*Not yet tried* means that nobody has seen that part work on a real Kindle. Try it on one book first.
-
 This page is made from the code by `python docs/make_options.py`. Change the descriptions in `quire/ideas`, not here.
 """
 
@@ -27,10 +25,12 @@ def text() -> str:
     out = [HEAD]
     for group in ideas.GROUPS:
         out.append(f"\n## {group}\n\n| | Starts | On | Off |\n|---|---|---|---|\n")
-        for i in (i for i in found if i.group == group):
+        for i in (i for i in found if i.switch and i.group == group):
             off = i.off.removeprefix("Off: ")
             notes = f" *{i.unproven}*" if i.unproven else ""
             out.append(f"| **{i.label}** | {'on' if i.default else 'off'} | {i.what}{notes} | {off[0].upper()}{off[1:]} |\n")
+    out.append("\n## Built in\n\nThese have no switch. They are part of Quire.\n\n| | |\n|---|---|\n")
+    out += [f"| **{i.label}** | {i.what} |\n" for i in found if not i.switch]
     return "".join(out)
 
 

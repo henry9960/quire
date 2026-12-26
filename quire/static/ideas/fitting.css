@@ -1,4 +1,0 @@
-.fitting-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-.fitting-sample { background: #f4f4f1; color: #1a1a1a; border-radius: var(--radius); padding-block: 14px; font: 15px/1.4 Bookerly, Georgia, serif; border-inline: 14px solid #f4f4f1; }
-.fitting-sample[data-paragraphs=indent] p + p { text-indent: 1.4em; }
-.fitting-sample[data-paragraphs=space] p + p { margin-top: .8em; }

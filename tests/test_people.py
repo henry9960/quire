@@ -1,4 +1,4 @@
-"""Who's this again?, Ask in the margin, The way back in and Words that come back."""
+"""Who's this again? and The way back in."""
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -8,8 +8,6 @@ from bench import Bench, story
 from quire.booktext import BookText, Chapter, Passage
 from quire.ideas import wayback
 from quire.ideas._names import Cast, sentences
-from quire.ideas.ask import Ask
-from quire.ideas.words import forms
 from quire.mobi_read import MobiFile
 
 
@@ -167,133 +165,10 @@ def test_names_that_cannot_carry_a_link(bench):
 
 @pytest.mark.parametrize("chapters", [[("一", ["彼は来た。"] * 30)], [("", ["Anna Pell said no."])], BOOK[:1]])
 def test_books_with_nothing_to_note_go_as_they_are(bench, chapters):
-    for key in ("whois", "words"):
-        bench.s.ideas.turn(key, True)
+    bench.s.ideas.turn("whois", True)
     book = bench.add(story(bench.tmp / "a.epub", chapters))
     bench.send(book)
     assert "quire-" not in bench.shown(bench.file_of(book))
-
-
-# -- ask in the margin -----------------------------------------------------------------------------------
-def test_questions_are_answered(bench):
-    bench.s.ideas.turn("ask", True)
-    book, web = bench.add(story(bench.tmp / "a.epub", BOOK)), bench.client()
-    bench.mark("The Lamp Room", "Ada Quill", "Mr Ferris laughed when he saw her there.", note="? who is this")
-    bench.mark("The Lamp Room", "Ada Quill", "Anna Pell took the lantern", note="a plain note")
-    said = bench.sync()
-    assert said["said"] == ["An answer is on the way to your Kindle, in Your questions about The Lamp Room."]
-    text = small_text(bench, "Your questions about")
-    assert "Who is Mr Ferris" in text and "“Who are you?” Mr Ferris asked. He did not smile." in text and "Mr Ferris kept the key on a string." in text
-    assert "Boris" not in text and "fire" not in text
-    first = web.get(f"/api/ideas/ask/{book}")["answers"]
-    assert len(first) == 1 and web.get(f"/api/books/{book}")["x"]["ask"] == 1
-    assert bench.sync()["said"] == []   # never twice
-    bench.mark("The Lamp Room", "Ada Quill", "lantern", note="?")
-    bench.mark("The Lamp Room", "Ada Quill", "In the morning Anna", note="? find key string")
-    bench.sync()
-    text = small_text(bench, "Your questions about")
-    assert len(web.get(f"/api/ideas/ask/{book}")["answers"]) == 3 and "Who is Mr Ferris" in text
-    assert "“lantern” doesn't come up anywhere before this." in text and "1 earlier sentence has this." in text
-    assert text.index("Find key string") < text.index("Who is Mr Ferris")   # newest first
-    assert sum(n.startswith("Your questions") for n in bench.files()) == 1
-
-
-def test_nothing_from_after_the_place(bench):
-    bench.s.ideas.turn("ask", True)
-    book = bench.add(story(bench.tmp / "a.epub", BOOK))
-    bench.send(book)
-    bench.read_to(book, "Mr Ferris kept the key")
-    bench.mark("The Lamp Room", "Ada Quill", "Boris said he had set the fire himself.", note="? who is this")   # looked ahead, then went back
-    bench.mark("The Lamp Room", "Ada Quill", "Mr Ferris laughed when he saw her there.", note="? who is Tom")
-    bench.mark("The Lamp Room", "Ada Quill", "storm went on through night number 3,", note="? find night")
-    bench.sync()
-    answers = bench.s.ideas.all["ask"].answers(book)
-    assert len(answers) == 3 and not any(a["quotes"] for a in answers)
-    assert all("doesn't come up" in a["lead"] for a in answers)
-
-
-# The same words early and late. The late ones give the end away.
-TWICE = [("One", ["The lantern stood by the door, unlit.", "Mr Ferris said nothing.", *sea("storm", 20)]), ("Two", sea("gale", 20)),
-         ("Three", ["The lantern had been the murder weapon all along, said Mr Ferris.", *sea("fog", 20)])]
-
-
-@pytest.mark.parametrize("text,note", [("Mr Ferris", "? who is this"), ("lantern", "?")])
-def test_an_unknown_place_gives_nothing_away(bench, text, note):
-    bench.s.ideas.turn("ask", True)
-    book = bench.add(story(bench.tmp / "a.epub", TWICE))
-    bench.mark("The Lamp Room", "Ada Quill", text, note=note)   # never opened on a Kindle that Quire has seen
-    bench.sync()
-    answer, = bench.s.ideas.all["ask"].answers(book)
-    assert "murder" not in str(answer) and ("couldn't tell where" in answer["lead"] or answer["quotes"] == [["From “One”", "Mr Ferris said nothing."]])
-
-
-def test_a_place_that_is_only_a_percentage(bench):
-    """The markup counts in it, so a book with a heavy beginning seems further along than it is."""
-    for key in ("ask", "wayback"):
-        bench.s.ideas.turn(key, True)
-    book = bench.add(story(bench.tmp / "a.epub", TWICE))
-    bench.lib.set_kindle(book, 75.0, 75.0, "2026-12-26T10:00:00Z", "")
-    bench.mark("The Lamp Room", "Ada Quill", "words from another edition", note="? find lantern")
-    bench.mark("The Lamp Room", "Ada Quill", "storm went on through night number 9,", note="? find lantern")
-    bench.sync()
-    late, lost = bench.s.ideas.all["ask"].answers(book)
-    assert late["quotes"] == [["From “One”", "The lantern stood by the door, unlit."]] and "couldn't tell where" in lost["lead"]
-    assert "can't tell exactly" in bench.client().post(f"/api/ideas/wayback/{book}", json={}, expect=400)["error"]
-
-
-def test_the_person_who_was_asked_about():
-    text = book_of("Mr Pell laughed. He was tall.", "Mrs Pell sighed. She was short.", "“Oh,” said Mr Pell.", "“Ah,” said Mrs Pell.",
-                   "Anna Pell said no.", "Then Anna Pell slept.", "Rose said yes.", "“Yes,” said Rose.")
-    cast, end = Cast(text), (len(text.passages), 0)
-    who = lambda words: (Ask.who(text, cast, end, words, end) or {"title": ""})["title"]  # noqa: E731
-    assert who("Mr Pell") == "Who is Mr Pell" and who("mrs. pell") == "Who is Mrs Pell" and who("Anna Pell") == "Who is Anna Pell"
-    assert who("rose") == "Who is Rose" and who("gave him the rose") == "" and who("Captain Pell") == ""
-    assert who("Mr Pell, and then Mrs Pell") == "Who is Mr Pell and Mrs Pell"
-
-
-def test_a_question_mark_alone_or_doubled(bench):
-    bench.s.ideas.turn("ask", True)
-    book = bench.add(story(bench.tmp / "a.epub", BOOK))
-    for text, note in (("Anna Pell came", "??"), ("Mr Ferris kept the key", "?!"), ("Tom said he did", "?…"), ("Boris said he", "?? who is he")):
-        bench.mark("The Lamp Room", "Ada Quill", text, note=note)
-    bench.sync()
-    assert [a["question"] for a in bench.s.ideas.all["ask"].answers(book)] == ["?? who is he"] and bench.sync()["said"] == []
-
-
-def test_many_mentions_and_odd_questions(bench):
-    bench.s.ideas.turn("ask", True)
-    book = bench.add(story(bench.tmp / "a.epub", BOOK))
-    mark = lambda text, note: bench.mark("The Lamp Room", "Ada Quill", text, note=note)  # noqa: E731
-    mark("Boris said he had set the fire himself.", "? find light turned")
-    mark("words from another edition altogether", "? what is this")
-    mark("Miss Pell", "？ who")
-    mark("the lantern", "? why now")
-    bench.at += 10
-    with open(bench.kindle / "documents" / "My Clippings.txt", "ab") as f:
-        f.write(b"The Lamp Room (Ada Quill)\r\n- Your Note on Location 9000 | Added on Saturday\r\n\r\n?\r\n==========\r\n")
-    bench.sync()
-    found = {a["question"]: a for a in bench.s.ideas.all["ask"].answers(book)}
-    assert len(found["? find light turned"]["quotes"]) == 8 and found["? find light turned"]["lead"].startswith("120 earlier sentences")
-    assert "couldn't tell where" in found["? what is this"]["lead"] and "no words" in found["?"]["lead"]
-    assert found["？ who"]["title"] in ("Who is Miss Pell", "Who is Anna Pell") or not found["？ who"]["quotes"]
-    assert "doesn't come up" in found["? why now"]["lead"]
-
-
-def test_asking_in_other_books(bench):
-    bench.s.ideas.turn("ask", True)
-    one, two = bench.add(story(bench.tmp / "a.epub", BOOK)), bench.add(story(bench.tmp / "b.epub", BOOK[:3], author="Nell Orme"))
-    japanese = bench.add(story(bench.tmp / "c.epub", [("一", ["灯台の鍵は彼が持っていた。", "彼女は笑った。", "灯台は暗い。"])], title="灯台", author="Mori", language="ja"))
-    bench.mark("The Lamp Room", "Ada Quill", "Boris said he had set", note="? who")
-    bench.mark("The Lamp Room", "Nell Orme", "Boris Hale stood behind him.", note="? who")
-    bench.mark("灯台", "Mori", "灯台は暗い", note="? find 灯台")
-    bench.mark("Gone", "Nobody", "A book that isn't here", note="?")
-    bench.sync()
-    assert len([n for n in bench.files() if n.startswith("Your questions")]) == 3
-    asked = bench.s.ideas.all["ask"]
-    assert asked.answers(one)[0]["quotes"] and not asked.answers(two)[0]["quotes"]
-    assert asked.answers(japanese)[0]["quotes"] == [["From “一”", "灯台の鍵は彼が持っていた。"]]
-    bench.lib.delete([one])
-    assert not asked.answers(one) and bench.sync()
 
 
 # -- the way back in ----------------------------------------------------------------------------------------
@@ -355,7 +230,7 @@ def test_only_a_few_at_once(bench, away):
         bench.send(books[-1])
         bench.read_to(books[-1], 60)
     bench.sync()
-    bench.lib.update(books[-1], {"status": "paused"})
+    bench.lib.update(books[-1], {"status": "read"})
     bench.later(30)
     bench.sync()
     assert len(bench.s.small.of("wayback")) == 3 and not any(s.data["book"] == books[-1] for s in bench.s.small.of("wayback"))
@@ -378,85 +253,3 @@ def test_a_way_back_without_chapters_or_capitals(bench, monkeypatch):
     bench.done()
     text = small_text(bench, "The way back into")
     assert "4番目の夜" in text and "5番目" not in text and len(text) < 1500
-
-
-# -- words that come back --------------------------------------------------------------------------------------
-def test_words_come_back(bench):
-    bench.s.ideas.turn("words", True)
-    old = bench.add(story(bench.tmp / "a.epub", BOOK))
-    new = bench.add(story(bench.tmp / "b.epub", [("Lanterns", ["Two lanterns hung there. A lantern is a small thing.",
-            "<p>She <i>hated</i> the slate roof.</p>", "Slates fell."])],
-                          title="Salt Road", author="Nell Orme"))
-    for text in ("lantern", "Boris", "slates", "turned over the", "took the lantern from its hook", "Mr Ferris"):
-        bench.mark("The Lamp Room", "Ada Quill", text)
-    bench.sync()
-    web = bench.client()
-    found = {w["word"]: w for w in web.get("/api/ideas/words")["words"]}
-    assert set(found) == {"lantern", "slates", "turned over the"}
-    assert found["lantern"]["sentence"].startswith("Anna Pell took the lantern from its hook")
-    web.put(f"/api/ideas/words/{found['slates']['id']}", json={"meaning": "  thin stone\nfor roofs "})
-    bench.send(new)
-    shown = bench.shown(bench.file_of(new))
-    assert re.findall(r'class="quire-words"[^>]*>([^<]*)</a>', shown) == ["lanterns", "slate"]
-    text = plain(shown)
-    assert "lantern From “The Lamp Room”: Anna Pell took the lantern from its hook" in text and "thin stone for roofs From “The Lamp Room”" in text
-    bench.send(old)
-    assert "quire-words" not in bench.shown(bench.file_of(old))   # not in the book it came from
-
-
-@pytest.mark.parametrize("opened", [True, False])
-def test_a_word_keeps_a_sentence_they_have_read(bench, opened):
-    bench.s.ideas.turn("words", True)
-    book = bench.add(story(bench.tmp / "a.epub", TWICE))
-    if opened:
-        bench.send(book)
-        bench.read_to(book, "The gale went on through night number 15")
-    bench.mark("The Lamp Room", "Ada Quill", "lantern")
-    bench.mark("The Lamp Room", "Ada Quill", "&")   # not a word, and it must not stop the others
-    bench.sync()
-    bench.done()
-    word, = bench.s.ideas.all["words"].all()
-    assert word["sentence"] == "The lantern stood by the door, unlit."
-
-
-def test_removing_a_word(bench):
-    old = bench.add(story(bench.tmp / "a.epub", BOOK))
-    bench.mark("The Lamp Room", "Ada Quill", "Lantern,")
-    bench.mark("The Lamp Room", "Ada Quill", "string", note="? what is this")
-    bench.sync()
-    bench.s.ideas.turn("words", True)   # words marked before it was turned on count too
-    bench.done()
-    web = bench.client()
-    (word,) = web.get("/api/ideas/words")["words"]
-    assert web.put(f"/api/ideas/words/{word['id']}", json={"removed": True})["words"] == []
-    bench.sync()
-    assert web.get("/api/ideas/words")["words"] == []
-    bench.mark("The Lamp Room", "Ada Quill", "lantern")   # marked again, so wanted again
-    bench.sync()
-    assert len(web.get("/api/ideas/words")["words"]) == 1
-    bench.lib.delete([old])
-    assert web.get("/api/ideas/words")["words"][0]["title"] == "The Lamp Room"
-
-
-def test_forms_of_a_word():
-    for word, others in {"lantern": ["lanterns"], "carry": ["carries", "carried"], "hated": ["hate", "hates"], "stop": ["stopped", "stopping"],
-            "opened": ["open", "opens"]}.items():
-        assert set(others) <= forms(word)
-    assert "hat" not in forms("hated") and "plan" not in forms("planed")
-
-
-def test_all_four_together(bench):
-    bench.s.ideas.turn("words", True)
-    first = bench.add(story(bench.tmp / "b.epub", [("One", ["A key is a small thing. She found the stair."])], title="Salt Road", author="Nell Orme"))
-    bench.mark("Salt Road", "Nell Orme", "stair")
-    bench.sync()
-    for key in ("whois", "ask", "wayback"):
-        bench.s.ideas.turn(key, True)
-    book = bench.add(story(bench.tmp / "a.epub", BOOK))
-    bench.send(book, first)
-    shown = bench.shown(bench.file_of(book))
-    assert 'class="quire-whois"' in shown and 'class="quire-words"' in shown
-    bench.read_to(book, "Mr Ferris</a> laughed when he saw")
-    bench.sync()
-    text = bench.s.text(book)
-    assert text.passages[bench.s.here(book)].text.startswith("Mr Ferris laughed")

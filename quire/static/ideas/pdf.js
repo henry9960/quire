@@ -1,8 +1,32 @@
 import { api, dialog, fail, h, plural, toast } from '../ui.js';
 import { app, idea } from '../ideas.js';
-import { working } from './compare.js';
 
 const SHOWN = 200;
+
+// Shows `title` while the work asked for by `begin` runs, then what `show(result)` returns. Closing it stops the work.
+async function working(title, hint, begin, show) {
+  const line = h('p', { role: 'status' }, hint), bar = h('progress', { max: 100, value: 0, 'aria-label': title }), box = h('div', { class: 'pdf-wait' }, line, bar);
+  const el = dialog(title, box, { wide: true });
+  let open = true, job = null;
+  const stop = () => job && api(`/api/jobs/${job.id}/cancel`, { method: 'POST', json: {} }).catch(() => {});
+  el.addEventListener('close', () => { if (open) { open = false; stop(); } });
+  try {
+    ({ job } = await begin());
+    if (!open) stop();
+    while (open && ['waiting', 'running'].includes(job.state)) {
+      bar.value = job.percent;
+      line.textContent = job.state === 'waiting' ? 'Waiting for earlier work to finish.' : job.current || hint;
+      await new Promise(r => setTimeout(r, 300));
+      job = (await api(`/api/jobs?ids=${job.id}`)).jobs[0] || { state: 'failed', error: 'That work was lost. Try again.' };
+    }
+    if (!open) return;
+    open = false;
+    el.close();
+    if (job.state === 'cancelled') return;
+    if (job.state === 'failed') throw new Error(job.error);
+    show(job.results[0]);
+  } catch (e) { open = false; if (el.open) el.close(); fail(e); }
+}
 
 // One page beside the words Quire read from it, and the choice between the two.
 async function look(b, n, kinds, read, changed) {

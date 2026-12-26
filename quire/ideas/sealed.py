@@ -29,6 +29,7 @@ class Sealed(Idea):
     key, group = "sealed", "While you read"
     label = "Sealed notes"
     what = "Claude reads ahead in the books you choose and leaves notes that open once you\u2019ve passed their last clue."
+    switch = True
     off = "Off: no assistant can read your books\u2019 text, and sealed notes stay shut."
     unproven = "Not yet tried on a real Kindle."
     schema = ("CREATE TABLE IF NOT EXISTS sealed_books(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE);"

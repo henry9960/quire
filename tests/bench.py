@@ -1,4 +1,4 @@
-"""A service with a pretend Kindle beside it, for trying the ideas in Design options from end to end."""
+"""A service with a pretend Kindle beside it, for trying the ideas from end to end."""
 import re
 import struct
 import time
@@ -61,6 +61,8 @@ class Bench:
         (self.kindle / "documents").mkdir(parents=True)
         (self.kindle / "system" / "thumbnails").mkdir(parents=True)
         self.lib.set_setting("folders", [str(self.kindle)])
+        for i in self.s.ideas.all.values():  # even what is always on, so that each can be tried by itself
+            i.switch = True
         self.lib.set_setting("switches", {i.key: i.key in on for i in self.s.ideas.all.values()})
         self.s.devices.rescan()
         self.device = self.s.devices.list()[0]["id"]

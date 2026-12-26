@@ -1,5 +1,5 @@
 import { api, fail, h, icon, toast } from '../ui.js';
-import { addIcon, app, idea, on } from '../ideas.js';
+import { addIcon, app, idea } from '../ideas.js';
 
 addIcon('tasting', '<path d="M8 3h8l1 6a5 5 0 0 1-10 0z"/><path d="M12 14v7M8.500 21h7"/>');
 
@@ -10,7 +10,7 @@ async function make(ids) {
     app.after.set(job.id, async () => {
       const { tastings } = await api('/api/ideas/tasting').catch(() => ({ tastings: [] }));
       if (tastings[0]?.state !== 'waiting') return;
-      if (on('tasting')) app.go('tasting');
+      app.go('tasting');
       if (tastings[0].missed.length) toast('Quire couldn\u2019t find where the story starts in these, so they were left out.', { list: tastings[0].missed });
       const sent = await api('/api/ideas/tasting/send', { method: 'POST', json: {} }).catch(fail);
       if (sent?.job) app.track(sent.job); else if (sent) toast('It goes to your Kindle the next time you plug it in.');

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -14,7 +13,6 @@ import threading
 import time
 import urllib.parse
 import uuid
-import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
@@ -69,7 +67,7 @@ class Service:
             if f.suffix == ".part" or "-" not in f.name:  # Quire was closed while it was making one
                 f.unlink(missing_ok=True)
 
-    # -- the text of books, for the ideas in Design options ---------------------------------
+    # -- the text of books, for the ideas ---------------------------------
     def text(self, book_id: int) -> booktext.BookText:
         """The book as plain passages. Raises QuireError when it can't be read."""
         path, kind = self.readable(book_id)
@@ -263,14 +261,6 @@ class Service:
         """{short id: size} of the books on a Kindle that Quire sent. Its Kindle file counts before any other."""
         files = self.devices.call(device_id, lambda d: d.list_books())
         return {f.tag: f.size for f in sorted(files, key=lambda f: f.format == "azw3") if f.tag}
-
-    def _went_home(self, book_id: int) -> int | None:
-        """The size of the copy that Bedside took off the Kindle. Its reading records fit only that copy, so that one goes back."""
-        try:
-            with zipfile.ZipFile(self.lib.private / "bedside" / f"{book_id}.zip") as z:
-                return int(json.loads(z.read("about.json"))["size"]) if self.ideas.on("bedside") else None
-        except (OSError, zipfile.BadZipFile, ValueError, KeyError, TypeError):
-            return None
 
     def close(self) -> bool:
         """False when some work wouldn't stop, in which case the program has to be ended outright."""
@@ -705,7 +695,7 @@ class Service:
                 if there is None:
                     there = self._size_there(device_id)
                 size = there.get(book["uuid"][:8])
-                path = self.dressed(book_id, self._went_home(book_id) if size is None else size, lambda f: job.progress(f * 0.5))
+                path = self.dressed(book_id, size, lambda f: job.progress(f * 0.5))
             path, fmt, note = (path, "azw3", "") if path else self.best_for(book_id, info["profile"], lambda f: job.progress(f * 0.5))
             name = self.device_name(book, fmt)
             self.devices.call(device_id, lambda d: d.send(path, name, lambda f: job.progress(0.5 + f * 0.5)), transfer=True)
@@ -881,7 +871,7 @@ class Service:
         furthest = percent(here.furthest)
         if notes and here.furthest >= notes:  # so was one before
             furthest = max(percent(here.last), (self.lib.kindle(book_id) or {}).get("furthest") or 0)
-        last, furthest = self.ideas.judge(book_id, percent(here.last), furthest, here.read_at)
+        last = percent(here.last)
         if last != percent(here.last):  # the words have to belong to the place that is kept
             words = self.lib.kindle_words(book_id)
         return self.lib.set_kindle(book_id, last, furthest, here.read_at, words)
@@ -1006,4 +996,3 @@ def _locked(path: Path, fmt: str) -> bool:
         return formats.read(path, fmt).drm
     except QuireError:
         return False
-
