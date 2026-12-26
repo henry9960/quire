@@ -7,7 +7,7 @@
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
 - **Filter** above your books: reading status, format and rating. *Finished* and *Not started* have left the sidebar.
 - Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.
-- Smaller buttons, and menus in Quire's own style.
+- Smaller buttons, and menus in Quire's own style. The sidebar has no scrollbar, and a thin line parts the folders from your books.
 - Ten looks in *Design options*, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
 
 ### PDFs

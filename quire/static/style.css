@@ -64,7 +64,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 #side > header { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 3px 0 8px; flex: none; }
 #side h1 { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; }
 #settings svg { transition: transform .45s var(--spring); } #settings:hover svg { transform: rotate(90deg); }
-#sections { flex: 1; overflow: hidden auto; min-height: 60px; padding-bottom: 10px; }
+#sections { flex: 1; overflow: hidden auto; scrollbar-width: none; min-height: 60px; padding-bottom: 10px; }
 .nav { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 9px; border: 0; background: none; border-radius: 6px; padding: 5px 8px; font-size: 13.500px; text-align: left; color: var(--text-2); text-decoration: none; transition: background-color .15s, color .15s; }
 .nav svg { color: var(--muted); }
 .nav span:not(.n) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,7 +105,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 /* folders */
 .band { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; } .band h2 { display: flex; align-items: center; gap: 7px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; } .band h2 > svg { width: 20px; height: 20px; } .band h2 .twist { margin-left: -4px; }
 #content > .tags { margin: 0 0 20px; } .tags svg { width: 13px; height: 13px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 240px)); gap: 8px; margin: 0 -10px 30px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(212px, 240px)); gap: 8px; margin: 0 -10px 30px; } .tiles:has(+ .divide) { margin-bottom: 10px; }
+.divide { height: 1px; border: 0; margin: 0 0 18px; background: var(--line); }
 .tile { position: relative; border-radius: 16px; min-width: 0; transition: background-color .3s; } .tile:hover, .tile:focus-within { background: var(--hover); }
 .tile-open { display: grid; justify-items: center; gap: 0; width: 100%; padding: 26px 12px 18px; border: 0; background: none !important; white-space: normal; border-radius: 16px; }
 .tile-open b { margin-top: 17px; font-size: 14.500px; font-weight: 500; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }

@@ -304,7 +304,7 @@ function folders() {
   if (S.text || (S.filters.length && !c) || !S.facets.total) return [];
   const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null)), tags = c ? tagsIn(c.id) : [], away = !c && unfolded.has('folders');
   const add = h('button', { onclick: () => categoryDialog() }, icon('plus'), 'New category');
-  const books = h('header', { class: 'band' }, h('h2', {}, 'Books'));
+  const books = h('hr', { class: 'divide' });
   if (c) return [h('header', { class: 'band' }, h('h2', { class: c.colour }, icon('files'), c.name), h('div', { class: 'row-of' }, h('button', { onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit'), add)),
     tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), mine.length > 0 && [h('div', { class: 'tiles' }, mine.map(x => tileOf(x))), books]];
   const show = h('button', { class: 'twist', 'aria-expanded': String(!away), 'aria-label': 'Show the category folders', onclick: () => { unfolded[away ? 'delete' : 'add']('folders'); remember(); drawLibrary(); } }, icon('chevron'));
