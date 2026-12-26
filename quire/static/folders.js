@@ -53,9 +53,56 @@ export const newFolderTile = open => h('div', { class: 'tile fresh' }, h('button
   h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 130', ['M1 13A12 12 0 0 1 13 1H57C69 1 70 19 83 19H163A12 12 0 0 1 175 31V117A12 12 0 0 1 163 129H13A12 12 0 0 1 1 117Z', 'dashes'], ['M88 62V92M73 77H103', 'plus'])),
   h('b', {}, 'New category'), h('span', { class: 'facts' }, 'Group your books and tags')));
 
-// Runs `change`, and lets the books in a folder fly from it to their places on the page, or back again.
+// Folders in a single row. What doesn't fit runs off to the side, and the row is pulled along with the mouse, or swiped.
 const still = matchMedia('(prefers-reduced-motion: reduce)');
+const places = new Map();  // how far each row was pulled, for when it is drawn again
+export function folderRow(key, tiles) {
+  const row = h('div', { class: 'tiles' }, tiles);
+  const edges = () => { row.classList.toggle('before', row.scrollLeft > 1); row.classList.toggle('after', row.scrollLeft < row.scrollWidth - row.clientWidth - 1); };
+  // When there are more than fit, the last one in sight is cut off part-way, so that it's plain the row goes on.
+  const fit = () => {
+    const css = getComputedStyle(row), usual = parseFloat(css.getPropertyValue('--usual')), gap = parseFloat(css.columnGap), room = row.clientWidth - parseFloat(css.paddingLeft);
+    const seen = room / (usual + gap), whole = Math.floor(seen), part = Math.min(.75, Math.max(.3, seen - whole));
+    row.style.setProperty('--wide', row.childElementCount * (usual + gap) - gap > room && whole ? `${(room - whole * gap) / (whole + part)}px` : `${usual}px`);
+    edges();
+  };
+  let speed = 0, gliding = 0;
+  const glide = () => { speed *= .94; row.scrollLeft -= speed; gliding = Math.abs(speed) > .5 ? requestAnimationFrame(glide) : 0; };
+  row.addEventListener('scroll', () => { places.set(key, row.scrollLeft); edges(); }, { passive: true });
+  row.addEventListener('dragstart', e => e.preventDefault());  // the browser would pick up a cover instead
+  row.addEventListener('pointerdown', e => {
+    cancelAnimationFrame(gliding);
+    if (e.button || e.pointerType !== 'mouse' || row.scrollWidth <= row.clientWidth) return;
+    const { clientX: start, pointerId } = e, from = row.scrollLeft, over = new AbortController();
+    let last = start, at = e.timeStamp, pulled = false;
+    speed = 0;
+    addEventListener('pointermove', m => {
+      if (m.pointerId !== pointerId || (!pulled && Math.abs(m.clientX - start) < 6)) return;
+      if (!pulled) { pulled = true; row.setPointerCapture(pointerId); row.classList.add('held'); }
+      speed = (m.clientX - last) / Math.max(1, m.timeStamp - at) * 16; last = m.clientX; at = m.timeStamp;
+      row.scrollLeft = from - (m.clientX - start);
+    }, { signal: over.signal });
+    const end = u => {
+      if (u.pointerId !== pointerId) return;
+      over.abort();
+      if (!pulled) return;
+      row.classList.remove('held');
+      // Letting go isn't a click on the folder under the mouse.
+      const stop = c => { c.preventDefault(); c.stopPropagation(); };
+      row.addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => row.removeEventListener('click', stop, { capture: true }));
+      if (!still.matches && u.timeStamp - at < 60) glide();
+    };
+    for (const type of ['pointerup', 'pointercancel']) addEventListener(type, end, { signal: over.signal });
+  });
+  queueMicrotask(() => { if (!row.isConnected) return; fit(); row.scrollLeft = places.get(key) || 0; edges(); });  // once it is on the page
+  new ResizeObserver(fit).observe(row);
+  return row;
+}
+
+// Runs `change`, and lets the books in a folder fly from it to their places on the page, or back again.
 let flying = null;
+const onScreen = r => r.top < innerHeight && r.left < innerWidth && r.right > 0;
 export async function travel(category, books, change) {
   if (!document.startViewTransition || still.matches || document.hidden) return change();
   flying?.skipTransition();
@@ -64,7 +111,7 @@ export async function travel(category, books, change) {
     for (const el of named.splice(0)) el.style.viewTransitionName = '';
     const tile = document.querySelector(`#content .tile[data-category="${category}"]`);
     const pairs = tile ? [...tile.querySelectorAll('[data-book]')].map(el => [+el.dataset.book, el]) : (ids || []).map(id => [id, document.querySelector(`#content .card[data-id="${id}"] .frame`)]);
-    for (const [id, el] of pairs) if (el && el.getBoundingClientRect().top < innerHeight) { el.style.viewTransitionName = `book-${id}`; named.push(el); }
+    for (const [id, el] of pairs) if (el && onScreen(el.getBoundingClientRect())) { el.style.viewTransitionName = `book-${id}`; named.push(el); }
     return pairs.map(p => p[0]);
   };
   const ids = name(books);

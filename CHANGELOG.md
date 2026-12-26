@@ -3,7 +3,7 @@
 ## 26 December 2026
 
 ### New look
-- Categories are folders that open as you point at them. Covers fly out when you open one.
+- Categories are folders that open as you point at them. Covers fly out when you open one. They stay in one row: drag it sideways to see more.
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
 - **Filter** above your books: reading status, format and rating. *Finished* and *Not started* have left the sidebar.
 - Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.

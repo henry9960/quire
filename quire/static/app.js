@@ -2,7 +2,7 @@ import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plu
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
-import { folderTile, newFolderTile, travel } from './folders.js';
+import { folderRow, folderTile, newFolderTile, travel } from './folders.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -297,9 +297,9 @@ function folders() {
   const add = h('button', { onclick: () => categoryDialog() }, icon('plus'), 'New category');
   const books = h('hr', { class: 'divide' });
   if (c) return [h('header', { class: 'band' }, h('h2', { class: c.colour }, icon('files'), c.name), h('div', { class: 'row-of' }, h('button', { onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit'), add)),
-    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), mine.length > 0 && [h('div', { class: 'tiles' }, mine.map(x => tileOf(x))), books]];
+    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), mine.length > 0 && [folderRow(c.id, mine.map(x => tileOf(x))), books]];
   const show = h('button', { class: 'twist', 'aria-expanded': String(!away), 'aria-label': 'Show the category folders', onclick: () => { unfolded[away ? 'delete' : 'add']('folders'); remember(); drawLibrary(); } }, icon('chevron'));
-  return [h('header', { class: 'band' }, h('h2', {}, show, 'Categories'), mine.length > 0 && add), !away && h('div', { class: 'tiles' }, mine.length ? mine.map(x => tileOf(x)) : newFolderTile(() => categoryDialog())), books];
+  return [h('header', { class: 'band' }, h('h2', {}, show, 'Categories'), mine.length > 0 && add), !away && folderRow('', mine.length ? mine.map(x => tileOf(x)) : newFolderTile(() => categoryDialog())), books];
 }
 function drawLibrary() {
   const inside = S.filters.length === 1 && S.filters[0].field === 'category' && !S.text;
