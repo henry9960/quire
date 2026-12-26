@@ -99,6 +99,8 @@ def main():
     until(lambda: str(quire["process"]) in in_front(), 20, f"Quire in front of {in_front()}")
     assert answering(library)["process"] == quire["process"]
     picture("second-start")
+    # Until the second start has ended, it would take the place of a Quire that closes.
+    until(lambda: subprocess.run(["pgrep", "-f", "start_quire.py"], capture_output=True, text=True).stdout.split() == [str(quire["process"])], 20, "the second start to end")
     close(quire["process"], library)
 
     print("- double-clicked in Finder, then opened from the Dock", flush=True)
