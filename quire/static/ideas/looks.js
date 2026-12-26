@@ -7,6 +7,7 @@ idea('mouth', { drop: colour => folderArt(colour) });
 // The search box moves to the sidebar.
 const box = document.querySelector('#search');
 document.querySelector('#side > header').after(box);
-box.append(h('kbd', {}, mac ? '\u2318K' : 'Ctrl K'));
+// The keys go down and away while the box is in use.
+box.append(h('span', { class: 'keys', 'aria-hidden': 'true' }, h('kbd', {}, mac ? '\u2318' : 'Ctrl'), h('kbd', {}, 'K')));
 box.hidden = false;
 box.querySelector('input').placeholder = 'Search';
