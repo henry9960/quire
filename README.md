@@ -179,7 +179,7 @@ transport and bounded timeouts; see the setup guide.
 - Quire doesn't remove DRM. Most books bought from Amazon are locked: they can be stored, but not read or converted.
 - Quire can't write MOBI or KFX files. AZW3 is Amazon's successor to MOBI and opens on every Kindle since 2011.
 - A Kindle shows the contents list of a converted book as one flat list, in reading order.
-- Covers on 2024 Kindles may show as grey in the Kindle's own library, because those models may hide the folder covers go in.
+- Kindles from 2024 on hide the folder that covers go in. Quire sends books to them as personal documents, so the Kindle shows the cover inside each book. It may list them under documents.
 - Text from a scanned PDF keeps some reading mistakes, mostly in names and words broken across lines.
 - Fixed-layout books (many picture books and manga) convert to normal flowing pages.
 - Adding a calibre library brings its details, tags and covers, but not custom columns or a book's second language.

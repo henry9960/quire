@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..jobs import each
 from ..library import now
+from ..mobi_read import as_document
 from ..sidecar import HEAD
 from ..util import QuireError, sha256_file
 from . import Idea
@@ -125,7 +126,7 @@ class SamePage(Idea):
             if head is None:
                 head = sync.call(lambda d: d.reading(f))[1]
             with open(path, "rb") as mine:  # the start of a Kindle file says where all its parts are
-                if head and mine.read(HEAD) != head[:HEAD]:
+                if head and as_document(mine.read(HEAD)) != as_document(head[:HEAD]):  # it may have gone there as a document
                     continue
             sha256 = sha256_file(path)
             self._hold(path, sha256)

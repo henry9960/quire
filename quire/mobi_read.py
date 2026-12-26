@@ -91,6 +91,38 @@ class Header:
         return u32(v[0], 0) if v and len(v[0]) == 4 else None
 
 
+def as_document(data: bytes) -> bytes:
+    """This Kindle file, or the start of one, marked as a personal document. Nothing else changes, not even its size.
+
+    A Kindle that hides its covers folder shows a store book it doesn't know without a cover. For a document it uses the cover inside."""
+    if data[60:68] != b"BOOKMOBI" or len(data) < 86:
+        return data
+    out, count, sections = bytearray(data), u16(data, 76), [0]
+    while sections:
+        i = sections.pop()
+        at = u32(data, 78 + 8 * i) if i < count and 82 + 8 * i <= len(data) else len(data)
+        if data[at + 16:at + 20] != b"MOBI" or len(data) < at + 132:
+            continue
+        if u16(data, at + 12):  # locked: it only opens as what it was sold as
+            return data
+        p = at + 16 + u32(data, at + 20)
+        if not u32(data, at + 128) & 0x40 or data[p:p + 4] != b"EXTH" or len(data) < p + 12:
+            continue
+        rows, p = min(u32(data, p + 8), 2000), p + 12
+        for _ in range(rows):
+            if p + 8 > len(data):
+                break
+            kind, size = u32(data, p), u32(data, p + 4)
+            if size < 8 or p + size > len(data):
+                break
+            if kind == 501 and data[p + 8:p + size] == b"EBOK":
+                out[p + 8:p + size] = b"PDOC"
+            elif kind == 121 and size == 12 and i == 0:  # the same book again, for newer Kindles
+                sections += [n] if (n := u32(data, p + 8)) else []
+            p += size
+    return bytes(out)
+
+
 def _with_exth(h: Header, title: str, authors: list[str]) -> bytes:
     """Record 0 with a new title and authors."""
     rec, pos = h.rec, 16 + h.length

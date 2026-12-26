@@ -3,8 +3,11 @@ import sys
 
 import pytest
 from fake_kindle import KINDS, Disk, open_kindle
+from helpers import epub, png
 
+from quire import convert, formats
 from quire.devices.storage import StorageDevice, identify
+from quire.mobi_read import MobiFile, as_document
 from quire.util import QuireError
 
 
@@ -112,6 +115,43 @@ def test_mtp_failures(mtp_kindle, tmp_path):
     thumbs = disk.add("thumbnails", system.id, folder=True)
     disk.truncate = False
     assert d.thumbnail("t.jpg", b"xyz") is True and disk.children(thumbs.id)[0].data == b"xyz"
+
+
+def test_covers_show_on_a_kindle_that_hides_their_folder(mtp_kindle, tmp_path):
+    """A store book without a cover in that folder is drawn as plain text, so there the book goes as a document."""
+    disk, d = mtp_kindle
+    src, back = tmp_path / "b.azw3", tmp_path / "back.azw3"
+    meta = formats.read(epub(tmp_path / "b.epub"), "epub", "b.epub")
+    meta.uid, meta.cover = "12345678-1234-1234-1234-123456789abc", png()
+    convert.convert(tmp_path / "b.epub", "epub", src, "azw3", meta)
+
+    def sent():
+        d.send(src, "T - A [q12345678].azw3", quiet)
+        (book,) = d.list_books()
+        d.fetch(book.id, back, quiet)
+        return MobiFile(back)
+    mine, there = MobiFile(src), sent()
+    assert (mine.main.text(501), there.main.text(501)) == (["EBOK"], ["PDOC"])
+    assert there.main.text(113) == mine.main.text(113) and there.metadata().cover == mine.metadata().cover
+    a, b = src.read_bytes(), back.read_bytes()
+    assert len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 3  # EBOK and PDOC share the O
+    assert as_document(a[:5000]) == as_document(b[:5000]) and as_document(b) == b
+    system = disk.add("system", disk.storage, folder=True)
+    disk.add("thumbnails", system.id, folder=True)
+    assert sent().main.text(501) == ["EBOK"] and back.read_bytes() == a
+
+
+def test_only_an_unlocked_kindle_book_is_marked_as_a_document(tmp_path):
+    src = tmp_path / "b.azw3"
+    convert.convert(epub(tmp_path / "b.epub"), "epub", src, "azw3", formats.read(tmp_path / "b.epub", "epub", "b.epub"))
+    data = src.read_bytes()
+    locked = bytearray(data)
+    locked[int.from_bytes(data[78:82], "big") + 13] = 2
+    assert as_document(bytes(locked)) == bytes(locked)
+    for junk in (b"", b"%PDF-1.7", b"x" * 500, data[:60] + b"BOOKMOBI", data[:60] + b"BOOKMOBI" + b"\xff" * 300):
+        assert as_document(junk) == junk
+    for end in range(60, 3000, 7):  # a file cut short anywhere is left alone or marked, never broken
+        assert len(as_document(data[:end])) == end
 
 
 @pytestmark_win

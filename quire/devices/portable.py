@@ -11,6 +11,7 @@ import time
 from typing import NamedTuple
 
 from ..jobs import Cancelled
+from ..mobi_read import as_document
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size
 from .base import (CLIPPINGS, LISTED, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, NotReady, Progress, same_book,
@@ -211,7 +212,7 @@ class PortableKindle(Device):
             files = [(e.id, e.name) for e in self._children(parent) if not e.folder]
             copies = same_book(name, files) or [(i, n) for i, n in files if n.casefold() == name.casefold()]
             name = settle_name(name, copies)
-            with open(source, "rb") as f:
+            with self._opened(source, name) as f:
                 for old, n in copies:
                     if n == name:  # the Kindle has no way to swap a file in one step
                         self._delete(old)
@@ -226,6 +227,17 @@ class PortableKindle(Device):
             raise self._after_replacing(self._explain(e), replaced) from e
         except QuireError as e:
             raise self._after_replacing(e, replaced) from e
+
+    def _opened(self, source, name: str):
+        """The file to copy. Where covers can't be stored, a Kindle book goes as a document, which shows the cover inside it."""
+        if name.rpartition(".")[2].lower() in ("azw3", "azw", "mobi", "prc") and not self._covers():
+            return io.BytesIO(as_document(source.read_bytes()))
+        return open(source, "rb")
+
+    def _covers(self) -> Entry | None:
+        """The folder for the covers in the Kindle's library. Models from 2024 on hide it."""
+        system = self._find(self._storage()[0], "system", True)
+        return self._find(system.id, "thumbnails", True) if system else None
 
     @staticmethod
     def _after_replacing(e: QuireError, replaced: bool) -> QuireError:
@@ -359,10 +371,8 @@ class PortableKindle(Device):
             raise self._explain(x) from x
 
     def thumbnail(self, name, data):
-        """2024 models are reported to hide the folder this needs, so failure is normal."""
         try:
-            system = self._find(self._storage()[0], "system", True)
-            thumbs = self._find(system.id, "thumbnails", True) if system else None
+            thumbs = self._covers()
             if not thumbs:
                 return False
             old = self._find(thumbs.id, name, False)
