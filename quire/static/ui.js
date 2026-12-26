@@ -1,0 +1,123 @@
+// Small building blocks. Book data only ever reaches the page as text, never as HTML.
+export function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'value') el.value = v;
+    else if (k === 'style') for (const [name, x] of Object.entries(v)) { if (name.startsWith('--')) el.style.setProperty(name, x); else el.style[name] = x; }
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false && k !== ''));
+  return el;
+}
+
+export function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
+}
+
+// Kept with the library, because the page's own storage starts empty each time.
+export const prefs = { view: {}, reader: {} };
+export async function loadPrefs() {
+  try { const found = (await api('/api/prefs')).prefs; for (const k of Object.keys(prefs)) Object.assign(prefs[k], found[k]); } catch { /* start with the usual settings */ }
+}
+export const savePrefs = () => api('/api/prefs', { method: 'PUT', json: { prefs } }).catch(() => {});
+
+export async function api(path, { method = 'GET', json, form, signal } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method, signal, headers: { 'X-Quire': '1', ...(json !== undefined && { 'Content-Type': 'application/json' }) },
+      body: json !== undefined ? JSON.stringify(json) : form,
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error('Quire has stopped running. Start it again to continue.');
+  }
+  const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : {};
+  if (!res.ok) throw new Error(data.error || (res.status === 403 ? 'This window has expired. Start Quire again.' : `The request failed (${res.status}).`));
+  return data;
+}
+
+export const size = n => {
+  for (const u of ['bytes', 'KB', 'MB', 'GB', 'TB']) {
+    if (n < 1024 || u === 'TB') return `${u === 'bytes' || n >= 100 ? Math.round(n) : n.toFixed(1)} ${u}`;
+    n /= 1024;
+  }
+};
+export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+export function toast(text, { action, run, sticky, list } = {}) {
+  const close = () => el.remove();
+  const el = h('div', { class: 'toast' },
+    h('div', { class: 'row-of' }, h('span', {}, text),
+      h('span', { class: 'row-of' }, action && h('button', { onclick: () => { close(); run(); } }, action),
+        h('button', { onclick: close, 'aria-label': 'Dismiss' }, 'Close'))),
+    list?.length ? h('ul', {}, list.map(t => h('li', {}, t))) : null);
+  const box = document.querySelector('#toasts');
+  for (const old of box.querySelectorAll('.toast')) if (old.textContent === el.textContent) old.remove();
+  box.append(el);
+  if (!sticky && !list?.length) {
+    let timer;
+    const wait = ms => { clearTimeout(timer); timer = setTimeout(close, ms); };
+    for (const on of ['pointerenter', 'focusin']) el.addEventListener(on, () => clearTimeout(timer));
+    for (const off of ['pointerleave', 'focusout']) el.addEventListener(off, () => wait(5000));
+    wait(action ? 15000 : 5000);
+  }
+  return el;
+}
+
+export const fail = e => { if (e.name !== 'AbortError') toast(e.message, { sticky: true }); };
+
+// A modal form. onsave may throw: the message appears in the dialog and it stays open.
+export function dialog(title, body, { save = 'Save', onsave, left, cancel = 'Cancel', wide, quiet } = {}) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const ok = onsave && h('button', { class: quiet ? '' : 'primary', type: 'submit' }, save);
+  const el = h('dialog', { 'aria-label': title, style: wide ? { width: 'min(720px, calc(100vw - 32px))' } : {} },
+    h('form', {
+      onsubmit: async e => {
+        e.preventDefault();
+        if (!onsave) return el.close();
+        ok.disabled = true; error.textContent = '';
+        try { if (await onsave() !== false) el.close(); } catch (x) { error.textContent = x.message; } finally { ok.disabled = false; }
+      },
+    }, h('h2', {}, title), h('div', { class: 'in' }, body), error,
+    h('footer', {}, left && h('div', { class: 'left row-of' }, left), h('button', { type: 'button', onclick: () => el.close() }, cancel), ok)));
+  el.addEventListener('close', () => el.remove());
+  if (onsave) {
+    let changed = false;
+    el.addEventListener('input', () => { changed = true; });
+    el.addEventListener('cancel', e => { if (changed && e.target === el) { e.preventDefault(); changed = false; error.textContent = 'Your changes aren\u2019t saved. Press Escape again to drop them.'; } });
+  }
+  document.body.append(el);
+  el.showModal();
+  (el.querySelector('.in button.primary') || el.querySelector('.in input:not([hidden]), .in select, footer .primary, footer button'))?.focus();
+  return el;
+}
+
+export const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', { class: 'hint' }, hint));
+
+// Tints from the palette for books without a cover: [fill, line, text].
+const CLOTH = [['#172a42', '#23406a', '#a9d0ff'], ['#1e2f24', '#2b4a35', '#a4dfb8'], ['#33291a', '#4d3c1f', '#efd09a'], ['#3a2220', '#5a302b', '#f6b8ac'], ['#303030', '#444', '#d6d6d6']];
+export function coverOf(book, large) {
+  if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: 'lazy', draggable: 'false' });
+  let n = 0;
+  for (const c of book.title) n = (n * 31 + c.codePointAt(0)) >>> 0;
+  const [background, borderColor, color] = CLOTH[n % CLOTH.length];
+  return h('div', { class: 'cloth', style: { background, borderColor, color } }, h('span', {}, book.title.slice(0, 90)), h('i', {}, (book.authors[0] || '').slice(0, 50)));
+}
+
+// Descriptions often arrive as HTML. Parsing in an inert document and keeping the text runs nothing.
+export function plain(html) {
+  html = html.slice(0, 60000).replace(/[\t \u00a0]+/g, ' ');
+  if (!/[<&]/.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html.replace(/<(\/p|\/div|\/li|br\s*\/?)>/gi, '\n$&'), 'text/html');
+  doc.querySelectorAll('script,style').forEach(e => e.remove());
+  return doc.body.textContent.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*\n\s*/g, '\n\n').trim();
+}

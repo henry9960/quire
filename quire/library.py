@@ -1,0 +1,1016 @@
+"""The library: a SQLite catalogue plus one folder of ordinary files per book."""
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import threading
+import time
+import uuid as uuidlib
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import formats
+from .images import normalise_cover, to_jpeg
+from .meta import Meta
+from .util import (QuireError, author_sort, fold, match_key, safe_name, sha256_file, split_authors, title_sort,
+                   within)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS books(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL, title_sort TEXT NOT NULL, author_sort TEXT NOT NULL,
+  series TEXT NOT NULL DEFAULT '', series_index REAL,
+  publisher TEXT NOT NULL DEFAULT '', pubdate TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '', rating INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT '', cover INTEGER NOT NULL DEFAULT 0,
+  added TEXT NOT NULL, modified TEXT NOT NULL, folder TEXT NOT NULL,
+  match TEXT NOT NULL DEFAULT '', search TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS authors(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  pos INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(book, pos));
+CREATE TABLE IF NOT EXISTS tags(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(book, name));
+CREATE TABLE IF NOT EXISTS identifiers(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(book, kind));
+CREATE TABLE IF NOT EXISTS files(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  format TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+  drm INTEGER NOT NULL DEFAULT 0, made INTEGER NOT NULL DEFAULT 0, added TEXT NOT NULL, PRIMARY KEY(book, format));
+CREATE TABLE IF NOT EXISTS positions(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  spine INTEGER NOT NULL, fraction REAL NOT NULL, percent REAL NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kindle(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  percent REAL, furthest REAL, read_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  parent INTEGER REFERENCES categories(id), colour TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS shelved(category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, PRIMARY KEY(category, book));
+CREATE INDEX IF NOT EXISTS shelved_book ON shelved(book);
+CREATE TABLE IF NOT EXISTS clippings(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+  book INTEGER REFERENCES books(id) ON DELETE SET NULL, title TEXT NOT NULL, author TEXT NOT NULL,
+  kind TEXT NOT NULL, page TEXT NOT NULL, location TEXT NOT NULL, made TEXT NOT NULL, text TEXT NOT NULL,
+  imported TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);
+CREATE INDEX IF NOT EXISTS books_match ON books(match);
+CREATE INDEX IF NOT EXISTS authors_name ON authors(name);
+CREATE INDEX IF NOT EXISTS tags_name ON tags(name);
+CREATE INDEX IF NOT EXISTS clippings_book ON clippings(book);
+"""
+VERSION = 2
+log = logging.getLogger("quire")
+# Windows allows 259 characters in a path, and Quire adds up to about 155 below the library folder.
+MAX_ROOT = 100
+STATUSES = ("", "reading", "read")
+COLOURS = ("blue", "purple", "pink", "red", "orange", "yellow", "green", "grey")
+FINISHED = 98  # percent; few people page through the notices at the very end
+SORTS = {
+    "added": "b.added {d}, b.id {d}", "title": "b.title_sort COLLATE NOCASE {d}, b.id",
+    "author": "b.author_sort COLLATE NOCASE {d}, b.series COLLATE NOCASE, b.series_index, b.title_sort COLLATE NOCASE",
+    "series": "b.series = '', b.series COLLATE NOCASE {d}, b.series_index, b.title_sort COLLATE NOCASE",
+    "rating": "b.rating {d}, b.title_sort COLLATE NOCASE", "pubdate": "b.pubdate {d}, b.title_sort COLLATE NOCASE",
+}
+EDITABLE = {"title", "authors", "series", "series_index", "publisher", "pubdate", "language", "description", "rating",
+            "status", "tags", "identifiers", "title_sort", "author_sort"}
+FORMAT_ORDER = ["epub", "azw3", "mobi", "azw", "prc", "kfx", "pdf", "cbz", "fb2", "docx", "html", "txt"]
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+class Library:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().absolute()
+        if sys.platform == "win32" and len(str(self.root)) > MAX_ROOT:
+            raise QuireError("That folder's path is too long for Windows. Choose one nearer the top of the drive.")
+        self.private = self.root / ".quire"
+        self.trash = self.private / "trash"
+        self.private.mkdir(parents=True, exist_ok=True)
+        self.trash.mkdir(exist_ok=True)
+        self.incoming = self.private / "incoming"
+        self.incoming.mkdir(exist_ok=True)
+        self._local = threading.local()
+        self._write = threading.RLock()
+        self._connections: list[sqlite3.Connection] = []
+        with self.tx() as db:
+            found = db.execute("PRAGMA user_version").fetchone()[0]
+            if found > VERSION:
+                raise QuireError("This library was made by a newer version of Quire. Update Quire to open it.")
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            if 0 < found < VERSION:  # the search and matching rules changed
+                for (book_id,) in db.execute("SELECT id FROM books").fetchall():
+                    self._reindex(db, book_id)
+            db.execute("UPDATE books SET series_index=NULL WHERE abs(series_index)>=1e6")  # infinity can't be shown
+            db.execute(f"PRAGMA user_version={VERSION}")
+        self._check()
+        try:
+            self._reconcile()
+        except (OSError, QuireError):
+            log.exception("the library's folders couldn't all be checked")
+
+    # -- database -----------------------------------------------------------
+    @property
+    def db(self) -> sqlite3.Connection:
+        con = getattr(self._local, "con", None)
+        if con is None:
+            con = sqlite3.connect(self.private / "library.db", timeout=30, isolation_level=None, check_same_thread=False)
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA foreign_keys=ON")
+            con.execute("PRAGMA synchronous=FULL")
+            con.create_function("fold", 1, fold, deterministic=True)
+            self._local.con = con
+            with self._write:
+                self._connections.append(con)
+        return con
+
+    @contextmanager
+    def tx(self):
+        """One write transaction at a time. Nested use joins the outer transaction."""
+        with self._write:
+            db = self.db
+            if db.in_transaction:
+                yield db
+                return
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def close(self):
+        with self._write:
+            for con in self._connections:
+                con.close()
+            self._connections.clear()
+            self._local = threading.local()
+
+    def setting(self, key: str, default=None):
+        row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set_setting(self, key: str, value) -> None:
+        with self.tx() as db:
+            db.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (key, json.dumps(value)))
+
+    # -- reading --------------------------------------------------------------
+    def book(self, book_id: int) -> dict:
+        row = self.db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+        if row is None:
+            raise QuireError("That book is no longer in the library.")
+        return self._expand([row], full=True)[0]
+
+    def _expand(self, rows, full=False) -> list[dict]:
+        ids = [r["id"] for r in rows]
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        books = {}
+        for r in rows:
+            b = {k: r[k] for k in ("id", "title", "title_sort", "author_sort", "series", "series_index", "rating",
+                                   "status", "added", "modified", "pubdate", "uuid")}
+            b["cover"] = bool(r["cover"])
+            if full:
+                b.update({k: r[k] for k in ("publisher", "language", "description", "folder")})
+            books[r["id"]] = b | {"authors": [], "tags": [], "formats": [], "identifiers": {}, "percent": None}
+        for r in self.db.execute(f"SELECT book,name FROM authors WHERE book IN ({marks}) ORDER BY book,pos", ids):
+            books[r[0]]["authors"].append(r[1])
+        for r in self.db.execute(f"SELECT book,name FROM tags WHERE book IN ({marks}) ORDER BY name", ids):
+            books[r[0]]["tags"].append(r[1])
+        for r in self.db.execute(f"SELECT * FROM files WHERE book IN ({marks})", ids):
+            books[r["book"]]["formats"].append({"format": r["format"], "size": r["size"], "drm": bool(r["drm"]),
+                                                "made": bool(r["made"]), "name": r["name"]})
+        for r in self.db.execute(f"SELECT book,percent FROM positions WHERE book IN ({marks})", ids):
+            books[r[0]]["percent"] = r[1]
+        if full:
+            for r in self.db.execute(f"SELECT * FROM identifiers WHERE book IN ({marks})", ids):
+                books[r["book"]]["identifiers"][r["kind"]] = r["value"]
+            for b in books.values():
+                b["categories"] = [r[0] for r in self.db.execute("SELECT category FROM shelved WHERE book=? ORDER BY category", (b["id"],))]
+        for b in books.values():
+            b["formats"].sort(key=lambda f: FORMAT_ORDER.index(f["format"]) if f["format"] in FORMAT_ORDER else 99)
+        return [books[i] for i in ids]
+
+    def search(self, query: str = "", sort: str = "added", desc: bool = True, offset: int = 0, limit: int = 100) -> dict:
+        where, args = parse_query(query)
+        order = SORTS.get(sort, SORTS["added"]).format(d="DESC" if desc else "ASC")
+        total = self.db.execute(f"SELECT count(*) FROM books b WHERE {where}", args).fetchone()[0]
+        rows = self.db.execute(f"SELECT b.* FROM books b WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+                               (*args, max(1, min(limit, 500)), max(0, offset))).fetchall()
+        return {"total": total, "books": self._expand(rows)}
+
+    def rows(self, ids) -> list[dict]:
+        ids = list(ids)
+        return [b for i in range(0, len(ids), 500) for b in self._expand(self.db.execute(
+            f"SELECT b.* FROM books b WHERE b.id IN ({','.join('?' * len(ids[i:i + 500]))})", ids[i:i + 500]).fetchall())]
+
+    def ids(self, query: str = "") -> list[int]:
+        where, args = parse_query(query)
+        return [r[0] for r in self.db.execute(f"SELECT b.id FROM books b WHERE {where}", args)]
+
+    def facets(self) -> dict:
+        rows = lambda sql: [{"name": r[0], "count": r[1]} for r in self.db.execute(sql)]  # noqa: E731
+        return {
+            "total": self.db.execute("SELECT count(*) FROM books").fetchone()[0],
+            "authors": rows("SELECT a.name, count(*) FROM authors a JOIN books b ON b.id=a.book GROUP BY a.name "
+                            "ORDER BY min(CASE WHEN a.pos=0 THEN b.author_sort ELSE a.name END) COLLATE NOCASE"),
+            "series": rows("SELECT series, count(*) FROM books WHERE series<>'' GROUP BY series ORDER BY series COLLATE NOCASE"),
+            "tags": rows("SELECT name, count(*) FROM tags GROUP BY name ORDER BY name"),
+            "formats": rows("SELECT format, count(*) FROM files GROUP BY format ORDER BY count(*) DESC"),
+            "status": {r[0]: r[1] for r in self.db.execute("SELECT status, count(*) FROM books GROUP BY status")},
+            "clippings": self.db.execute("SELECT count(*) FROM clippings").fetchone()[0],
+            "categories": self.categories(),
+        }
+
+    # -- categories: the person's own shelves, one inside another if they like ------------------
+    def categories(self) -> list[dict]:
+        """In reading order, each with its depth and the number of different books in it and below it."""
+        rows = {r["id"]: dict(r) for r in self.db.execute("SELECT * FROM categories")}
+        under: dict = {}
+        for r in sorted(rows.values(), key=lambda r: (fold(r["name"]), r["id"])):
+            under.setdefault(r["parent"], []).append(r["id"])
+        books: dict = {}
+        for c, b in self.db.execute("SELECT category,book FROM shelved"):
+            books.setdefault(c, set()).add(b)
+        out = []
+
+        def walk(ident, depth):
+            row = rows[ident] | {"depth": depth}
+            out.append(row)
+            inside = set(books.get(ident, ()))
+            for child in under.get(ident, []):
+                inside |= walk(child, depth + 1)
+            row["count"] = len(inside)
+            return inside
+        for top in under.get(None, []):
+            walk(top, 0)
+        return out
+
+    def _category(self, db, ident) -> sqlite3.Row:
+        row = db.execute("SELECT * FROM categories WHERE id=?", (ident,)).fetchone() if type(ident) is int else None
+        if row is None:
+            raise QuireError("That category no longer exists.")
+        return row
+
+    def save_category(self, ident: int | None, name: str, colour: str, parent: int | None) -> int:
+        name = " ".join(str(name or "").split())[:80]
+        if not name:
+            raise QuireError("Give the category a name.")
+        if colour not in COLOURS:
+            colour = COLOURS[0]
+        with self.tx() as db:
+            if ident is not None:
+                self._category(db, ident)
+            above, depth = parent, 0
+            while above is not None:
+                if above == ident:
+                    raise QuireError("A category can't go inside itself.")
+                above, depth = self._category(db, above)["parent"], depth + 1
+            if depth > 5:
+                raise QuireError("Categories can go six levels deep.")
+            if db.execute("SELECT 1 FROM categories WHERE parent IS ? AND name=? COLLATE NOCASE AND id IS NOT ?", (parent, name, ident)).fetchone():
+                raise QuireError(f"There is already a category called “{name}” there.")
+            if ident is None:
+                return db.execute("INSERT INTO categories(name,parent,colour) VALUES(?,?,?)", (name, parent, colour)).lastrowid
+            db.execute("UPDATE categories SET name=?,parent=?,colour=? WHERE id=?", (name, parent, colour, ident))
+            return ident
+
+    def delete_category(self, ident: int) -> None:
+        """The books stay in the library, and categories inside this one move up a level."""
+        with self.tx() as db:
+            parent = self._category(db, ident)["parent"]
+            db.execute("UPDATE categories SET parent=? WHERE parent=?", (parent, ident))
+            db.execute("DELETE FROM categories WHERE id=?", (ident,))
+
+    def shelve(self, ident: int, ids: list[int], into: bool = True) -> None:
+        with self.tx() as db:
+            self._category(db, ident)
+            if into:
+                db.executemany("INSERT OR IGNORE INTO shelved SELECT ?,id FROM books WHERE id=?", [(ident, i) for i in ids])
+            else:
+                db.executemany("DELETE FROM shelved WHERE category=? AND book=?", [(ident, i) for i in ids])
+
+    def meta(self, book_id: int, with_cover: bool = True) -> Meta:
+        b = self.book(book_id)
+        cover = self.cover_path(book_id) if with_cover and b["cover"] else None
+        return Meta(title=b["title"], authors=b["authors"], series=b["series"], series_index=b["series_index"],
+                    publisher=b["publisher"], pubdate=b["pubdate"], language=b["language"],
+                    description=b["description"], tags=b["tags"], identifiers=b["identifiers"],
+                    cover=cover.read_bytes() if cover and cover.is_file() else None)
+
+    def folder(self, book_id: int) -> Path:
+        row = self.db.execute("SELECT folder FROM books WHERE id=?", (book_id,)).fetchone()
+        if row is None:
+            raise QuireError("That book is no longer in the library.")
+        path = self.root / row[0]
+        if not within(self.root, path) or path == self.root:
+            raise QuireError("This book's folder is outside the library.")
+        return path
+
+    def file(self, book_id: int, fmt: str) -> Path:
+        row = self.db.execute("SELECT name FROM files WHERE book=? AND format=?", (book_id, fmt)).fetchone()
+        if row is None:
+            raise QuireError(f"This book has no {fmt.upper()} file.")
+        path = self.folder(book_id) / row[0]
+        if not path.is_file():
+            raise QuireError(f"The {fmt.upper()} file for this book is missing from the library folder.")
+        return path
+
+    def cover_path(self, book_id: int) -> Path:
+        return self.folder(book_id) / "cover.jpg"
+
+    def thumb_path(self, book_id: int) -> Path | None:
+        cover = self.cover_path(book_id)
+        if not cover.is_file():
+            return None
+        thumbs = self.private / "thumbs"
+        thumbs.mkdir(exist_ok=True)
+        thumb = thumbs / f"{book_id}-{cover.stat().st_mtime_ns:x}.jpg"
+        if not thumb.is_file():
+            data = to_jpeg(cover.read_bytes(), (360, 540), 84)
+            if data is None:
+                return None
+            for old in thumbs.glob(f"{book_id}-*.jpg"):
+                old.unlink(missing_ok=True)
+            tmp = thumb.with_suffix(f".{threading.get_ident()}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, thumb)
+        return thumb
+
+    # -- adding -----------------------------------------------------------------
+    def _stage(self, path: Path, digest: str | None = None) -> tuple[Path, str]:
+        """Copy a file onto the library's drive and check the copy. Moving it into place is then instant."""
+        tmp = self.incoming / uuidlib.uuid4().hex
+        try:
+            shutil.copyfile(path, tmp)
+            copied = sha256_file(tmp)
+            if digest and copied != digest:
+                raise QuireError("The copy didn't match the original, so it was discarded. Try again.")
+            return tmp, copied
+        except OSError as e:
+            tmp.unlink(missing_ok=True)
+            raise QuireError(f"The book couldn't be copied into the library ({e.strerror or e}).") from e
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def with_file(self, digest: str):
+        return self.db.execute("SELECT f.book, b.title, f.format, f.name, f.drm FROM files f JOIN books b ON b.id=f.book "
+                               "WHERE f.sha256=?", (digest,)).fetchone()
+
+    def _known(self, row, tmp: Path | None, digest: str) -> dict | None:
+        """The answer for a file that is here already. If it has gone missing from its folder, `tmp` takes its place."""
+        if not (self.folder(row["book"]) / row["name"]).is_file():
+            if tmp is None:
+                return None
+            self._place(row["book"], tmp, row["format"], digest, bool(row["drm"]))
+            return {"result": "format", "book": row["book"], "title": row["title"], "format": row["format"],
+                    "message": "Its file had gone missing, so this copy took its place"}
+        return {"result": "duplicate", "book": row["book"], "title": row["title"]}
+
+    def add_file(self, path: str | Path, name: str | None = None, title_first: bool = False) -> dict:
+        """Copy a file into the library.
+
+        Returns {"result": "added" | "format" | "duplicate", "book": id, "title": ...}.
+        """
+        path = Path(path)
+        fmt = formats.detect(path)
+        digest = sha256_file(path)
+        if (row := self.with_file(digest)) and (known := self._known(row, None, digest)):
+            return known
+        m = formats.read(path, fmt, name, title_first)
+        tmp, digest = self._stage(path, digest)
+        try:
+            with self._write:
+                if row := self.with_file(digest):  # another job may have added it meanwhile
+                    return self._known(row, tmp, digest)
+                # Files Quire itself put on a device carry the book's short id.
+                tagged = re.search(r"\[q([0-9a-f]{8})\]", name or path.name)
+                mine = self.db.execute("SELECT id FROM books WHERE uuid LIKE ?", (tagged.group(1) + "%",)).fetchall() if tagged else []
+                target, like = (mine[0][0], None) if len(mine) == 1 else self._same_book(m, fmt)
+                if target is not None:
+                    title = self.book(target)["title"]
+                    if self.db.execute("SELECT 1 FROM files WHERE book=? AND format=?", (target, fmt)).fetchone():
+                        return {"result": "duplicate", "book": target, "title": title}
+                    self._place(target, tmp, fmt, digest, m.drm)
+                    if m.cover and not self.book(target)["cover"]:
+                        self._try_cover(target, m.cover)
+                    return {"result": "format", "book": target, "title": title, "format": fmt}
+                book_id = self.create(m, [(tmp, fmt, digest, m.drm)])
+                note = "Added as a separate book. Another with this title and author was already here" if like else ""
+                return {"result": "added", "book": book_id, "title": m.title, "message": note}
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _same_book(self, m: Meta, fmt: str) -> tuple[int | None, int | None]:
+        """(the book this file is another format of, or a book that merely looks alike).
+
+        Joining two different books hides one of them, so anything doubtful stays separate.
+        """
+        if not m.authors:
+            return None, None
+        alike = None
+        for (book_id,) in self.db.execute("SELECT id FROM books WHERE match=? ORDER BY id", (self._match(m.title, m.authors),)).fetchall():
+            b = self.book(book_id)
+            clash = (
+                (m.series_index is not None and b["series_index"] is not None and m.series_index != b["series_index"])
+                or (m.language and b["language"] and m.language[:2].lower() != b["language"][:2].lower())
+                or (m.identifiers.get("isbn") and b["identifiers"].get("isbn") and m.identifiers["isbn"] != b["identifiers"]["isbn"])
+                or any(f["format"] == fmt for f in b["formats"]))
+            if not clash:
+                return book_id, None
+            alike = alike or book_id
+        return None, alike
+
+    @staticmethod
+    def _match(title: str, authors: list[str]) -> str:
+        return match_key(title) + "|" + (match_key(authors[0]) if authors else "")
+
+    def create(self, m: Meta, files: list[tuple[Path, str, str, bool]], **more) -> int:
+        """Add a book with its files, all or nothing. `files` holds staged (path, format, sha256, locked)."""
+        with self._write:
+            book_id = self._create(m, **more)
+            try:
+                for tmp, fmt, digest, drm in files:
+                    self._place(book_id, tmp, fmt, digest, drm)
+            except BaseException:
+                self._erase(book_id)
+                raise
+            if m.cover:
+                self._try_cover(book_id, m.cover)
+        return book_id
+
+    def _create(self, m: Meta, added: str | None = None, status: str = "", rating: int = 0,
+                sorts: tuple[str, str] | None = None, uid: str | None = None) -> int:
+        stamp = now()
+        with self.tx() as db:
+            cur = db.execute(
+                "INSERT INTO books(uuid,title,title_sort,author_sort,series,series_index,publisher,pubdate,language,"
+                "description,rating,status,added,modified,folder) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')",
+                (uid or str(uuidlib.uuid4()), m.title or "Untitled", "", "", m.series, sound_number(m.series_index), m.publisher,
+                 m.pubdate, m.language, m.description, rating, status, added or stamp, stamp))
+            book_id = cur.lastrowid
+            self._set_lists(db, book_id, m.authors, m.tags, m.identifiers)
+            title_s, author_s = sorts or ("", "")
+            folder = self._folder_name(book_id, m.title, m.authors)
+            db.execute("UPDATE books SET title_sort=?, author_sort=?, folder=? WHERE id=?",
+                       (title_s or title_sort(m.title), author_s or " & ".join(author_sort(a) for a in m.authors) or "Unknown",
+                        folder, book_id))
+            self._reindex(db, book_id)
+            self._relink(db, book_id)
+        return book_id
+
+    @staticmethod
+    def _folder_name(book_id: int, title: str, authors: list[str]) -> str:
+        author = safe_name(authors[0] if authors else "Unknown", 34, "Unknown")
+        return f"{author}/{safe_name(title, 40)} ({book_id})"
+
+    @staticmethod
+    def _file_name(title: str, authors: list[str], fmt: str) -> str:
+        stem = f"{safe_name(title, 38)} - {safe_name(authors[0] if authors else 'Unknown', 22, 'Unknown')}"
+        return f"{safe_name(stem, 64)}.{fmt}"
+
+    def _set_lists(self, db, book_id, authors=None, tags=None, identifiers=None):
+        if authors is not None:
+            db.execute("DELETE FROM authors WHERE book=?", (book_id,))
+            db.executemany("INSERT INTO authors VALUES(?,?,?)", [(book_id, i, a) for i, a in enumerate(dict.fromkeys(authors))])
+        if tags is not None:
+            db.execute("DELETE FROM tags WHERE book=?", (book_id,))
+            db.executemany("INSERT OR IGNORE INTO tags VALUES(?,?)", [(book_id, t) for t in tags if t])
+        if identifiers is not None:
+            db.execute("DELETE FROM identifiers WHERE book=?", (book_id,))
+            db.executemany("INSERT INTO identifiers VALUES(?,?,?)", [(book_id, k, v) for k, v in identifiers.items() if k and v])
+
+    def _reindex(self, db, book_id: int):
+        b = self.book(book_id)
+        text = " ".join([b["title"], *b["authors"], b["series"], *b["tags"], b["publisher"], *b["identifiers"].values()])
+        db.execute("UPDATE books SET search=?, match=? WHERE id=?",
+                   (fold(text), self._match(b["title"], b["authors"]), book_id))
+
+    def _relink(self, db, book_id: int) -> None:
+        """Attach highlights that were imported before their book was."""
+        key = match_key(self.book(book_id)["title"])
+        for title, author in db.execute("SELECT DISTINCT title,author FROM clippings WHERE book IS NULL").fetchall():
+            if match_key(title) == key and self.match_book(title, [author] if author else [])[0] == book_id:
+                db.execute("UPDATE clippings SET book=? WHERE book IS NULL AND title=? AND author=?", (book_id, title, author))
+
+    def add_format(self, book_id: int, path: str | Path, fmt: str, drm: bool = False, made: bool = False) -> None:
+        """Copy a file into a book's folder and record it, replacing any file of the same format."""
+        tmp, digest = self._stage(Path(path))
+        try:
+            self._place(book_id, tmp, fmt, digest, drm, made)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _place(self, book_id: int, tmp: Path, fmt: str, digest: str, drm: bool = False, made: bool = False) -> None:
+        """Move a staged file into a book's folder. The folder can't be renamed meanwhile: the write lock is held."""
+        try:
+            with self.tx() as db:
+                b, folder = self.book(book_id), self.folder(book_id)
+                folder.mkdir(parents=True, exist_ok=True)
+                name = self._file_name(b["title"], b["authors"], fmt)
+                old = db.execute("SELECT name, made FROM files WHERE book=? AND format=?", (book_id, fmt)).fetchone()
+                if made and old and not old["made"]:
+                    return  # the person's own file arrived while this one was being converted
+                db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?)",
+                           (book_id, fmt, name, tmp.stat().st_size, digest, int(drm), int(made), now()))
+                db.execute("UPDATE books SET modified=? WHERE id=?", (now(), book_id))
+                os.replace(tmp, folder / name)
+                if old and old[0] != name:
+                    (folder / old[0]).unlink(missing_ok=True)
+                self._write_opf(book_id)
+        except OSError as e:
+            raise QuireError(f"The book couldn't be copied into the library ({e.strerror or e}).") from e
+
+    def remove_format(self, book_id: int, fmt: str) -> str:
+        """Move one file to the trash. Returns a token that restore() accepts."""
+        with self.tx() as db:
+            b = self.book(book_id)
+            rows = [dict(r) for r in db.execute("SELECT * FROM files WHERE book=?", (book_id,))]
+            row = next((r for r in rows if r["format"] == fmt), None)
+            if row is None:
+                raise QuireError(f"This book has no {fmt.upper()} file.")
+            if len(rows) <= 1:
+                raise QuireError("This is the book's only file. Delete the book instead.")
+            token = f"file-{book_id}-{time.time_ns()}"
+            bin_dir, path = self.trash / token, self.folder(book_id) / row["name"]
+            db.execute("DELETE FROM files WHERE book=? AND format=?", (book_id, fmt))
+            db.execute("UPDATE books SET modified=? WHERE id=?", (now(), book_id))
+            bin_dir.mkdir()
+            record = {"kind": "file", "uuid": b["uuid"], "title": b["title"], "authors": b["authors"], "files": [row]}
+            (bin_dir / "book.json").write_text(json.dumps(record), encoding="utf-8")
+            if path.exists():
+                try:
+                    os.rename(path, bin_dir / row["name"])
+                except OSError as e:
+                    shutil.rmtree(bin_dir, ignore_errors=True)
+                    raise QuireError(f"The {fmt.upper()} file is open in another program. Close it and try again.") from e
+        return token
+
+    # -- editing ------------------------------------------------------------------
+    def update(self, book_id: int, changes: dict) -> dict:
+        clean = _validate({k: v for k, v in changes.items() if k in EDITABLE})
+        with self.tx() as db:
+            before = self.book(book_id)
+            if "title" in clean and "title_sort" not in clean and clean["title"] != before["title"]:
+                clean["title_sort"] = title_sort(clean["title"])
+            if "authors" in clean and "author_sort" not in clean and clean["authors"] != before["authors"]:
+                clean["author_sort"] = " & ".join(author_sort(a) for a in clean["authors"]) or "Unknown"
+            self._set_lists(db, book_id, clean.get("authors"), clean.get("tags"), clean.get("identifiers"))
+            plain = {k: v for k, v in clean.items() if k not in ("authors", "tags", "identifiers")}
+            plain["modified"] = now()
+            db.execute(f"UPDATE books SET {','.join(k + '=?' for k in plain)} WHERE id=?", (*plain.values(), book_id))
+            self._reindex(db, book_id)
+            if "title" in clean or "authors" in clean:
+                self._relink(db, book_id)
+                self._relocate(db, book_id)
+            self._write_opf(book_id)
+            return self.book(book_id)
+
+    def bulk(self, ids: list[int], changes: dict) -> dict:
+        add, remove = changes.get("add_tags", []), changes.get("remove_tags", [])
+        changes = {k: v for k, v in changes.items() if k in EDITABLE}
+        for tags in (add, remove):
+            _validate(changes | {"tags": tags})
+        gone, done, errors = {t.casefold() for t in remove}, 0, []
+        for book_id in ids:
+            edit = dict(changes)
+            try:
+                if add or remove:
+                    edit["tags"] = [t for t in self.book(book_id)["tags"] if t.casefold() not in gone] + add
+                self.update(book_id, edit)
+                done += 1
+            except QuireError as e:
+                errors.append(str(e))
+        return {"changed": done, "errors": errors}
+
+    def _relocate(self, db, book_id: int) -> None:
+        """Rename the folder and files to match the metadata. A file in use keeps its old name."""
+        b = self.book(book_id)
+        old, wanted = self.folder(book_id), self._folder_name(book_id, b["title"], b["authors"])
+        new = self.root / wanted
+        if b["folder"] != wanted and old.is_dir():
+            try:
+                new.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(old, new)
+            except OSError:
+                self._prune(new.parent)
+                return
+            db.execute("UPDATE books SET folder=? WHERE id=?", (wanted, book_id))
+            self._prune(old.parent)
+        here = self.folder(book_id)
+        for f in b["formats"]:
+            name = self._file_name(b["title"], b["authors"], f["format"])
+            if name != f["name"]:
+                try:
+                    os.rename(here / f["name"], here / name)
+                except OSError:
+                    continue
+                db.execute("UPDATE files SET name=? WHERE book=? AND format=?", (name, book_id, f["format"]))
+
+    def _prune(self, folder: Path) -> None:
+        if folder != self.root and within(self.root, folder):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
+
+    def set_cover(self, book_id: int, data: bytes) -> None:
+        jpeg = normalise_cover(data)
+        if jpeg is None:
+            raise QuireError("That picture can't be read. Use a JPEG, PNG, GIF or WebP file.")
+        tmp = self.incoming / uuidlib.uuid4().hex
+        try:
+            tmp.write_bytes(jpeg)
+            with self.tx() as db:
+                path = self.cover_path(book_id)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp, path)
+                db.execute("UPDATE books SET cover=1, modified=? WHERE id=?", (now(), book_id))
+                self._write_opf(book_id)
+        except OSError as e:
+            raise QuireError(f"The cover couldn't be saved ({e.strerror or e}).") from e
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _try_cover(self, book_id: int, data: bytes) -> None:
+        """A cover that can't be read is no reason to refuse the book."""
+        try:
+            self.set_cover(book_id, data)
+        except QuireError:
+            pass
+
+    def _write_opf(self, book_id: int) -> None:
+        """Keep a metadata.opf beside each book, so its details can be read without Quire."""
+        from .opf import opf_document
+        try:
+            path = self.folder(book_id) / "metadata.opf"
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(opf_document(self.book(book_id)))
+            os.replace(tmp, path)
+        except OSError:
+            pass  # A convenience copy; the database is the record.
+
+    # -- deleting -------------------------------------------------------------------
+    def delete(self, ids: list[int]) -> dict:
+        """Move books to the library's trash. Returns {"tokens": for restore(), "errors": [...]}."""
+        tokens, errors = [], []
+        for book_id in dict.fromkeys(ids):
+            try:
+                tokens.append(self._delete(book_id))
+            except QuireError as e:
+                errors.append(str(e))
+        return {"tokens": tokens, "errors": errors}
+
+    def _delete(self, book_id: int) -> str:
+        with self.tx() as db:
+            b = self.book(book_id)
+            pos = db.execute("SELECT spine,fraction,percent,updated FROM positions WHERE book=?", (book_id,)).fetchone()
+            b["position"] = list(pos) if pos else None
+            b["files"] = [dict(r) for r in db.execute("SELECT * FROM files WHERE book=?", (book_id,))]
+            b["kindle"] = self.kindle(book_id)
+            b["clippings"] = [r[0] for r in db.execute("SELECT id FROM clippings WHERE book=?", (book_id,))]
+            token = f"{book_id}-{time.time_ns()}"
+            bin_dir, src = self.trash / token, self.folder(book_id)
+            db.execute("DELETE FROM books WHERE id=?", (book_id,))
+            try:
+                bin_dir.mkdir()
+                (bin_dir / "book.json").write_text(json.dumps(b), encoding="utf-8")
+                if src.is_dir():
+                    os.rename(src, bin_dir / "files")
+            except OSError as e:
+                shutil.rmtree(bin_dir, ignore_errors=True)
+                raise QuireError(f"“{b['title']}” couldn't be moved to the trash. If it's open in another program, close it "
+                                 "and try again.") from e
+            self._prune(src.parent)
+        return token
+
+    def restore(self, tokens: list[str]) -> dict:
+        """Bring items back from the trash. Returns {"ids": [...], "errors": [...]}."""
+        ids, errors = [], []
+        for token in tokens:
+            title = "That book"
+            try:
+                if not re.fullmatch(r"(file-)?\d+-\d+", token) or not (self.trash / token / "book.json").is_file():
+                    raise QuireError("That book is no longer in the trash.")
+                b = json.loads((self.trash / token / "book.json").read_text(encoding="utf-8"))
+                title = f"“{b['title']}”"
+                ids.append(self._restore_file(token, b) if b.get("kind") == "file" else self._restore(token, b))
+            except QuireError as e:
+                errors.append(str(e))
+            except (OSError, ValueError, KeyError) as e:
+                errors.append(f"{title} couldn't be restored ({getattr(e, 'strerror', None) or type(e).__name__}). "
+                              "Its files are still in the trash.")
+        return {"ids": ids, "errors": errors}
+
+    def _restore_file(self, token: str, b: dict) -> int:
+        bin_dir, f = self.trash / token, b["files"][0]
+        with self._write:
+            row = self.db.execute("SELECT id FROM books WHERE uuid=?", (b["uuid"],)).fetchone()
+            if row is None:
+                raise QuireError(f"“{b['title']}” isn't in the library any more. Restore the book first.")
+            if self.db.execute("SELECT 1 FROM files WHERE book=? AND format=?", (row[0], f["format"])).fetchone():
+                raise QuireError(f"“{b['title']}” already has another {f['format'].upper()} file.")
+            self.add_format(row[0], bin_dir / f["name"], f["format"], bool(f["drm"]), bool(f["made"]))
+        shutil.rmtree(bin_dir, ignore_errors=True)
+        return row[0]
+
+    def _restore(self, token: str, b: dict) -> int:
+        bin_dir = self.trash / token
+        m = Meta(**{k: b[k] for k in ("title", "authors", "series", "series_index", "publisher", "pubdate", "language",
+                                      "description", "tags", "identifiers")})
+        with self.tx() as db:
+            taken = db.execute("SELECT 1 FROM books WHERE uuid=?", (b["uuid"],)).fetchone()
+            book_id = self._create(m, b["added"], b["status"], b["rating"], (b["title_sort"], b["author_sort"]),
+                                   None if taken else b["uuid"])
+            files, dest, note = bin_dir / "files", self.folder(book_id), bin_dir / "moved-to"
+            if not files.is_dir() and note.is_file():  # an earlier attempt was cut off after the move
+                earlier = self.root / note.read_text(encoding="utf-8")
+                if earlier.is_dir() and earlier != dest and within(self.root, earlier):
+                    files = earlier
+            note.write_text(str(dest.relative_to(self.root)), encoding="utf-8")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if files.is_dir():
+                if dest.is_dir():  # left by something that never finished; keep it rather than overwrite it
+                    os.rename(dest, self.trash / f"stray-{time.time_ns()}")
+                os.rename(files, dest)
+            else:
+                dest.mkdir(exist_ok=True)
+            for f in b["files"]:
+                f["book"] = book_id
+                db.execute("INSERT INTO files(book,format,name,size,sha256,drm,made,added) "
+                           "VALUES(:book,:format,:name,:size,:sha256,:drm,:made,:added)", f)
+            db.execute("UPDATE books SET cover=? WHERE id=?", (int((dest / "cover.jpg").is_file()), book_id))
+            if b["position"]:
+                db.execute("INSERT INTO positions VALUES(?,?,?,?,?)", (book_id, *b["position"]))
+            if k := b.get("kindle"):
+                db.execute("INSERT INTO kindle VALUES(?,?,?,?)", (book_id, k["percent"], k["furthest"], k["read_at"]))
+            db.executemany("UPDATE clippings SET book=? WHERE id=? AND book IS NULL", [(book_id, c) for c in b["clippings"]])
+            db.executemany("INSERT OR IGNORE INTO shelved SELECT id,? FROM categories WHERE id=?", [(book_id, c) for c in b.get("categories", [])])
+            self._write_opf(book_id)
+        shutil.rmtree(bin_dir, ignore_errors=True)
+        return book_id
+
+    def _erase(self, book_id: int) -> None:
+        folder = self.folder(book_id)
+        with self.tx() as db:
+            db.execute("DELETE FROM books WHERE id=?", (book_id,))
+        shutil.rmtree(folder, ignore_errors=True)
+        self._prune(folder.parent)
+
+    def trash_list(self) -> list[dict]:
+        out = []
+        for item in self.trash.iterdir():
+            try:
+                b = json.loads((item / "book.json").read_text(encoding="utf-8"))
+                kind = b["files"][0]["format"].upper() + " file" if b.get("kind") == "file" else ""
+                out.append({"token": item.name, "title": b["title"], "authors": b["authors"], "only": kind,
+                            "deleted": int(item.name.rsplit("-", 1)[1]) // 10 ** 6})
+            except (OSError, ValueError, KeyError, IndexError):
+                continue
+        return sorted(out, key=lambda x: -x["deleted"])
+
+    def trash_size(self) -> dict:
+        size = sum(f.stat().st_size for f in self.trash.rglob("*") if f.is_file())
+        return {"items": sum(1 for _ in self.trash.iterdir()), "size": size}
+
+    def empty_trash(self) -> None:
+        for item in list(self.trash.iterdir()):
+            shutil.rmtree(item, ignore_errors=True)
+
+    # -- care ---------------------------------------------------------------------------
+    def _check(self) -> None:
+        """Refuse a damaged catalogue, and keep a few daily copies of a sound one."""
+        if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("the catalogue failed its check")
+        copies = self.private / "backups"
+        copies.mkdir(exist_ok=True)
+        today = copies / f"library-{datetime.now():%Y-%m-%d}.db"
+        if not today.exists() and self.db.execute("SELECT count(*) FROM books").fetchone()[0]:
+            tmp = copies / "copy.part"
+            tmp.unlink(missing_ok=True)
+            con = sqlite3.connect(tmp)
+            try:
+                self.db.backup(con)
+            finally:
+                con.close()
+            os.replace(tmp, today)
+            for old in sorted(copies.glob("library-*.db"))[:-7]:
+                old.unlink(missing_ok=True)
+
+    def _reconcile(self) -> None:
+        """Repair what a power cut or crash leaves when it falls between moving files and saving the catalogue."""
+        shutil.rmtree(self.incoming, ignore_errors=True)
+        self.incoming.mkdir(exist_ok=True)
+        folders: dict[str, Path] | None = None
+        rows = self.db.execute("SELECT b.id, b.folder, f.format, f.name, f.size, f.sha256 FROM books b LEFT JOIN files f ON f.book=b.id "
+                               "ORDER BY b.id").fetchall()
+        for book_id, group in itertools.groupby(rows, key=lambda r: r["id"]):
+            files = list(group)
+            here = self.root / files[0]["folder"]
+            if not here.is_dir():
+                if folders is None:
+                    folders = {}
+                    for p in self.root.glob("*/* (*)"):
+                        if p.parent != self.private and (n := re.search(r" \((\d+)\)$", p.name)):
+                            folders[n.group(1)] = p
+                    for p in self.trash.glob("*-*/files"):
+                        folders.setdefault(p.parent.name.split("-")[0], p)
+                found = folders.get(str(book_id))
+                if found and not self._holds(found, files):  # someone else's folder that happens to end in a number
+                    found = None
+                if found is None:
+                    if files[0]["format"] is None:
+                        self._erase(book_id)
+                    continue
+                with self.tx() as db:
+                    if within(self.private, found):  # its deletion was never finished
+                        here.parent.mkdir(parents=True, exist_ok=True)
+                        os.rename(found, here)
+                        shutil.rmtree(found.parent, ignore_errors=True)
+                    else:
+                        here = found
+                        db.execute("UPDATE books SET folder=? WHERE id=?", (found.relative_to(self.root).as_posix(), book_id))
+            for f in files:
+                if f["format"] is None:
+                    # Quire stopped before the first file was in place, so there is no book here.
+                    if not any(p.suffix.lstrip(".").lower() in FORMAT_ORDER for p in here.iterdir()):
+                        self._erase(book_id)
+                elif not (here / f["name"]).is_file():
+                    match = [p for p in here.glob(f"*.{f['format']}") if p.stat().st_size == f["size"] and sha256_file(p) == f["sha256"]]
+                    if match:
+                        with self.tx() as db:
+                            db.execute("UPDATE files SET name=? WHERE book=? AND format=?", (match[0].name, book_id, f["format"]))
+
+    def _holds(self, folder: Path, files) -> bool:
+        if within(self.private, folder):
+            return True
+        wanted = {(f["size"], f["sha256"]) for f in files if f["format"]}
+        return any(p.is_file() and any(p.stat().st_size == size and sha256_file(p) == digest for size, digest in wanted)
+                   for p in folder.iterdir())
+
+    # -- reading position ---------------------------------------------------------------
+    def position(self, book_id: int) -> dict | None:
+        r = self.db.execute("SELECT spine,fraction,percent FROM positions WHERE book=?", (book_id,)).fetchone()
+        return dict(r) if r else None
+
+    def set_position(self, book_id: int, spine: int, fraction: float, percent: float) -> None:
+        with self.tx() as db:
+            db.execute("INSERT OR REPLACE INTO positions VALUES(?,?,?,?,?)",
+                       (book_id, max(0, int(spine)), min(1.0, max(0.0, float(fraction))),
+                        min(100.0, max(0.0, float(percent))), now()))
+            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
+                       ("read" if float(percent) >= 100 else "reading", book_id))
+
+    def kindle(self, book_id: int) -> dict | None:
+        """How far this book was read on a Kindle, as of the last time one was connected."""
+        r = self.db.execute("SELECT percent,furthest,read_at FROM kindle WHERE book=?", (book_id,)).fetchone()
+        return dict(r) if r else None
+
+    def set_kindle(self, book_id: int, percent: float | None, furthest: float | None, read_at: str) -> bool:
+        """Save the place a Kindle reports. False when nothing new was read there."""
+        with self.tx() as db:
+            old = self.kindle(book_id)
+            if old and (read_at < old["read_at"] or (percent, furthest, read_at) == (old["percent"], old["furthest"], old["read_at"])):
+                return False  # the same place, or an older one from another Kindle
+            db.execute("INSERT OR REPLACE INTO kindle VALUES(?,?,?,?)", (book_id, percent, furthest, read_at))
+            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
+                       ("read" if (percent or 0) >= FINISHED else "reading", book_id))
+        return True
+
+    # -- highlights ------------------------------------------------------------------------
+    def add_clippings(self, items) -> int:
+        added, books = 0, {}
+        with self.tx() as db:
+            for c in items:
+                if (c.title, c.author) not in books:
+                    books[c.title, c.author] = self.match_book(c.title, [c.author] if c.author else [])[0]
+                values = (c.key, books[c.title, c.author], c.title, c.author, c.kind, c.page, c.location, c.made, c.text, now())
+                added += db.execute("INSERT OR IGNORE INTO clippings(key,book,title,author,kind,page,location,made,text,imported) "
+                                    "VALUES(?,?,?,?,?,?,?,?,?,?)", values).rowcount
+                db.execute("UPDATE clippings SET book=? WHERE key=? AND book IS NULL", (books[c.title, c.author], c.key))
+        return added
+
+    def match_book(self, title: str, authors: list[str]) -> tuple[int | None, bool]:
+        """(book, certain). Without an author, one book of that title is a likely match but not a certain one."""
+        if authors:
+            for name in split_authors(authors[0]) or authors:
+                row = self.db.execute("SELECT id FROM books WHERE match=?", (self._match(title, [name]),)).fetchone()
+                if row:
+                    return row[0], True
+            return None, False
+        rows = self.db.execute("SELECT id FROM books WHERE match LIKE ? ESCAPE '\\'",
+                               (_like(match_key(title)) + "|%",)).fetchall()
+        return (rows[0][0] if len(rows) == 1 else None), False
+
+    def clippings(self, book_id: int | None = None) -> list[dict]:
+        sql = "SELECT * FROM clippings" + (" WHERE book=?" if book_id is not None else "") + " ORDER BY title, id"
+        return [dict(r) for r in self.db.execute(sql, (book_id,) if book_id is not None else ())]
+
+
+def sound_number(n: float | None) -> float | None:
+    return n if n is not None and abs(n) < 1e6 else None
+
+
+def _validate(changes: dict) -> dict:
+    out: dict = {}
+    for k, v in changes.items():
+        if k in ("authors", "tags"):
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise QuireError(f"The list of {k} isn't valid.")
+            items = [" ".join(x.split()) for x in v]
+            seen: set[str] = set()
+            out[k] = [x for x in items if x and not (x.casefold() in seen or seen.add(x.casefold()))]
+        elif k == "identifiers":
+            if not isinstance(v, dict):
+                raise QuireError("The identifiers aren't valid.")
+            out[k] = {str(a).strip().lower(): str(b).strip() for a, b in v.items() if str(a).strip() and str(b).strip()}
+        elif k == "series_index":
+            try:
+                out[k] = None if v in (None, "") else float(v)
+            except (TypeError, ValueError) as e:
+                raise QuireError("The number in the series has to be a number, such as 2 or 2.5.") from e
+            if out[k] is not None and not abs(out[k]) < 1e6:
+                raise QuireError("The number in the series is out of range.")
+        elif k == "rating":
+            if not isinstance(v, int) or not 0 <= v <= 5:
+                raise QuireError("A rating is a whole number from 0 to 5.")
+            out[k] = v
+        elif k == "status":
+            if v not in STATUSES:
+                raise QuireError("That reading status isn't valid.")
+            out[k] = v
+        else:
+            text = str(v or "")
+            out[k] = text.strip() if k == "description" else " ".join(text.split())
+            if k == "title" and not out[k]:
+                raise QuireError("A book needs a title.")
+            if k == "pubdate" and out[k] and not re.fullmatch(r"\d{4}(-\d\d(-\d\d)?)?", out[k]):
+                raise QuireError("Write the date as 2024, 2024-05 or 2024-05-31.")
+    return out
+
+
+# -- search ----------------------------------------------------------------------
+
+def _like(text: str) -> str:
+    return re.sub(r"([\\%_])", r"\\\1", text)
+
+
+def parse_query(query: str) -> tuple[str, list]:
+    """Turn 'austen tag:classics -status:read rating:>=4' into SQL. Values are always bound."""
+    where, args = ["1"], []
+    for m in re.finditer(r'(-?)(?:([A-Za-z]+):)?(>=|<=|>|<|=)?(?:"((?:[^"]|"")*)"|(\S+))', query or ""):
+        neg, field, op, quoted, bare = m.groups()
+        value = quoted.replace('""', '"') if quoted is not None else (bare or "")
+        field = (field or "").lower()
+        exact = op == "=" or quoted is not None
+        if not value and field not in ("tag", "series", "author"):
+            continue
+        clause, params = None, []
+        like = f"%{_like(fold(value))}%"
+        if field in ("author", "tag"):
+            table = {"author": "authors", "tag": "tags"}[field]
+            if not value:
+                clause = f"NOT EXISTS(SELECT 1 FROM {table} x WHERE x.book=b.id)"
+            elif exact:
+                clause, params = f"EXISTS(SELECT 1 FROM {table} x WHERE x.book=b.id AND x.name=? COLLATE NOCASE)", [value]
+            else:
+                clause, params = f"EXISTS(SELECT 1 FROM {table} x WHERE x.book=b.id AND fold(x.name) LIKE ? ESCAPE '\\')", [like]
+        elif field in ("series", "publisher", "language", "title"):
+            if not value or exact:
+                clause, params = f"b.{field}=? COLLATE NOCASE", [value]
+            else:
+                clause, params = f"fold(b.{field}) LIKE ? ESCAPE '\\'", [like]
+        elif field == "category" and value.isdecimal():
+            clause = ("b.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT c.id FROM categories c JOIN t ON c.parent=t.id) "
+                      "SELECT s.book FROM shelved s JOIN t ON s.category=t.id)")
+            params = [int(value[:18])]
+        elif field == "category":
+            clause, params = "EXISTS(SELECT 1 FROM shelved s JOIN categories c ON c.id=s.category WHERE s.book=b.id AND fold(c.name) LIKE ? ESCAPE '\\')", [like]
+        elif field == "format":
+            clause, params = "EXISTS(SELECT 1 FROM files x WHERE x.book=b.id AND x.format=?)", [value.lower()]
+        elif field == "status":
+            clause, params = "b.status=?", ["" if value.lower() in ("unread", "none") else value.lower()]
+        elif field == "rating" and re.fullmatch(r"\d", value):
+            clause, params = f"b.rating{op or '='}?", [int(value)]
+        elif field == "year" and re.fullmatch(r"\d{4}", value):
+            clause, params = f"CAST(substr(b.pubdate,1,4) AS INTEGER){op or '='}? AND b.pubdate<>''", [int(value)]
+        elif field == "is" and value == "locked":
+            clause = "EXISTS(SELECT 1 FROM files x WHERE x.book=b.id AND x.drm=1)"
+        else:
+            text = m.group(0)[len(neg):].strip('"') if field else (op or "") + value
+            clause, params = "b.search LIKE ? ESCAPE '\\'", [f"%{_like(fold(text))}%"]
+        where.append(f"NOT ({clause})" if neg else f"({clause})")
+        args += params
+    return " AND ".join(where), args

@@ -1,0 +1,111 @@
+# Quire
+
+A local ebook library for Windows, in the spirit of calibre: add books, tidy their details, read them,
+convert them, and move them to and from a Kindle.
+
+## Start
+
+Double-click **Start Quire.cmd**. The first run needs [Python 3.11+](https://www.python.org/downloads/) and the
+internet, and sets up its own environment in `%USERPROFILE%\.quire`. Your books go in `%USERPROFILE%\Quire Library`.
+
+Options: `Start Quire.cmd --library D:\Books` keeps the library elsewhere. `--browser` uses your web browser; stop it
+with *Quit Quire* in Settings or by closing the console window. `--no-usb` leaves plugged-in devices alone.
+
+## From your computer to your Kindle in one step
+
+Press **Upload and send** and choose files, or drag them onto the window and drop them on **Add and send**. Quire adds
+them to the library, converts them if the Kindle needs it, and sends them. They go to the Kindle that's plugged in, or
+to your Kindle's email address if you've set one up in Settings. With neither, Quire asks, and sends by itself as soon
+as a Kindle is plugged in.
+
+| Way | How | Sends |
+|---|---|---|
+| USB, older Kindles | Plug in. It shows up as a drive and appears at the left | AZW3, converted on the way |
+| USB, 2024 models and Scribe | Plug in and **unlock**. Uses MTP | AZW3, converted on the way |
+| Email | Set up once in Settings | EPUB or PDF, to about 36 MB or your mail provider's limit, often less |
+| Amazon's page | *Send another way*, then *Open page* | EPUB or PDF, to 200 MB |
+
+A book you only have as MOBI or AZW3 goes over USB as that file, and by email as an EPUB made from it. Amazon's email
+service no longer takes MOBI.
+
+From a Kindle you can copy books into the library.
+Kobo readers, memory cards and plain folders work too.
+
+## Your place, highlights and notes
+
+Whenever a Kindle is plugged in and unlocked, Quire saves your highlights, your notes and your place in each book it
+knows. *Sync now* on the Kindle's page does it on request. This only reads from the Kindle. What has been saved stays,
+even if you later clear it on the Kindle. **Highlights** shows the covers of the books that have any.
+
+It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen.
+
+## Categories
+
+Press the plus beside *Categories* to make one. They can go inside each other, have colours, and take books dragged
+onto them. A book can be in several. Deleting a category never deletes books.
+
+## Missing details
+
+When a book is added, Quire looks for details it lacks, such as a description or cover, on Open Library and Google
+Books. It fills blanks only, and only when title and author match. This sends the title, author and ISBN to those two
+sites. Turn it off in Settings.
+
+## Find free books
+
+*Find free books* searches Project Gutenberg, Standard Ebooks and any OPDS catalogue you add under *Catalogues*, such
+as a library's, a publisher's or your own calibre server. *Get and send* downloads a book, adds it and sends it on.
+
+Each place is a `BookSource` in `quire/sources.py` with a `search` and a `fetch`. Adding one means writing those two
+and listing it in `Finder`. Use sources you have the right to download from.
+
+## Use it from an assistant
+
+Quire has an MCP server, so Claude can search your library, find free books, add them and send them to the Kindle.
+It can't change or delete anything. To add it to Claude Code, run this once with the path of this folder:
+
+```
+claude mcp add quire --scope user -- "%USERPROFILE%\.quire\env\Scripts\python.exe" "C:\path\to\quire-app\quire_mcp.py"
+```
+
+It opens Quire if it's closed. Standard Ebooks asks AI assistants not to download, so its books come only through
+Quire's own window.
+
+## Formats
+
+| | Add | Read here | Convert from |
+|---|---|---|---|
+| EPUB, AZW3, MOBI, AZW, PRC, FB2, DOCX, HTML, TXT, CBZ | yes | yes | yes, to EPUB or AZW3 |
+| PDF | yes | yes | no |
+| KFX | yes | no | no |
+
+## Limits
+
+- Quire doesn't remove DRM. Most books bought from Amazon are locked: they can be stored, but not read or converted.
+- Quire can't write MOBI or KFX files. AZW3 is Amazon's successor to MOBI and opens on every Kindle since 2011.
+- A Kindle shows the contents list of a converted book as one flat list, in reading order.
+- Covers on 2024 Kindles may show as grey in the Kindle's own library, because those models may hide the folder covers go in.
+- Fixed-layout books (many picture books and manga) convert to normal flowing pages.
+- Adding a calibre library brings its details, tags and covers, but not custom columns or a book's second language.
+- The exact place in an AZW3 book is worked out from its length, so it can be a little off.
+- Highlights are matched to books by title and author. A subtitle that only one side has can stop a match.
+
+## Links
+
+The sidebar holds shortcuts to websites. *Edit* changes them. They are kept in `%USERPROFILE%\.quire\links.json`, not
+with the app or the library.
+
+## Where things are
+
+Each book has a folder of ordinary files with a `metadata.opf`, so the library is readable without Quire.
+Deleted books go to `.quire\trash` inside the library until you empty it. The log is `%USERPROFILE%\.quire\quire.log`.
+The mail password is kept in Windows Credential Manager.
+
+## Develop
+
+```
+pip install -e .[dev]
+pytest
+python -m quire --no-open --no-usb --port 8765 --library C:\temp\lib
+```
+
+Tests never touch plugged-in devices or the internet.

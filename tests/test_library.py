@@ -1,0 +1,399 @@
+import sqlite3
+import zipfile
+
+import pytest
+from helpers import epub, png
+
+from quire import clippings, convert, formats
+from quire.epub import Epub, write_metadata
+from quire.library import Library
+from quire.meta import Meta
+from quire.mobi_read import MobiFile
+from quire.service import Service
+from quire.util import QuireError, author_sort, match_key, safe_name, split_authors
+
+
+@pytest.fixture
+def lib(tmp_path):
+    library = Library(tmp_path / "lib")
+    yield library
+    library.close()
+
+
+@pytest.fixture
+def service(lib):
+    s = Service(lib)
+    yield s
+    s.close()
+
+
+def wait(job):
+    import time
+    for _ in range(600):
+        if job.finished:
+            return job.view()
+        time.sleep(0.05)
+    raise AssertionError("job never finished")
+
+
+def test_import_edit_delete_restore(lib, tmp_path):
+    src = epub(tmp_path / "a.epub")
+    assert lib.add_file(src)["result"] == "added"
+    assert lib.add_file(src)["result"] == "duplicate"
+    b = lib.search("unicode")["books"][0]
+    assert (b["title"], b["authors"], b["cover"]) == ("The Test Book", ["Zoë Ünïcode"], True)
+    assert b["title_sort"] == "Test Book, The"
+    b = lib.update(b["id"], {"title": 'What? "Now": A/B', "authors": ["Ann Lee"], "tags": ["x", "X", "y"], "rating": 4})
+    path = lib.file(b["id"], "epub")
+    assert path.is_file() and path.parent.parent.name == "Ann Lee" and b["tags"] == ["x", "y"]
+    assert not (lib.root / "Zoë Ünïcode").exists()
+    lib.set_position(b["id"], 2, 0.5, 40)
+    tokens = lib.delete([b["id"]])["tokens"]
+    assert lib.search()["total"] == 0 and not path.exists()
+    (new,) = lib.restore(tokens)["ids"]
+    got = lib.book(new)
+    assert got["uuid"] == b["uuid"] and got["rating"] == 4 and lib.position(new)["spine"] == 2
+    assert lib.file(new, "epub").read_bytes() == src.read_bytes() and lib.cover_path(new).is_file()
+
+
+@pytest.mark.parametrize("query,hits", [
+    ("", 2), ("test", 1), ("zoe", 1), ('author:"Zoë Ünïcode"', 1), ("tag:classics", 2), ("-tag:classics", 0), ("format:epub", 2),
+    ("status:unread", 2), ("rating:>=1", 0), ("year:<1900", 2), ("%", 0), ("_", 0), ("'; DROP TABLE books;--", 0), ('"', 0), ("tag:", 0),
+    ("nofield:x", 0), ('author:"a""b"', 0)])
+def test_search(lib, tmp_path, query, hits):
+    lib.add_file(epub(tmp_path / "a.epub"))
+    lib.add_file(epub(tmp_path / "b.epub", title="Another", author="Bo Li"))
+    assert lib.search(query)["total"] == hits
+
+
+def test_same_book_new_format_joins(lib, tmp_path, service):
+    src = epub(tmp_path / "a.epub")
+    i = lib.add_file(src)["book"]
+    made = service.produce(i, "azw3")
+    assert lib.add_file(made, "x.azw3") == {"result": "format", "book": i, "title": "The Test Book", "format": "azw3"}
+    lib.remove_format(i, "azw3")
+    with pytest.raises(QuireError):
+        lib.remove_format(i, "epub")
+
+
+def test_edits_reach_the_kindle_file(service, lib, tmp_path):
+    i = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    lib.update(i, {"title": "Renamed", "authors": ["New Name"], "series": "S", "series_index": "2"})
+    path, fmt, _ = service.best_for(i, "kindle")
+    assert fmt == "azw3" and MobiFile(path).metadata().title == "Renamed"
+    path, fmt = service.for_amazon(i)
+    with Epub(path) as b:
+        m = b.metadata()
+    assert (m.title, m.authors, m.series, m.series_index) == ("Renamed", ["New Name"], "S", 2.0)
+
+
+def test_send_and_fetch_jobs(service, lib, tmp_path):
+    kindle = tmp_path / "k"
+    (kindle / "documents").mkdir(parents=True)
+    (kindle / "system" / "thumbnails").mkdir(parents=True)
+    (kindle / "documents" / "Other - Jo Bloggs.txt").write_text("hello")
+    i = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    lib.set_setting("folders", [str(kindle)])
+    service.devices.rescan()
+    (d,) = [d for d in service.devices.list() if d["connection"] == "folder"]
+    view = wait(service.send(d["id"], [i]))
+    assert view["state"] == "done" and view["ok"] == 1, view
+    assert list((kindle / "system" / "thumbnails").glob("thumbnail_*_EBOK_portrait.jpg"))
+    books = service.device_books(d["id"])
+    assert {b["title"]: b["book"] for b in books} == {"The Test Book - Zoë Ünïcode": i, "Other - Jo Bloggs": None}
+    view = wait(service.import_from_device(d["id"], [{"id": b["id"], "name": b["name"]} for b in books]))
+    assert sorted(r["result"] for r in view["results"]) == ["added", "format"]
+    view = wait(service.delete_from_device(d["id"], [{"id": "../a.epub", "name": "x"}]))
+    assert view["failed"] == 1 and (tmp_path / "a.epub").exists()
+
+
+def test_calibre_import(service, lib, tmp_path):
+    root = tmp_path / "Calibre"
+    (root / "A" / "B (1)").mkdir(parents=True)
+    epub(root / "A" / "B (1)" / "B - A.epub")
+    (root / "A" / "B (1)" / "cover.jpg").write_bytes(png("green", (200, 300), "JPEG"))
+    db = sqlite3.connect(root / "metadata.db")
+    db.executescript("""
+      CREATE TABLE books(id,title,sort,author_sort,timestamp,pubdate,series_index,path,uuid,has_cover);
+      INSERT INTO books VALUES(1,'Calibre Title','Calibre Title','B, A','2020-01-02 03:04:05+00:00','1999-05-06',3,'A/B (1)','u-1',1);
+      CREATE TABLE authors(id,name); INSERT INTO authors VALUES(1,'Last| First'); CREATE TABLE books_authors_link(id,book,author); INSERT INTO books_authors_link VALUES(1,1,1);
+      CREATE TABLE tags(id,name); INSERT INTO tags VALUES(1,'T'); CREATE TABLE books_tags_link(id,book,tag); INSERT INTO books_tags_link VALUES(1,1,1);
+      CREATE TABLE series(id,name); INSERT INTO series VALUES(1,'Ser'); CREATE TABLE books_series_link(id,book,series); INSERT INTO books_series_link VALUES(1,1,1);
+      CREATE TABLE publishers(id,name); CREATE TABLE books_publishers_link(id,book,publisher);
+      CREATE TABLE ratings(id,rating); INSERT INTO ratings VALUES(1,8); CREATE TABLE books_ratings_link(id,book,rating); INSERT INTO books_ratings_link VALUES(1,1,1);
+      CREATE TABLE languages(id,lang_code); CREATE TABLE books_languages_link(id,book,lang_code);
+      CREATE TABLE comments(id,book,text); INSERT INTO comments VALUES(1,1,'<p>Hi</p>'); CREATE TABLE identifiers(id,book,type,val);
+      CREATE TABLE data(id,book,format,uncompressed_size,name); INSERT INTO data VALUES(1,1,'EPUB',1,'B - A');""")
+    db.commit()
+    db.close()
+    view = wait(service.import_path(str(root)))
+    assert view["ok"] == 1, view
+    b = lib.book(view["results"][0]["book"])
+    assert (b["title"], b["authors"], b["series"], b["series_index"], b["rating"], b["tags"]) == \
+        ("Calibre Title", ["Last, First"], "Ser", 3.0, 4, ["T"])
+    assert b["added"].startswith("2020-01-02") and b["cover"]
+
+
+def test_metadata_writing_keeps_the_book(tmp_path):
+    src = epub(tmp_path / "a.epub")
+    with Epub(src) as b:
+        m = b.metadata()
+    m.title, m.cover = "New & <Improved>", png("green", (400, 600), "JPEG")
+    write_metadata(src, tmp_path / "b.epub", m)
+    with Epub(tmp_path / "b.epub") as b, Epub(src) as a:
+        assert b.metadata().title == "New & <Improved>" and b.cover_item().type == "image/png"
+        assert [i.href for i in a.spine] == [i.href for i in b.spine]
+        assert a.read(a.spine[0].href) == b.read(b.spine[0].href)
+    assert zipfile.ZipFile(tmp_path / "b.epub").infolist()[0].filename == "mimetype"
+
+
+@pytest.mark.parametrize("name,data,want", [
+    ("a.txt", "Intro line.\n\nChapter 1\n\nHello there\nwrapped line.\n\nChapter 2\n\nBye.".encode("utf-16"), ["Hello there wrapped line.", "Bye."]),
+    ("a.html", b"<title>T</title><h1>One</h1><p>Hi<script>bad()</script><h1>Two</h1><p>Yo <b>bold", ["Hi", "Yo bold"]),
+    ("a.fb2", '<?xml version="1.0"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><book-title>F</book-title>'
+              '<author><first-name>A</first-name><last-name>B</last-name></author></title-info></description><body><section><title><p>C1</p></title>'
+              '<p>Text <emphasis>x</emphasis></p></section></body></FictionBook>'.encode(), ["Text x"]),
+])
+def test_other_formats_become_epub_and_azw3(tmp_path, name, data, want):
+    p = tmp_path / name
+    p.write_bytes(data)
+    fmt = formats.detect(p)
+    m = formats.read(p)
+    convert.convert(p, fmt, tmp_path / "o.epub", "epub", m)
+    convert.convert(p, fmt, tmp_path / "o.azw3", "azw3", m)
+    with Epub(tmp_path / "o.epub") as b:
+        text = " ".join(b.read(i.href).decode() for i in b.spine)
+        assert b.toc()
+    from quire.epub import parse_html
+    from quire.util import text_of
+    flat = " ".join(text_of(parse_html(d)) for _, d in MobiFile(tmp_path / "o.azw3").contents().pages)
+    for w in want:
+        assert w in flat
+    assert "bad()" not in text
+
+
+def test_azw3_back_to_epub(service, lib, tmp_path):
+    i = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    made = service.produce(i, "azw3")
+    convert.convert(made, "azw3", tmp_path / "back.epub", "epub", Meta(title="B", authors=["C"]))
+    with Epub(tmp_path / "back.epub") as b:
+        assert len(b.spine) == 5 and len(b.toc()) >= 5 and any(x.type == "image/jpeg" for x in b.items.values())
+
+
+CLIPS = ("\ufeffA Book (Subtitle) (Last, First)\r\n- Your Highlight on page 21 | Location 317-319 | Added on Friday, 1 May 2020 10:00:00\r\n\r\nTwo\nlines\r\n==========\r\n"
+         "\ufeffA Book (Subtitle) (Last, First)\r\n- Your Note on Location 319 | Added on Friday, 1 May 2020 10:00:00\r\n\r\nmy note\r\n==========\r\n"
+         "Buch\r\n- Ihre Markierung auf Seite 5 | Position 60-61 | Hinzugefügt am Freitag\r\n\r\nText\r\n==========\r\n"
+         "本\r\n- 您在位置 #123-124的标注 | 添加于 2020年\r\n\r\n文字\r\n==========\r\n")
+
+
+def test_clippings(lib):
+    items = clippings.parse(CLIPS.encode("utf-8"))
+    assert [(c.title, c.author, c.kind, c.page, c.location) for c in items] == [
+        ("A Book (Subtitle)", "Last, First", "highlight", "21", "317-319"), ("A Book (Subtitle)", "Last, First", "note", "", "319"),
+        ("Buch", "", "highlight", "5", "60-61"), ("本", "", "highlight", "", "123-124")]
+    assert items[0].text == "Two\nlines"
+    assert lib.add_clippings(items) == 4 and lib.add_clippings(items) == 0
+    assert "> Two\n> lines" in clippings.to_markdown(lib.clippings())
+
+
+@pytest.mark.parametrize("junk", [b"", b"x", b"PK\x03\x04junk", b"%PDF-1.4 junk", b"\0" * 60 + b"BOOKMOBI" + b"\xff" * 200, b"\0" * 60 + b"BOOKMOBI" + b"\0" * 20])
+@pytest.mark.parametrize("ext", ["epub", "mobi", "pdf", "txt"])
+def test_damaged_files_are_refused_politely(lib, tmp_path, junk, ext):
+    p = tmp_path / f"a.{ext}"
+    p.write_bytes(junk)
+    try:
+        lib.add_file(p)
+    except QuireError:
+        pass
+
+
+def test_names():
+    assert safe_name("CON") == "_CON" and safe_name("a/b:c?. ") == "a_b_c_" and safe_name("  ") == "Untitled"
+    assert author_sort("Ludwig van Beethoven") == "van Beethoven, Ludwig" and author_sort("Martin Luther King Jr.") == "King, Martin Luther Jr."
+    assert split_authors("Le Guin, Ursula K.") == ["Ursula K. Le Guin"]
+    assert split_authors("Neil Gaiman & Terry Pratchett; A B") == ["Neil Gaiman", "Terry Pratchett", "A B"]
+    assert split_authors("Neil Gaiman, Terry Pratchett") == ["Neil Gaiman", "Terry Pratchett"]
+
+
+def html_book(path, title, author, extra=""):
+    path.write_text(f"<html><head><title>{title}</title><meta name='author' content='{author}'></head><body><p>{title} {extra}</p></body></html>", encoding="utf-8")
+    return path
+
+
+def test_different_books_are_never_joined(lib, tmp_path):
+    lib.add_file(epub(tmp_path / "a.epub", title="C: The Complete Reference", author="Herbert Schildt"))
+    assert lib.add_file(html_book(tmp_path / "b.html", "C++: The Complete Reference", "Herbert Schildt"))["result"] == "added"
+    i = lib.add_file(epub(tmp_path / "c.epub", title="One Piece", author="E Oda"))["book"]
+    lib.update(i, {"series": "One Piece", "series_index": 1})
+    m = Meta(title="One Piece", authors=["E Oda"], series="One Piece", series_index=2.0)
+    assert lib._same_book(m, "cbz") == (None, i)
+    m.series_index = 1.0
+    assert lib._same_book(m, "cbz") == (i, None) and lib._same_book(m, "epub") == (None, i)
+    for a, b in (("काल", "कील"), ("ガス", "カス"), ("!!!", "???"), ("C", "C#")):
+        assert match_key(a) != match_key(b)
+    assert match_key("Don’t Look: Now") == match_key("don't look_ now")
+
+
+def test_a_namesake_on_the_device_is_not_ours(lib, tmp_path):
+    i = lib.add_file(epub(tmp_path / "a.epub", title="The Complete Stories", author="Flannery O'Connor"))["book"]
+    assert lib.match_book("The Complete Stories", ["Franz Kafka"]) == (None, False)
+    assert lib.match_book("The Complete Stories", ["O'Connor, Flannery"]) == (i, True)
+    assert lib.match_book("The Complete Stories", []) == (i, False)
+
+
+def test_undo_in_awkward_orders(lib, tmp_path):
+    src = epub(tmp_path / "a.epub")
+    i = lib.add_file(src)["book"]
+    j = lib.add_file(epub(tmp_path / "b.epub", title="B"))["book"]
+    with open(lib.file(j, "epub"), "rb"):
+        r = lib.delete([i, j, 999])
+    assert len(r["tokens"]) == 1 and len(r["errors"]) == 2 and lib.search()["total"] == 1
+    assert [t["title"] for t in lib.trash_list()] == ["The Test Book"]
+    uuid = __import__("json").loads((lib.trash / r["tokens"][0] / "book.json").read_text())["uuid"]
+    lib.create(Meta(title="Same", authors=["X"]), [], uid=uuid)
+    back = lib.restore(["1-1", *r["tokens"]])
+    assert len(back["ids"]) == 1 and len(back["errors"]) == 1 and lib.file(back["ids"][0], "epub").is_file()
+    assert lib.restore(r["tokens"])["ids"] == []
+
+
+def test_removed_format_can_return(lib, service, tmp_path):
+    i = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    lib.add_format(i, service.produce(i, "azw3"), "azw3", made=True)
+    token = lib.remove_format(i, "azw3")
+    assert lib.trash_list()[0]["only"] == "AZW3 file"
+    assert lib.restore([token])["ids"] == [i] and lib.file(i, "azw3").is_file()
+
+
+@pytest.mark.parametrize("step", ["delete", "rename", "restore", "create"])
+def test_a_crash_between_disk_and_catalogue_heals(tmp_path, step):
+    """The process dies at COMMIT, after the files have moved."""
+    script = f"""
+import os, sys
+sys.path.insert(0, {str(__import__('pathlib').Path(__file__).parent)!r})
+from helpers import epub
+from quire.library import Library
+from quire.meta import Meta
+lib = Library(sys.argv[1])
+i = lib.add_file(epub(sys.argv[2]))["book"]
+tokens = lib.delete([i])["tokens"] if {step!r} == "restore" else None
+class Dying:
+    def __init__(self, con): self.con = con
+    def __getattr__(self, k): return getattr(self.con, k)
+    def execute(self, sql, *a):
+        if sql == "COMMIT" and {step!r} != "create": os._exit(3)
+        return self.con.execute(sql, *a)
+lib._local.con = Dying(lib.db)
+if {step!r} == "delete": lib.delete([i])
+if {step!r} == "rename": lib.update(i, {{"title": "Other", "authors": ["New Person"]}})
+if {step!r} == "restore": lib.restore(tokens)
+lib._create(Meta(title="Empty", authors=["X"])); os._exit(3)
+"""
+    import subprocess
+    import sys
+    code = subprocess.run([sys.executable, "-c", script, str(tmp_path / "lib"), str(tmp_path / "a.epub")], cwd=__import__("os").getcwd()).returncode
+    assert code == 3
+    lib = Library(tmp_path / "lib")
+    try:
+        if step == "restore":
+            (token,) = [t["token"] for t in lib.trash_list()]
+            lib.add_file(epub(tmp_path / "z.epub", title="Takes the number"))
+            assert len(lib.restore([token])["ids"]) == 1
+        books = [b for b in lib.search()["books"] if b["title"] != "Takes the number"]
+        assert [b["title"] for b in books] == ["The Test Book"]
+        assert lib.file(books[0]["id"], "epub").read_bytes() == (tmp_path / "a.epub").read_bytes()
+        lib.update(books[0]["id"], {"title": "Again"})
+        assert lib.file(books[0]["id"], "epub").is_file()
+    finally:
+        lib.close()
+
+
+def test_highlights_find_their_book_later(lib, tmp_path):
+    items = clippings.parse("The Test Book (Zoë Ünïcode)\n- Your Highlight on page 2 | Added on x\n\nhi\n==========\n".encode())
+    assert lib.add_clippings(items) == 1
+    i = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    assert len(lib.clippings(i)) == 1
+    lib.delete([i])
+    j = lib.add_file(tmp_path / "a.epub")["book"]
+    assert len(lib.clippings(j)) == 1
+
+
+def test_one_bad_clipping_does_not_spoil_the_rest():
+    good = CLIPS.encode()
+    items = clippings.parse(good + b"Bad\r\n- Your Highlight on page 1 | x\r\n\r\ncaf\xe9\r\n==========\r\n")
+    assert [c.key for c in items[:4]] == [c.key for c in clippings.parse(good)] and items[4].text == "café"
+    (c,) = clippings.parse("本 (著者)\n- 23ページ|位置No. 344-345のハイライト |作成日: 2020年\n\n文\n==========\n".encode())
+    assert (c.kind, c.page, c.location) == ("highlight", "23", "344-345")
+
+
+def test_calibre_details(service, lib, tmp_path):
+    test_calibre_import(service, lib, tmp_path)
+    root = tmp_path / "Calibre"
+    b = lib.search()["books"][0]
+    lib.delete([b["id"]])
+    (root / "A" / "B (1)" / "cover.jpg").write_bytes(b"\xff\xd8\xff broken")
+    epub(root / "A" / "B (1)" / "B - A.original_epub", title="Old one")
+    db = sqlite3.connect(root / "metadata.db")
+    db.executescript("INSERT INTO data VALUES(2,1,'ORIGINAL_EPUB',1,'B - A'); INSERT INTO data VALUES(3,1,'RTF',1,'B - A');"
+                     "UPDATE ratings SET rating=5; UPDATE books SET sort='ZZ', author_sort='YY'")
+    db.close()
+    view = wait(service.import_path(str(root)))
+    assert view["ok"] == 1 and "RTF" in view["results"][0]["message"], view
+    b = lib.book(view["results"][0]["book"])
+    assert (b["title_sort"], b["author_sort"], b["rating"], len(b["formats"])) == ("ZZ", "YY", 3, 1)
+    assert lib.file(b["id"], "epub").read_bytes() == (root / "A" / "B (1)" / "B - A.epub").read_bytes()
+    assert wait(service.import_path(str(root)))["results"][0]["result"] == "duplicate"
+
+
+def test_search_ignores_accents_everywhere(lib, tmp_path):
+    i = lib.add_file(epub(tmp_path / "a.epub", title="Don’t Look"))["book"]
+    lib.update(i, {"tags": ["Étude"], "series": "Жук"})
+    for q in ("don't", "author:zoe", "author:ZOË", "tag:étude", "series:жук", "status:Unread", "title:don't"):
+        assert lib.search(q)["total"] == 1, q
+    assert lib.bulk([i, 999, i], {"remove_tags": ["etude"]})["changed"] == 2 and lib.book(i)["tags"] == ["Étude"]
+
+
+def test_amazon_folder_keeps_every_book(service, lib, tmp_path):
+    ids = [lib.add_file(epub(tmp_path / f"{n}.epub", title=f"The Chronicles of the Unwritten Kingdom, Volume {n}"))["book"] for n in range(4)]
+    seen = []
+    view = wait(service.amazon_folder(ids, lambda f: seen.extend(f.iterdir())))
+    assert view["ok"] == 4 and len(seen) == 4
+
+
+def test_damaged_catalogue_is_reported(tmp_path):
+    lib = Library(tmp_path / "lib")
+    lib.add_file(epub(tmp_path / "a.epub"))
+    lib.close()
+    Library(tmp_path / "lib").close()
+    copy = next((tmp_path / "lib" / ".quire" / "backups").glob("*.db"))
+    db = tmp_path / "lib" / ".quire" / "library.db"
+    db.write_bytes(db.read_bytes()[:3000] + b"\xff" * 20000)
+    with pytest.raises(sqlite3.DatabaseError):
+        Library(tmp_path / "lib")
+    db.write_bytes(copy.read_bytes())
+    lib = Library(tmp_path / "lib")
+    assert lib.search()["total"] == 1
+    lib.close()
+
+
+def test_categories(tmp_path):
+    lib = Library(tmp_path / "lib")
+    a, b = (lib.add_file(epub(tmp_path / f"{t}.epub", title=t, chapters=n))["book"] for n, t in ((1, "One"), (2, "Two")))
+    work = lib.save_category(None, " Work ", "purple", None)
+    deep = lib.save_category(None, "Interviews", "nonsense", work)
+    lib.shelve(work, [a])
+    lib.shelve(deep, [a, b, 999])
+    got = lib.categories()
+    assert [(c["name"], c["depth"], c["count"], c["colour"]) for c in got] == [("Work", 0, 2, "purple"), ("Interviews", 1, 2, "blue")]
+    assert lib.search(f"category:{work}")["total"] == 2 and lib.search("category:interv")["total"] == 2 and lib.search("-category:work")["total"] == 1
+    assert lib.search("category:99999999999999999999999")["total"] == 0
+    for bad in ((None, "work", "blue", None), (work, "Work", "blue", deep), (work, "Work", "blue", work), (None, " ", "blue", None), (None, "x", "blue", 77), (None, "x", "blue", "1")):
+        with pytest.raises(QuireError):
+            lib.save_category(*bad)
+    lib.save_category(deep, "Interviews", "green", work)
+    token = lib.delete([a])["tokens"]
+    assert lib.categories()[0]["count"] == 1
+    (a,) = lib.restore(token)["ids"]
+    assert lib.book(a)["categories"] == [work, deep]
+    lib.shelve(deep, [a], into=False)
+    lib.delete_category(work)
+    assert [(c["name"], c["depth"], c["count"]) for c in lib.categories()] == [("Interviews", 0, 1)] and lib.search()["total"] == 2

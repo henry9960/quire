@@ -1,0 +1,658 @@
+"""The things a person does with Quire, built from the library, converters and devices."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import struct
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+from . import clippings, convert, formats, mail, online, sidecar
+from .devices.base import PROFILES, TAG
+from .devices.manager import DeviceManager
+from .images import to_jpeg
+from .jobs import Cancelled, Job, Jobs, each
+from .library import Library
+from .meta import Meta
+from .mobi_read import MobiFile
+from .sources import Finder
+from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_name, sha256_file, within
+
+log = logging.getLogger("quire")
+# What to start from when a book has to be converted, best first.
+SOURCES = ("epub", "azw3", "mobi", "azw", "prc", "fb2", "docx", "html", "txt", "cbz")
+
+
+class Service:
+    def __init__(self, library: Library, *, jobs: Jobs | None = None, devices: DeviceManager | None = None):
+        self.lib, self.jobs = library, jobs or Jobs()
+        self.devices = devices or DeviceManager(lambda: self.lib.setting("folders", []))
+        self.cache = library.private / "cache"
+        self.uploads = library.private / "uploads"
+        for d in (self.cache, self.uploads):
+            d.mkdir(exist_ok=True)
+        shutil.rmtree(self.uploads, ignore_errors=True)
+        self.uploads.mkdir(exist_ok=True)
+        self.finder = Finder(self.cache.parent, self.lib.setting, self.lib.set_setting, mail.Vault)
+        self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
+        self.synced: dict | None = None  # what the latest sync found, for the interface
+        self.devices.watch(lambda device_id: self.sync(device_id, auto=True))
+        for f in self.cache.iterdir():
+            if f.is_file() and time.time() - f.stat().st_mtime > 30 * 86400:
+                f.unlink(missing_ok=True)
+
+    def close(self) -> bool:
+        """False when some work wouldn't stop, in which case the program has to be ended outright."""
+        stopped = self.jobs.shutdown()
+        self.devices.close()
+        if stopped:
+            self.lib.close()
+        return stopped
+
+    # -- adding books ----------------------------------------------------------------
+    def import_files(self, paths: list[Path], names: dict[Path, str] | None = None, discard: Path | None = None) -> Job:
+        names = names or {}
+
+        def work(job: Job):
+            try:
+                each(job, paths, lambda p: names.get(p, p.name), lambda p: self.lib.add_file(p, names.get(p)))
+            finally:
+                self.fill_blanks([r["book"] for r in job.results if r.get("result") == "added"])
+                if discard:
+                    shutil.rmtree(discard, ignore_errors=True)
+        return self.jobs.start("library", "import", "Adding books", len(paths), work, lambda: _discard(discard))
+
+    def add_and_send(self, paths: list[Path], names: dict[Path, str], to: str, discard: Path | None = None) -> Job:
+        """Add files and put the books straight on a device, or in the Kindle's mailbox when `to` is "email"."""
+        try:
+            where, send = self._emailer() if to == "email" else self._sender(to)
+        except QuireError as e:  # unplugged a moment ago: the books are still worth keeping
+            where, reason = "your device", str(e)
+
+            def send(job, book_id):
+                raise QuireError(reason)
+
+        def work(job: Job):
+            books: dict[int, dict] = {}  # two files of one book are sent once
+            try:
+                for p in paths:
+                    name = names.get(p, p.name)
+                    job.step(name)
+                    try:
+                        found = self.lib.add_file(p, names.get(p))
+                        if books.get(found["book"], {}).get("result") != "added":
+                            books[found["book"]] = found
+                        job.tick()
+                    except QuireError as e:
+                        job.finish(name, False, str(e))
+                    except OSError as e:
+                        log.exception("adding %s", name)
+                        job.finish(name, False, f"The file couldn't be copied ({e.strerror or e}).")
+            finally:
+                if discard:
+                    shutil.rmtree(discard, ignore_errors=True)
+            self.fill_blanks([i for i, found in books.items() if found["result"] == "added"])
+            job.done = len(job.results)  # count afresh for the sending
+            job.total, left = job.done + len(books), list(books)
+
+            def one(book_id):
+                found = books[book_id]
+                try:
+                    sent = send(job, book_id)
+                except mail.MaybeSent:
+                    raise
+                except QuireError as e:
+                    raise QuireError(f"It's in your library, but wasn't sent. {e}") from e
+                finally:
+                    left.remove(book_id)
+                if found.get("format") == "pdf" and not sent.get("message"):
+                    sent["message"] = "You already had this book in another format, so that was sent and not the PDF"
+                return {**sent, "result": found["result"], "book": book_id}
+            try:
+                each(job, list(books), self._title, one)
+            except Cancelled:
+                for book_id in left:
+                    job.finish(self._title(book_id), False, "It's in your library, but wasn't sent.")
+                raise
+        return self.jobs.start("mail" if to == "email" else "device", "addsend", f"Adding and sending to {where}", len(paths), work,
+                               lambda: _discard(discard))
+
+    def fill_blanks(self, ids: list[int]) -> Job | None:
+        """Look new books up online and fill in details they came without. Details they have are never changed."""
+        if not ids or not self.lib.setting("lookup", True):
+            return None
+
+        def one(job, book_id):
+            before = self.lib.meta(book_id)
+            found = online.blanks(before)
+            try:
+                cover = online.fetch_cover(found["cover_url"]) if found.get("cover_url") else None
+            except QuireError:
+                cover = None  # the rest is still worth having
+            now = self.lib.meta(book_id, with_cover=False)  # the person may have been editing meanwhile
+            changes = {k: v for k, v in found.items() if k != "cover_url" and not getattr(now, k)}
+            if changes:
+                self.lib.update(book_id, changes)
+            if cover and not self.lib.book(book_id)["cover"]:
+                self.lib.set_cover(book_id, cover)
+            self.filled += bool(changes or cover)
+            if len(ids) > 5:
+                time.sleep(1)  # a whole shelf at once would be rude
+            return {"title": before.title, "filled": sorted(found)}
+        return self._books_job("lookup", "details", "Looking up missing details", ids, one)
+
+    def acquire(self, key: str, agent: bool = False) -> Job:
+        """Download a search result into the library."""
+        source, book = self.finder.result(key, agent)
+
+        def one(job):
+            dest = self.uploads / f"{uuid.uuid4().hex}.{book.format}"
+            try:
+                source.fetch(book, dest, lambda f: job.progress(f * .95))
+                try:
+                    formats.detect(dest)
+                except QuireError as e:  # often a page asking to sign in
+                    raise QuireError(f"{source.name} didn't send a book that Quire can open.") from e
+                added = self.lib.add_file(dest, f"{safe_name(book.title, 80)}.{book.format}")
+            finally:
+                dest.unlink(missing_ok=True)
+            if added["result"] == "added":
+                self.fill_blanks([added["book"]])
+            return added
+        return self.jobs.start("online", "get", f"Getting it from {source.name}", 1, lambda job: each(job, [book], lambda b: b.title, lambda b: one(job)))
+
+    def import_path(self, text: str) -> Job:
+        path = Path(text.strip().strip('"')).expanduser()
+        if not path.is_absolute() or not path.exists():
+            raise QuireError("That file or folder doesn't exist. Paste its full path.")
+        if path.is_file():
+            return self.import_files([path])
+        if path.resolve() == self.lib.root.resolve() or self.lib.root.resolve() in path.resolve().parents:
+            raise QuireError("That folder is Quire's own library.")
+        if (path / "metadata.db").is_file():
+            return self.import_calibre(path)
+        found = []
+        for folder, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d[:1] not in ".$" and Path(folder, d).resolve() != self.lib.root.resolve()]
+            found += [Path(folder, f) for f in sorted(files) if Path(f).suffix.lower().lstrip(".") in BOOK_EXTS
+                      and f != "My Clippings.txt"]
+        if not found:
+            raise QuireError("There are no books in that folder.")
+        return self.import_files(found)
+
+    def import_calibre(self, root: Path) -> Job:
+        """Copy a calibre library, details and covers included. The original is only read."""
+        with tempfile.TemporaryDirectory(prefix="quire-") as tmp:
+            try:
+                for end in ("", "-wal"):  # the second holds recent changes, if calibre is open
+                    if (root / f"metadata.db{end}").is_file():
+                        shutil.copyfile(root / f"metadata.db{end}", Path(tmp) / f"m.db{end}")
+            except OSError as e:
+                raise QuireError("That calibre library can't be read. Close calibre and try again.") from e
+            db = sqlite3.connect(Path(tmp) / "m.db")
+            db.row_factory = sqlite3.Row
+            try:
+                books = [dict(r) for r in db.execute("SELECT id,title,sort,author_sort,timestamp,pubdate,series_index,path,uuid,has_cover FROM books")]
+                many = lambda sql: _group(db.execute(sql))  # noqa: E731
+                authors = many("SELECT l.book, a.name FROM books_authors_link l JOIN authors a ON a.id=l.author ORDER BY l.id")
+                tags = many("SELECT l.book, t.name FROM books_tags_link l JOIN tags t ON t.id=l.tag")
+                series = many("SELECT l.book, s.name FROM books_series_link l JOIN series s ON s.id=l.series")
+                publishers = many("SELECT l.book, p.name FROM books_publishers_link l JOIN publishers p ON p.id=l.publisher")
+                ratings = many("SELECT l.book, r.rating FROM books_ratings_link l JOIN ratings r ON r.id=l.rating")
+                languages = many("SELECT l.book, g.lang_code FROM books_languages_link l JOIN languages g ON g.id=l.lang_code")
+                comments = many("SELECT book, text FROM comments")
+                files = many("SELECT book, format || '|' || name FROM data")
+                ids: dict[int, dict] = {}
+                for r in db.execute("SELECT book,type,val FROM identifiers"):
+                    ids.setdefault(r[0], {})[r[1]] = r[2]
+            except sqlite3.DatabaseError as e:
+                raise QuireError("That calibre library can't be read.") from e
+            finally:
+                db.close()
+
+        def one(b):
+            try:
+                b["uuid"] = str(uuid.UUID(str(b["uuid"])))
+            except ValueError:
+                b["uuid"] = str(uuid.uuid4())
+            if self.lib.db.execute("SELECT 1 FROM books WHERE uuid=?", (b["uuid"],)).fetchone():
+                return {"result": "duplicate"}
+            folder = beside(root, b["path"] or "")
+            if folder is None or not within(root, folder):
+                raise QuireError("This book's folder is outside the calibre library.")
+            have: dict[str, Path] = {}
+            skipped = []
+            for entry in files.get(b["id"], []):
+                label, _, name = entry.partition("|")
+                if label.upper().startswith("ORIGINAL_"):  # calibre's own backup from before a conversion
+                    continue
+                path = beside(folder, f"{name}.{label.lower()}")
+                try:
+                    fmt = formats.detect(path) if path and within(folder, path) and path.is_file() else None
+                except (QuireError, OSError):
+                    fmt = None
+                if fmt is None or fmt in have:
+                    skipped.append(label.upper())
+                else:
+                    have[fmt] = path
+            if not have:
+                raise QuireError("None of this book's files are in a format Quire supports.")
+            digests = {fmt: sha256_file(path) for fmt, path in have.items()}
+            if all(self.lib.with_file(d) for d in digests.values()):
+                return {"result": "duplicate"}
+            cover = folder / "cover.jpg"
+            pub = (b["pubdate"] or "")[:10]
+            m = Meta(title=b["title"], authors=[a.replace("|", ",") for a in authors.get(b["id"], [])],
+                     series=(series.get(b["id"]) or [""])[0], series_index=b["series_index"] if b["id"] in series else None,
+                     publisher=(publishers.get(b["id"]) or [""])[0], pubdate="" if pub.startswith("0101") else pub,
+                     language=language_tag((languages.get(b["id"]) or [""])[0]), description=(comments.get(b["id"]) or [""])[0],
+                     tags=tags.get(b["id"], []), identifiers=ids.get(b["id"], {}),
+                     cover=cover.read_bytes() if cover.is_file() else None)
+            stamp = re.sub(r"^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d).*$", r"\1T\2.000000Z", b["timestamp"] or "")
+            added = stamp if re.match(r"\d{4}-\d\d-\d\dT", stamp) else None
+            staged = []
+            try:
+                for fmt, path in have.items():
+                    staged.append((*self.lib._stage(path, digests[fmt]), fmt, _locked(path, fmt)))
+                book_id = self.lib.create(m, [(tmp, fmt, digest, drm) for tmp, digest, fmt, drm in staged], added=added,
+                                          rating=min(5, int((ratings.get(b["id"]) or [0])[0] + 1) // 2),
+                                          sorts=(b["sort"] or "", b["author_sort"] or ""), uid=b["uuid"])
+            finally:
+                for tmp, *_ in staged:
+                    tmp.unlink(missing_ok=True)
+            return {"result": "added", "book": book_id,
+                    "message": f"Left out: {', '.join(skipped)} (missing, or a kind Quire doesn't handle)" if skipped else ""}
+
+        return self.jobs.start("library", "import", "Copying your calibre library", len(books),
+                               lambda job: each(job, books, lambda b: b["title"], one))
+
+    # -- producing files -----------------------------------------------------------------
+    def source_for(self, book: dict, target: str) -> str | None:
+        """The format to convert from, or None when it can't be done."""
+        have = {f["format"]: f for f in book["formats"]}
+        return next((s for s in SOURCES if s in have and s != target and not have[s]["drm"] and convert.can_convert(s, target)), None)
+
+    def produce(self, book_id: int, target: str, progress=None) -> Path:
+        """An up-to-date file in the target format, made from the library's best source and cached."""
+        book = self.lib.book(book_id)
+        have = {f["format"]: f for f in book["formats"]}
+        if target == "epub" and "epub" in have and not have["epub"]["drm"]:
+            source = "epub"
+        else:
+            source = self.source_for(book, target)
+        if source is None:
+            locked = [f for f in book["formats"] if f["drm"]]
+            if locked and len(locked) == len(book["formats"]):
+                raise QuireError("This book is locked with DRM, so Quire can't convert it.")
+            raise QuireError(f"Quire can't make {target.upper()} from the formats this book has.")
+        path = self.lib.file(book_id, source)
+        digest = self.lib.db.execute("SELECT sha256 FROM files WHERE book=? AND format=?", (book_id, source)).fetchone()[0]
+        key = hashlib.sha256(f"3|{digest}|{book['modified']}|{book['uuid']}|{target}".encode()).hexdigest()[:20]
+        out = self.cache / f"{book_id}-{key}.{target}"
+        if out.is_file():
+            os.utime(out)
+            return out
+        meta = self.lib.meta(book_id)
+        meta.uid = book["uuid"]
+        tmp = self.cache / f"{uuid.uuid4().hex}.{target}"
+        try:
+            convert.convert(path, source, tmp, target, meta, progress)
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        for old in self.cache.glob(f"{book_id}-*.{target}"):
+            if old != out:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        return out
+
+    def current(self, book: dict, fmt: str) -> tuple[Path, str]:
+        """(the library's own file, note). A Kindle file is copied with the details as edited in Quire."""
+        path = self.lib.file(book["id"], fmt)
+        if fmt not in ("azw3", "azw", "mobi", "prc") or any(f["format"] == fmt and f["drm"] for f in book["formats"]):
+            return path, ""
+        out = None
+        try:
+            was, meta = formats.read(path, fmt, path.name), self.lib.meta(book["id"])
+            if was.title == meta.title and was.authors == meta.authors and was.cover == meta.cover:
+                return path, ""
+            seen = path.stat()
+            key = hashlib.sha256(f"d1|{seen.st_mtime_ns}|{seen.st_size}|{book['modified']}".encode()).hexdigest()[:20]
+            out = self.cache / f"{book['id']}-{key}.{fmt}"
+            if not out.is_file():
+                tmp = self.cache / f"{uuid.uuid4().hex}.{fmt}"
+                try:
+                    MobiFile(path).with_details(tmp, meta.title, meta.authors, None if was.cover == meta.cover else meta.cover)
+                    os.replace(tmp, out)
+                finally:
+                    tmp.unlink(missing_ok=True)
+            os.utime(out)
+            return out, ""
+        except (QuireError, struct.error, IndexError):
+            log.info("details could not be written into %s", path.name, exc_info=True)
+            return path, "Sent with the details it came with: your changes couldn't be written into this file"
+
+    def best_for(self, book_id: int, profile: str, progress=None) -> tuple[Path, str, str]:
+        """(file, format, note) to put on a device."""
+        book = self.lib.book(book_id)
+        have = {f["format"]: f for f in book["formats"]}
+        first = PROFILES[profile][0]
+        if first in ("azw3", "epub"):
+            # Prefer a fresh copy that carries the details as edited in Quire.
+            if self.source_for(book, first) == "epub" or (first == "epub" and "epub" in have and not have["epub"]["drm"]):
+                return self.produce(book_id, first, progress), first, ""
+        ready = [f for f in PROFILES[profile] if f in have]
+        plain = [f for f in ready if not have[f]["drm"] and f != "txt"]
+        if plain:
+            path, note = self.current(book, plain[0])
+            return path, plain[0], note
+        if self.source_for(book, first):
+            return self.produce(book_id, first, progress), first, ""
+        if ready:  # locked files still open on the reader they were bought for
+            return self.lib.file(book_id, ready[0]), ready[0], ""
+        raise QuireError("This book has no format this device can open, and Quire can't convert it.")
+
+    def convert_books(self, ids: list[int], target: str) -> Job:
+        if target not in ("epub", "azw3"):
+            raise QuireError("Quire converts to EPUB and AZW3.")
+
+        def one(job, book_id):
+            book = self.lib.book(book_id)
+            if any(f["format"] == target for f in book["formats"]):
+                return {"title": book["title"], "message": f"Already has {target.upper()}", "result": "same"}
+            path = self.produce(book_id, target, job.progress)
+            self.lib.add_format(book_id, path, target, made=True)
+            return {"title": book["title"], "book": book_id}
+        return self._books_job("library", "convert", f"Converting to {target.upper()}", ids, one)
+
+    def _books_job(self, pool, kind, label, ids, one) -> Job:
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            raise QuireError("Select at least one book first.")
+
+        return self.jobs.start(pool, kind, label, len(ids),
+                               lambda job: each(job, ids, self._title, lambda book_id: one(job, book_id)))
+
+    def _title(self, book_id: int) -> str:
+        row = self.lib.db.execute("SELECT title FROM books WHERE id=?", (book_id,)).fetchone()
+        return row[0] if row else f"Book {book_id}"
+
+    def export(self, ids: list[int], folder: str) -> Job:
+        dest = Path(folder.strip().strip('"')).expanduser()
+        if not dest.is_absolute() or not dest.is_dir():
+            raise QuireError("That folder doesn't exist. Paste its full path.")
+
+        def one(job, book_id):
+            book = self.lib.book(book_id)
+            for f in book["formats"]:
+                path = self.produce(book_id, "epub") if f["format"] == "epub" and not f["drm"] else self.current(book, f["format"])[0]
+                part = dest / f".{uuid.uuid4().hex}.part"
+                try:
+                    shutil.copyfile(path, part)
+                    os.replace(part, free_name(dest, f["name"]))
+                finally:
+                    part.unlink(missing_ok=True)
+            return {"title": book["title"]}
+        return self._books_job("library", "export", f"Saving copies to {dest.name or dest}", ids, one)
+
+    # -- devices --------------------------------------------------------------------------
+    def device_name(self, book: dict, fmt: str) -> str:
+        author = safe_name(book["authors"][0] if book["authors"] else "Unknown", 30, "Unknown")
+        return f"{safe_name(book['title'], 60)} - {author} [q{book['uuid'][:8]}].{fmt}"
+
+    def send(self, device_id: str, ids: list[int]) -> Job:
+        name, one = self._sender(device_id)
+        return self._books_job("device", "send", f"Sending to {name}", ids, one)
+
+    def _sender(self, device_id: str):
+        """(device name, function that puts one book on it)."""
+        info = next((d for d in self.devices.list() if d["id"] == device_id), None)
+        if info is None:
+            raise QuireError("That device is no longer connected.")
+
+        def one(job, book_id):
+            """Convert if needed and copy one book."""
+            if not self.devices.connected(device_id):  # don't convert a whole shelf for a Kindle that has gone
+                now = next((d for d in self.devices.list() if d["id"] == device_id), {})
+                raise QuireError(now.get("problem") or f"{info['name']} was disconnected.")
+            book = self.lib.book(book_id)
+            path, fmt, note = self.best_for(book_id, info["profile"], lambda f: job.progress(f * 0.5))
+            name = self.device_name(book, fmt)
+            self.devices.call(device_id, lambda d: d.send(path, name, lambda f: job.progress(0.5 + f * 0.5)), transfer=True)
+            if info["profile"] == "kindle" and fmt in ("azw3", "mobi", "azw", "prc"):
+                self._send_cover(device_id, book, path)
+            if any(f["format"] == fmt and f["drm"] for f in book["formats"]):
+                note = ("Locked with DRM. Kindle books in this format need more than the file, so if it doesn't open, "
+                        "download it again from Amazon" if fmt == "kfx" else "Locked with DRM: opens only on the account that bought it")
+            return {"title": book["title"], "message": note}
+        return info["name"], one
+
+    def _send_cover(self, device_id: str, book: dict, path: Path) -> None:
+        """The Kindle looks for a cover named after the id inside the file."""
+        cover = self.lib.cover_path(book["id"])
+        try:
+            exth = MobiFile(path).main
+            ident, kind = (exth.text(113) or [""])[0], (exth.text(501) or ["EBOK"])[0]
+            data = to_jpeg(cover.read_bytes(), (330, 470), 80) if book["cover"] and cover.is_file() else None
+            if data and re.fullmatch(r"[\w-]{8,64}", ident) and re.fullmatch(r"[A-Z]{4}", kind):
+                self.devices.call(device_id, lambda d: d.thumbnail(f"thumbnail_{ident}_{kind}_portrait.jpg", data), transfer=True)
+        except (QuireError, OSError):
+            log.info("no cover was sent for book %s", book["id"])
+
+    def device_books(self, device_id: str) -> list[dict]:
+        files = self.devices.call(device_id, lambda d: d.list_books())
+        sure = self._match(files)
+        out = []
+        for f in files:
+            maybe = sure.get(f.id)
+            out.append({"id": f.id, "name": f.name, "title": f.title, "path": f.path, "size": f.size, "format": f.format,
+                        "modified": f.modified, "book": f.book or maybe, "sure": bool(f.book) or not maybe, "sent": bool(f.tag)})
+        out.sort(key=lambda f: match_key(f["title"]))
+        return out
+
+    def _match(self, files: list) -> dict[str, int]:
+        """Fill in .book where it is certain which library book a file is. Returns {file id: book} for likely ones."""
+        tags, ids, likely = {}, set(), {}
+        for book_id, uid in self.lib.db.execute("SELECT id, uuid FROM books"):
+            tags[uid[:8]] = book_id
+            ids.add(book_id)
+        came = self.lib.setting("fetched", {})  # Amazon's own files often have names that say nothing
+        for f in files:
+            book, sure = came.get(f"{f.size}|{f.name}"), True
+            if f.tag in tags:
+                book = tags[f.tag]
+            elif book not in ids:  # also a book sent from another library
+                guess = formats.guess_from_name(TAG.sub("", Path(f.name).stem), title_first=True)
+                book, sure = self.lib.match_book(guess.title, guess.authors)
+            if book and sure:
+                f.book = book
+            elif book:
+                likely[f.id] = book
+        return likely
+
+    def import_from_device(self, device_id: str, files: list[dict]) -> Job:
+        if not files:
+            raise QuireError("Select at least one book first.")
+
+        def work(job):
+            with tempfile.TemporaryDirectory(prefix="quire-") as tmp:
+                def one(f):
+                    dest = Path(tmp) / f"{uuid.uuid4().hex}{Path(f['name']).suffix.lower()}"
+                    self.devices.call(device_id, lambda d: d.fetch(f["id"], dest, lambda x: job.progress(x * 0.9), f["name"]), transfer=True)
+                    size = dest.stat().st_size
+                    try:
+                        result = self.lib.add_file(dest, f["name"], title_first=True)
+                        came = {**self.lib.setting("fetched", {}), f"{size}|{f['name']}": result["book"]}
+                        self.lib.set_setting("fetched", dict(list(came.items())[-5000:]))
+                    finally:
+                        dest.unlink(missing_ok=True)
+                    if self._is_locked(result["book"]):
+                        result["message"] = "Copied, but locked with DRM: it can't be read or converted here"
+                    return result
+                each(job, files, lambda f: f["name"], one)
+        return self.jobs.start("device", "fetch", "Copying from device", len(files), work)
+
+    def _is_locked(self, book_id: int) -> bool:
+        formats_ = self.lib.book(book_id)["formats"]
+        return bool(formats_) and all(f["drm"] for f in formats_)
+
+    def delete_from_device(self, device_id: str, files: list[dict]) -> Job:
+        if not files:
+            raise QuireError("Select at least one book first.")
+        return self.jobs.start("device", "remove", "Removing from device", len(files), lambda job: each(
+            job, files, lambda f: f["name"], lambda f: self.devices.call(device_id, lambda d: d.delete(f["id"], f["name"]), transfer=True)))
+
+    def sync(self, device_id: str, auto: bool = False) -> Job:
+        """Save the Kindle's highlights, notes and reading progress. Nothing on the Kindle is changed."""
+        def attempt(job):
+            job.done = 0
+            data = self.devices.call(device_id, lambda d: d.clippings(), transfer=True)
+            new = self.lib.add_clippings(clippings.parse(data)) if data else 0
+            files = [f for f in self.devices.call(device_id, self._matched, transfer=True) if f.book]
+            job.total, moved = len(files) + 1, []
+            job.tick()
+            for f in files:
+                job.step(f.title)
+                try:
+                    if self._save_place(f.book, *self.devices.call(device_id, lambda d: d.reading(f), transfer=True)):
+                        moved.append(f.book)
+                finally:
+                    job.tick()
+            self.synced = {"id": job.id, "device": device_id, "at": time.time(), "highlights": new, "books": len(moved)}
+            job.results = [{"title": "", "ok": True, "message": "", "highlights": new, "books": len(moved)}]
+
+        def work(job):
+            for left in (2, 1, 0) if auto else (0,):
+                try:
+                    return attempt(job)
+                except QuireError as e:
+                    if not left or not self.devices.connected(device_id):
+                        if auto:
+                            log.info("a Kindle wasn't synced: %s", e)
+                        raise
+                    time.sleep(1)  # just plugged in, and still waking up
+        return self.jobs.start("device", "sync", "Syncing with your Kindle", 1, work)
+
+    def _matched(self, device) -> list:
+        """The device's books that are certainly in the library, with .book filled in."""
+        files = device.list_books()
+        self._match(files)
+        return files
+
+    def _save_place(self, book_id: int, sidecars: list[bytes], head: bytes) -> bool:
+        places = [p for p in map(sidecar.place, sidecars) if p]
+        if not places:
+            return False
+        here = max(places, key=lambda p: p.read_at)
+        length = sidecar.text_length(head)
+        percent = lambda offset: round(min(100.0, 100 * offset / length), 2) if length else None  # noqa: E731
+        return self.lib.set_kindle(book_id, percent(here.last), percent(here.furthest), here.read_at)
+
+    def add_clippings(self, data: bytes) -> dict:
+        items = clippings.parse(data)
+        if not items:
+            raise QuireError("Quire found no highlights in that file.")
+        return {"found": len(items), "added": self.lib.add_clippings(items)}
+
+    # -- Send to Kindle ------------------------------------------------------------------------
+    def for_amazon(self, book_id: int, progress=None) -> tuple[Path, str]:
+        """Amazon's service takes EPUB and PDF, and rejects AZW3 and MOBI."""
+        book = self.lib.book(book_id)
+        have = {f["format"]: f for f in book["formats"]}
+        if ("epub" in have and not have["epub"]["drm"]) or ("pdf" not in have and self.source_for(book, "epub")):
+            return self.produce(book_id, "epub", progress), "epub"
+        if "pdf" in have and not have["pdf"]["drm"]:
+            return self.lib.file(book_id, "pdf"), "pdf"
+        raise QuireError("Send to Kindle needs an unlocked EPUB or PDF, and this book has neither.")
+
+    def email(self, ids: list[int]) -> Job:
+        address, one = self._emailer()
+        return self._books_job("mail", "email", f"Emailing to {address}", ids, one)
+
+    def _emailer(self):
+        """(Kindle address, function that emails one book to it)."""
+        settings, password = self.lib.setting("mail"), mail.load_password()
+        if not settings or not password:
+            raise QuireError("Set up Send to Kindle in Settings first.")
+
+        def one(job, book_id):
+            path, fmt = self.for_amazon(book_id, job.progress)
+            title = self._title(book_id)
+            mail.send(settings, password, path, title, fmt)
+            return {"title": title}
+        return settings["kindle"], one
+
+    def amazon_folder(self, ids: list[int], show) -> Job:
+        """Copies named for people, ready to drop on Amazon's Send to Kindle page. show(folder) opens it."""
+        folder = self.lib.private / "send-to-kindle"
+        made = []
+
+        def one(job, book_id):
+            if not made:
+                shutil.rmtree(folder, ignore_errors=True)
+                folder.mkdir(exist_ok=True)
+            book = self.lib.book(book_id)
+            path, fmt = self.for_amazon(book_id, job.progress)
+            shutil.copyfile(path, free_name(folder, self.lib._file_name(book["title"], book["authors"], fmt)))
+            made.append(book_id)
+            return {"title": book["title"]}
+        ids = list(dict.fromkeys(ids))
+
+        def work(job):
+            each(job, ids, self._title, lambda i: one(job, i))
+            if made:
+                show(folder)
+        if not ids:
+            raise QuireError("Select at least one book first.")
+        return self.jobs.start("mail", "amazon", "Preparing files for Amazon", len(ids), work)
+
+    # -- reading -----------------------------------------------------------------------------
+    def readable(self, book_id: int) -> tuple[Path, str]:
+        """(path, 'epub' or 'pdf') to show in the built-in reader."""
+        book = self.lib.book(book_id)
+        have = {f["format"]: f for f in book["formats"]}
+        if "epub" in have and not have["epub"]["drm"]:
+            return self.lib.file(book_id, "epub"), "epub"
+        if self.source_for(book, "epub") and "pdf" not in have:
+            return self.produce(book_id, "epub"), "epub"
+        if "pdf" in have and not have["pdf"]["drm"]:
+            return self.lib.file(book_id, "pdf"), "pdf"
+        if have and all(f["drm"] for f in have.values()):
+            raise QuireError("This book is locked with DRM, so it opens only in the app or on the device it was bought for.")
+        raise QuireError("Quire can't display this format.")
+
+
+def _discard(folder: Path | None) -> None:
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def free_name(folder: Path, name: str) -> Path:
+    target, n = folder / name, 2
+    while target.exists():
+        target = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    return target
+
+
+def _group(rows) -> dict:
+    out: dict = {}
+    for book, value in rows:
+        out.setdefault(book, []).append(value)
+    return out
+
+
+def _locked(path: Path, fmt: str) -> bool:
+    try:
+        return formats.read(path, fmt).drm
+    except QuireError:
+        return False
+

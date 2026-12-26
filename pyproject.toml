@@ -1,0 +1,22 @@
+[project]
+name = "quire"
+version = "0.1.0"
+description = "A local ebook library with Kindle transfer"
+requires-python = ">=3.11"
+dependencies = ["flask>=3", "waitress>=3", "lxml>=5", "pillow>=10", "pypdfium2>=4.30",
+  "pywebview>=5; sys_platform == 'win32'", "comtypes>=1.4.5; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mobi>=0.4"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["quire", "quire.devices"]
+package-data = { quire = ["static/**/*"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
