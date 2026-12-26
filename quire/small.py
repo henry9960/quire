@@ -123,7 +123,7 @@ class SmallBooks:
 
     def _deliver(self, s: Small, device_id: str, call, progress) -> bool:
         path, state = self.folder / f"{s.id}.azw3", "gone"
-        if s.state == "waiting" and path.is_file():
+        if s.state == "waiting" and path.is_file() and s.idea in self.service.ideas.all:  # not one from an idea that was taken out
             if len(self._rows("title=?", s.title)) == 1:
                 # The first of its name in this library. Highlights already filed under it answered some earlier library's book.
                 old = clippings.parse(call(device_id, lambda d: d.clippings(), transfer=True) or b"")

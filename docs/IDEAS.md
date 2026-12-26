@@ -10,8 +10,9 @@ before anything is built on it.
 On 26 Dec 2026 everything here was built except 7 and 21, tried, and then cut down to what was wanted. The text below is as it was
 written before building.
 
-- **Part of Quire:** 2, 3, 6, 9, 10, PDFs that reflow, Jackets and Teach it once.
-- **Switches in Design options, not decided yet:** 1 and Sealed notes.
+- **Part of Quire:** 2, 6, 9, 10, PDFs that reflow, Jackets and Teach it once.
+- **A switch in Design options, on from the start:** 1.
+- **Listed there but not ready:** Sealed notes.
 - **Taken out again:** the rest. Their code is in the git history, up to commit `56f4380`.
 
 Ten looks were added later the same day, from a picture of a file app: Midnight, Frosted panels, Every folder in glass, Zipped when
@@ -26,8 +27,7 @@ something or ask something while reading, and Quire acts on it at the next plug-
    mostly skips books you add yourself, and fan-made ones can spoil. It quotes the book, so no AI. *M in Quire, L on the Kindle. Unproven on the Kindle.*
 2. **Books with edges.** Each cover shows its page block, as thick as the book is long, with a ribbon at your place and a small flag for each
    highlight. Plug in the Kindle and the ribbons move. *M to L.*
-3. **Blind tasting.** Can't decide what's next? Quire sends the openings of five unread books with titles and covers hidden. Highlight the
-   one you want to carry on with. The next plug-in reveals it and sends the whole book. *M. Unproven.*
+3. *Taken out.*
 4. **A second copy that proves itself.** Choose a USB stick or cloud folder once. Quire says "Safe in 2 places. Checked Sunday: every book opens,
    every note is there". Today the books and their backups are all on one disk. *M.*
 5. **Ask in the margin.** Highlight a line and add the note "? who is this". At the next plug-in the answers arrive on the Kindle, using

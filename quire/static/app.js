@@ -117,7 +117,6 @@ function drawSections() {
     item('Highlights', f.clippings, S.view === 'highlights', () => go('highlights'), 'mark'),
     item('Find books', undefined, S.view === 'find', () => go('find'), 'search'),
     ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
-    h('button', { class: 'nav soon', disabled: true, title: 'Write your own stories with Quire. Coming soon.' }, icon('spark'), h('span', {}, 'Generate'), h('span', { class: 'pill' }, 'Soon')),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
       f.categories.filter(c => c.parent === null).map(branch), looseTags()),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'link', onclick: linksDialog }, S.links.length ? 'Edit' : 'Add')),

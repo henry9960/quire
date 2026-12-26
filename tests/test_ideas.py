@@ -181,16 +181,20 @@ def test_the_list_of_options_is_up_to_date():
 def test_what_is_in_design_options(tmp_path):
     """The looks, and what the person hasn't decided on. The rest is simply part of Quire, whatever an older version saved."""
     lib = Library(tmp_path / "lib")
-    lib.set_setting("switches", {"edges": False, "stops": False, "copies": True, "frost": True})
+    lib.set_setting("switches", {"edges": False, "stops": False, "copies": True, "frost": False, "sealed": True})
     s = Service(lib, devices=DeviceManager(lambda: [], mtp=False, drives=False))
     try:
         view = s.ideas.view()
-        assert {r["key"] for r in view["switches"] if r["group"] != "Looks"} == {"sealed", "whois"}
-        assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "tasting", "teach", "wayback"}
-        assert all(s.ideas.on(b["key"]) for b in view["built"]) and s.ideas.on("frost")
+        assert {r["key"] for r in view["switches"] if r["group"] == "While you read"} == {"whois"}
+        later = [r for r in view["switches"] if not r["ready"]]
+        assert {r["key"] for r in later} == {"sealed", "generate"} and not any(r["on"] for r in later)
+        assert {r["key"] for r in view["switches"] if not r["on"]} == {"sealed", "generate", "glass", "frost"}  # frost was turned off
+        assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "teach", "wayback"}
+        assert all(s.ideas.on(b["key"]) for b in view["built"]) and s.ideas.on("whois") and not s.ideas.on("frost")
         assert not s.ideas.on("sealed") and not s.ideas.on("copies")
-        with pytest.raises(QuireError):
-            s.ideas.turn("edges", False)
+        for key in ("edges", "sealed", "generate"):
+            with pytest.raises(QuireError):
+                s.ideas.turn(key, True)
     finally:
         s.close()
 
@@ -342,6 +346,12 @@ def test_a_small_book_leaves_the_kindle_it_is_on(bench):
     bench.s.devices.rescan()
     bench.done()
     assert not bench.files() and small.get(made.id).state == "gone"
+
+
+def test_a_small_book_from_an_idea_that_was_taken_out(bench):
+    bench.s.small.make("removed", "a", "Left over", [("", "<p>Hello.</p>")])
+    bench.sync()
+    assert not bench.files() and not bench.s.small.waiting()
 
 
 def test_small_books_with_nearly_the_same_name(bench):

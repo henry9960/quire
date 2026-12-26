@@ -62,7 +62,7 @@ class Bench:
         (self.kindle / "system" / "thumbnails").mkdir(parents=True)
         self.lib.set_setting("folders", [str(self.kindle)])
         for i in self.s.ideas.all.values():  # even what is always on, so that each can be tried by itself
-            i.switch = True
+            i.switch = i.ready = True
         self.lib.set_setting("switches", {i.key: i.key in on for i in self.s.ideas.all.values()})
         self.s.devices.rescan()
         self.device = self.s.devices.list()[0]["id"]

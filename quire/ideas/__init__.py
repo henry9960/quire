@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from ..util import QuireError
 
 log = logging.getLogger("quire")
-GROUPS = ("Looks", "While you read")
+GROUPS = ("Looks", "While you read", "Not ready yet")
 
 
 @dataclass
@@ -38,10 +38,11 @@ class Idea:
     key = ""
     label = ""           # sentence case, a few words
     what = ""            # one sentence: what it does
-    switch = False       # in Design options, for the person to turn on and off. The four below are only for these
+    switch = False       # in Design options, for the person to turn on and off. The five below are only for these
     off = ""             # "Off: ..." says what happens instead
     group = GROUPS[1]
     default = False
+    ready = True         # False keeps it in Design options without letting anyone turn it on. It stays off whatever was saved
     unproven = ""        # what hasn't been seen working on a real Kindle yet, if anything
     schema = ""          # CREATE TABLE IF NOT EXISTS statements, separated by semicolons
     studies = False      # wants study() called with every book's text
@@ -106,11 +107,13 @@ class Ideas:
 
     def active(self) -> list[Idea]:
         chosen = self.lib.setting("switches") or {}
-        return [i for i in self.all.values() if not i.switch or chosen.get(i.key, i.default)]
+        return [i for i in self.all.values() if not i.switch or i.ready and chosen.get(i.key, i.default)]
 
     def turn(self, key: str, on: bool) -> None:
         if key not in self.all or not self.all[key].switch:
             raise QuireError("That option doesn't exist.")
+        if not self.all[key].ready:
+            raise QuireError(f"\u201c{self.all[key].label}\u201d isn't ready yet.")
         with self.lib.tx():  # both or neither
             self.lib.set_setting("switches", {**(self.lib.setting("switches") or {}), key: on})
             self.all[key].turned(on)
@@ -120,7 +123,8 @@ class Ideas:
     def view(self) -> dict:
         chosen = self.lib.setting("switches") or {}
         rows = [{"key": i.key, "label": i.label, "what": i.what, "off": i.off, "group": i.group, "unproven": i.unproven,
-                 "on": chosen.get(i.key, i.default)} for i in self.all.values() if i.switch]
+                 "ready": i.ready,
+                 "on": i.ready and chosen.get(i.key, i.default)} for i in self.all.values() if i.switch]
         rows.sort(key=lambda r: GROUPS.index(r["group"]))
         built = [{"key": i.key, "label": i.label, "what": i.what} for i in self.all.values() if not i.switch]
         return {"switches": rows, "built": built, "groups": GROUPS, "modules": self.modules}

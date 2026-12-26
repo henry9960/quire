@@ -1,8 +1,0 @@
-.tasting-how { max-width: 62ch; margin-bottom: 8px; }
-.empty .tasting-how { margin-top: 14px; }
-.tasting-head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; margin-top: 26px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.page .tasting-head h3 { margin: 0; }
-.tasting-one { display: grid; grid-template-columns: 26px minmax(0, 72ch); gap: 12px; padding: 12px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.tasting-one p { color: var(--text-2); margin-top: 2px; }
-.tasting-one.chosen { background: var(--sel); }
-.tasting-letter { font-size: 18px; line-height: 1.2; }

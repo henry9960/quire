@@ -24,6 +24,10 @@ def text() -> str:
                   if isinstance(c, type) and issubclass(c, ideas.Idea) and c.key and c.__module__ == module.__name__]
     out = [HEAD]
     for group in ideas.GROUPS:
+        if group == ideas.GROUPS[-1]:
+            out.append(f"\n## {group}\n\nThese are listed in the panel, but can't be turned on.\n\n| | |\n|---|---|\n")
+            out += [f"| **{i.label}** | {i.what} |\n" for i in found if i.switch and i.group == group]
+            continue
         out.append(f"\n## {group}\n\n| | Starts | On | Off |\n|---|---|---|---|\n")
         for i in (i for i in found if i.switch and i.group == group):
             off = i.off.removeprefix("Off: ")

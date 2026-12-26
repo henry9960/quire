@@ -66,7 +66,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 #settings svg { transition: transform .45s var(--spring); } #settings:hover svg { transform: rotate(90deg); }
 #sections { flex: 1; overflow: hidden auto; min-height: 60px; padding-bottom: 10px; }
 .nav { display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 9px; border: 0; background: none; border-radius: 6px; padding: 5px 8px; font-size: 13.500px; text-align: left; color: var(--text-2); text-decoration: none; transition: background-color .15s, color .15s; }
-.nav.soon, .nav.soon:hover { opacity: 1; color: var(--muted); background: none; } .pill { flex: none !important; font-size: 10.500px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: linear-gradient(100deg, #3b3357, #27405f); color: #cfc4ff; }
 .nav svg { color: var(--muted); }
 .nav span:not(.n) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav:hover { background: var(--lit); color: var(--text); }
@@ -373,5 +372,6 @@ body:has(#reader:not([hidden])) .toast:has(ul) { display: none; }
 .opt input { position: absolute; opacity: 0; pointer-events: none; }
 .opt i { width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); position: relative; } .opt i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #cfcfcf; }
 .opt input:checked + i { background: var(--fill); } .opt input:checked + i::after { left: 14px; background: #fff; } .opt input:focus-visible + i { outline: 2px solid var(--link); outline-offset: 2px; }
+.opt.later, .opt.later:hover { background: none; } .opt.later label { cursor: default; } .opt.later :is(b, i) { opacity: .5; }
 .opt > .link { margin: -4px 10px 8px; font-size: 12.500px; }
 .extras summary { cursor: pointer; color: var(--link); padding: 5px 2px; } .extras[open] { display: grid; gap: 8px; } .extras > button { width: 100%; margin-top: 8px; }

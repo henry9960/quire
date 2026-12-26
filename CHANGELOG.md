@@ -9,16 +9,16 @@
 - Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.
 - Smaller buttons, and menus in Quire's own style.
 - Ten looks in *Design options*, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
-- *Generate*, for stories of your own, has a place in the sidebar. It doesn't do anything yet.
 
 ### PDFs
 - *PDFs that reflow* handles scanned books. It parts words that were read as one and corrects common scanning slips.
 
 ### Design options
-- Eight extras are now simply part of Quire: *Books with edges*, *Jackets*, *Good places to stop*, *The way back in*, *Blind tasting*,
+- Seven extras are now simply part of Quire: *Books with edges*, *Jackets*, *Good places to stop*, *The way back in*,
   *PDFs that reflow*, *New Kindle, same page* and *Teach it once*. What can be adjusted is in Settings, under *Extras*.
-- The panel keeps the looks, *Sealed notes* and *Who's this again?* See [docs/OPTIONS.md](docs/OPTIONS.md).
-- Nineteen that weren't wanted were removed.
+- The panel keeps the looks and *Who's this again?* They all start on, except *Every folder in glass*. See [docs/OPTIONS.md](docs/OPTIONS.md).
+- *Sealed notes* and *Generate* are listed as not ready yet, and can't be turned on.
+- Twenty that weren't wanted were removed.
 
 ### Adding books
 - Paste links to essays and articles, and each becomes a book.

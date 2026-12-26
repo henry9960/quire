@@ -1,15 +1,12 @@
-"""The ideas that write for the Kindle: blind tasting, good places to stop, the fitting and favourite scenes."""
+"""The ideas that write for the Kindle: good places to stop, the fitting and favourite scenes."""
 import re
 import time
-from types import SimpleNamespace
 
 import pypdfium2
 import pytest
 from bench import Bench, story
 from helpers import epub
 
-from quire.ideas import _openings
-from quire.ideas.tasting import Tasting
 from quire.mobi_read import MobiFile
 
 LINE = "The tide went out past the third marker and the boats lay down on the mud, one by one, as if somebody had told them to rest."  # 25 words
@@ -25,110 +22,6 @@ def bench(tmp_path):
     b = Bench(tmp_path)
     yield b
     b.close()
-
-
-def shelf(bench, n=5, **more):
-    names = ["Saltmarsh", "The Glass Orchard", "Winter Post", "Ninepence", "A Coat for Ivo"][:n]
-    ids = []
-    for k, name in enumerate(names):
-        ids.append(bench.add(story(bench.tmp / f"{k}.epub", [
-            ("Title Page", [name, f"by Writer {k}"]),
-            ("Copyright", [f"Copyright \u00a9 2019 Writer {k}. All rights reserved.", "ISBN 978-0-00-000000-0"]),
-            ("Dedication", ["For my mother"]),
-            ("1. Low water", ["“Say nothing, and they will say it for you.”", "\u2014 Old Proverb of Town " + str(k), f"“Wake up,” said voice{k}."] +
-                prose(1500, f"Book{k}")),
-            ("2. High water", prose(900, f"Later{k}"))], title=name, author=f"Writer {k}")))
-    return ids
-
-
-# -- blind tasting -----------------------------------------------------------------------------
-def test_tasting(bench):
-    bench.s.ideas.turn("tasting", True)
-    ids, web = shelf(bench), bench.client()
-    web.post("/api/ideas/tasting", json={"ids": ids[:2]}, expect=400)
-    web.post("/api/ideas/tasting", json={}, expect=202)
-    bench.done()
-    view = web.get("/api/ideas/tasting")["tastings"][0]
-    assert [o["name"] for o in view["openings"]] == list("ABCDE") and view["state"] == "waiting" and not view["told"]
-    assert "Saltmarsh" not in str(view) and "Writer" not in str(view)
-    sent = web.post("/api/ideas/tasting/send", json={}, expect=202)
-    assert sent["job"]
-    bench.done()
-    (name, path), = bench.files().items()
-    shown = bench.shown(path)
-    raw = path.read_bytes()
-    assert name == "Blind tasting - Quire.azw3" and b"Writer" not in raw and b"Saltmarsh" not in raw
-    for hidden in ("Copyright", "ISBN", "For my mother", "Proverb", "Low water", "Later", "Glass"):
-        assert hidden not in shown
-    assert shown.count("said voice") == 5 and shown.count("Highlight this line to carry on with") == 5
-    n = len(re.findall(r"\w+", re.sub("<[^>]+>", " ", shown)))
-    assert 5 * 700 < n < 5 * 1100
-    # A sentence liked in another opening doesn't outweigh the line, and of two lines the last one counts.
-    told = {o["name"]: o for t in bench.s.ideas.all["tasting"]._all() for o in t["openings"]}
-    bench.mark("Blind tasting", "Quire", "Highlight this line to carry on with A.")
-    bench.mark("Blind tasting", "Quire", "Highlight this line to carry on with C.")
-    inside = re.search(r"Book\d 3\. The tide went out", bench.shown(path)[shown.index("carry on with C"):]).group()
-    bench.mark("Blind tasting", "Quire", inside, note="lovely")
-    said = bench.sync()["said"]
-    bench.done()
-    assert said == [f"C was {told['C']['title']} by {told['C']['authors'][0]}. The whole book is on its way to your Kindle."]
-    assert [n for n in bench.files() if "Quire" in n] == [] and bench.file_of(told["C"]["book"])
-    view = web.get("/api/ideas/tasting")["tastings"][0]
-    assert view["picked"] == "C" and view["openings"][2]["title"] == told["C"]["title"] and view["state"] == "gone"
-    # Another one has another name, so the old highlights say nothing about it.
-    web.post("/api/ideas/tasting", json={"ids": ids[:3]}, expect=202)
-    bench.done()
-    bench.sync()
-    assert "Blind tasting 2 - Quire.azw3" in bench.files() and bench.sync()["said"] == []
-
-
-def test_tasting_when_things_go_wrong(bench):
-    bench.s.ideas.turn("tasting", True)
-    web = bench.client()
-    assert web.get("/api/ideas/tasting") == {"tastings": []}
-    job = web.post("/api/ideas/tasting", json={}, expect=202)["job"]
-    bench.done()
-    assert "at least three unread books" in bench.s.jobs.get(job["id"]).error
-    ids = shelf(bench, 3)
-    short = bench.add(story(bench.tmp / "short.epub", [("One", ["Too short."])], title="Scrap", author="Nobody"))
-    web.post("/api/ideas/tasting", json={"ids": [*ids, short]}, expect=202)
-    bench.done()
-    view = web.get("/api/ideas/tasting")["tastings"][0]
-    assert len(view["openings"]) == 3 and view["missed"] == ["Scrap"]
-    bench.sync()
-    bench.mark("Blind tasting", "Quire", LINE)  # it's in all of them
-    assert "couldn’t tell" in bench.sync()["said"][0] and len(bench.files()) == 1
-    assert web.post(f"/api/ideas/tasting/{view['id']}/show", json={})["tastings"][0]["openings"][0]["title"]
-    gone = bench.s.ideas.all["tasting"]._all()[0]["openings"][1]
-    bench.lib.delete([gone["book"]])
-    bench.mark("Blind tasting", "Quire", "a page", note="B")
-    assert "no longer in your library" in bench.sync()["said"][0] and not bench.files()
-    assert web.get("/api/ideas/tasting")["tastings"][0]["openings"][1]["book"] is None
-
-
-def test_which_opening_was_meant():
-    openings = [{"name": "A", "letters": "ItwascoldBenran"}, {"name": "B", "letters": "Elsasleptwell"}, {"name": "C", "letters": "Theletterslay"}]
-    which = lambda text, kind="highlight": (Tasting._which(openings, SimpleNamespace(text=text, kind=kind)) or {"name": ""})["name"]  # noqa: E731
-    assert which("Elsa") == "B" and which("line to carry on with C.") == "C" and which("b.", "note") == "B"
-    # A heading's letter, words from the first page, and a note that only mentions one.
-    assert not any((which("B"), which("E"), which("letters"), which("I won’t carry on with B", "note")))
-
-
-def test_where_stories_start(bench):
-    def first(chapters, title="Harbour", author="Ann Ode"):
-        book = bench.add(story(bench.tmp / f"{abs(hash(str(chapters)))}.epub", chapters, title=f"{title} {len(bench.lib.ids())}", author=author))
-        return _openings.opening(bench.s.text(book), title, [author])
-    body = prose(1200, "Go")
-    assert first([("Start", ["HARBOUR", "Ann Ode", "Copyright \u00a9 1999", "All rights reserved.", "For Tom", "CHAPTER ONE",
-        *body])])[0][1] == body[0]
-    assert first([("Contents", ["Prologue", "One"]), ("Prologue", ["To be born by the sea is to be late.",
-        *body])])[0][1] == "To be born by the sea is to be late."
-    assert first([("Foreword", prose(400, "Fore")), ("Chapter 1", ["In March, Anna came home.", *body])])[0][1] == "In March, Anna came home."
-    cjk = first([("\u7b2c\u4e00\u7ae0", ["\u6d77\u306f\u9759\u304b\u3060\u3063\u305f\u3002" * 30] * 20)])
-    assert cjk and sum(len(t) for _, t in cjk) < 2000
-    huge = first([("1", [" ".join([LINE] * 200)])])
-    assert huge[-1][1].endswith("rest.") and 650 < len(huge[-1][1].split()) <= 1000
-    assert first([("1", [])]) == [] and first([("1", ["Only this."])]) == []
 
 
 # -- good places to stop --------------------------------------------------------------------------
@@ -238,13 +131,11 @@ def test_a_huge_book(bench):
 
 def test_books_without_pages_of_their_own(bench):
     """A PDF, and a book that went away."""
-    for key in ("tasting", "stops"):
-        bench.s.ideas.turn(key, True)
+    bench.s.ideas.turn("stops", True)
     pdf = bench.tmp / "Plain.pdf"
     doc = pypdfium2.PdfDocument.new()
     doc.new_page(300, 400)
     doc.save(pdf)
-    book, web = bench.add(pdf), bench.client()
+    book = bench.add(pdf)
     bench.send(book)
-    assert _openings.opening(bench.s.text(book), "Plain", []) == []
     bench.lib.delete([book])

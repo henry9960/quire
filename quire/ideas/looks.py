@@ -21,6 +21,7 @@ class Frost(Look):
     label = "Frosted panels"
     what = "Book details, menus and messages become frosted glass, with your covers glowing through."
     off = "Off: panels are solid."
+    default = True
 
 
 class Glass(Look):
@@ -83,3 +84,4 @@ class SideSearch(Look):
     label = "Search in the sidebar"
     what = "The search box moves to the top of the sidebar, so it's there on every page."
     off = "Off: search is in the bar above your books."
+    default = True

@@ -78,7 +78,6 @@ These are part of Quire. Those marked with a star haven't been seen working on a
 - **Jackets:** a book without a cover gets one drawn from its own chapters.
 - **Good places to stop\*:** the Kindle's contents say how long each chapter takes, and long chapters gain places to pause.
 - **The way back in\*:** after two weeks away from a book, a two-page reminder appears on your Kindle.
-- **Blind tasting\*:** openings of up to five unread books without their names. Highlight the one to read next.
 - **PDFs that reflow\*:** *Make a reflowing copy*, in a PDF's details, makes a book whose text fits the Kindle's screen.
 - **New Kindle, same page\*:** Quire keeps each book as it is on your Kindle, with your page, ready for a new one.
 - **Teach it once:** correct an author, series, publisher or tag, and Quire offers to do the same to your other books.
@@ -88,8 +87,8 @@ notes go into a book only the first time it's sent, and only over USB, not by em
 
 ## Design options
 
-*Design options*, at the bottom of the sidebar, has switches for how Quire looks and for two reading aids that start off:
-*Sealed notes* and *Who's this again?* All of them are listed in [docs/OPTIONS.md](docs/OPTIONS.md).
+*Design options*, at the bottom of the sidebar, has switches for how Quire looks and for *Who's this again?*, which puts notes on names into
+books sent to your Kindle. *Sealed notes* and *Generate* are listed there too, but aren't ready to turn on. Everything is in [docs/OPTIONS.md](docs/OPTIONS.md).
 
 ## Missing details
 
@@ -112,7 +111,7 @@ catalogue settings are ignored. Library metadata lookup and article import are s
 
 Quire's MCP server can search your library, use `find_books` to search Z-Library, add books and
 send them to the Kindle. `list_sources` reports only Z-Library. Search results include an optional
-`rating` out of five. It cannot change or delete your library books. Sealed notes remains opt-in.
+`rating` out of five. It cannot change or delete your library books. *Sealed notes* isn't ready, so its two tools are refused.
 
 ```powershell
 claude mcp add quire --scope user -- "$env:USERPROFILE\.quire\env\Scripts\python.exe" "C:\path\to\quire\quire_mcp.py"

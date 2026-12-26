@@ -501,6 +501,8 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     def offered(idea, work):
         def answer(**values):
             if not service.ideas.on(idea.key):
+                if not idea.ready:
+                    raise QuireError(f"\u201c{idea.label}\u201d isn't ready yet.")
                 raise QuireError(f"Turn on \u201c{idea.label}\u201d in Design options first.")
             found = work(**values)
             return found if isinstance(found, Response) else started(found) if isinstance(found, Job) else jsonify(found)

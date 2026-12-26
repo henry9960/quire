@@ -774,7 +774,8 @@ class Library:
                     db.execute(f'UPDATE "{table}" SET "{column}"=? WHERE rowid=? AND "{column}" IS NULL', (r[column], row_id))
                     continue
                 r = {k: v for k, v in r.items() if k in known}
-                db.execute(f'INSERT OR IGNORE INTO "{table}"({",".join(f'"{k}"' for k in r)}) VALUES({",".join("?" * len(r))})', list(r.values()))
+                names = ",".join(f'"{k}"' for k in r)
+                db.execute(f'INSERT OR IGNORE INTO "{table}"({names}) VALUES({",".join("?" * len(r))})', list(r.values()))
 
     def restore(self, tokens: list[str]) -> dict:
         """Bring items back from the trash. Returns {"ids": [...], "errors": [...]}."""

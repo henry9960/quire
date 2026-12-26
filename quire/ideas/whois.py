@@ -13,8 +13,8 @@ MOST = 400  # notes in one book
 class WhoIs(Idea):
     key, group = "whois", "While you read"
     label = "Who's this again?"
-    what = "When someone in a book comes back after a long time, their name opens the sentences that first introduced them."
-    switch = True
+    what = "On your Kindle, when someone in a book comes back after a long time, their name opens the sentences that first introduced them."
+    switch = default = True
     off = "Off: books go to your Kindle without these notes."
     unproven = "Not yet tried on a real Kindle."
 
