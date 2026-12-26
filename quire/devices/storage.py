@@ -4,10 +4,17 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import plistlib
+import re
 import shutil
+import subprocess
 import sys
+import time
+import unicodedata
 from datetime import datetime, timezone
+from errno import EPERM
 from pathlib import Path
+from typing import NamedTuple
 
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size, within
@@ -16,6 +23,17 @@ from .base import (CLIPPINGS, LISTED, PROFILES, SIDECAR_DEPTH, SIDECAR_LIMIT, SU
 
 SKIP_DIRS = {"system", ".kobo", ".adobe-digital-editions", "system volume information", "$recycle.bin", ".trashes",
              ".fseventsd", "fonts", "audible", "screenshots", ".quire"}
+MAC = sys.platform == "darwin"
+
+
+def _litter(name: str) -> bool:
+    """macOS leaves these on every disk it opens that isn't its own kind."""
+    return MAC and (name.startswith("._") or name == ".DS_Store")
+
+
+def _plain_name(name: str) -> str:
+    """macOS hands back "é" as an "e" and an accent. Everywhere else in Quire it is one letter."""
+    return unicodedata.normalize("NFC", name) if MAC else name
 
 
 class StorageDevice(Device):
@@ -24,7 +42,7 @@ class StorageDevice(Device):
         self.name, self.profile, self.connection = name, profile, connection
         digest = hashlib.sha256(str(self.root).casefold().encode()).hexdigest()[:12]
         self.id = f"{connection}-{digest}"
-        self.can_eject = connection == "usb" and sys.platform == "win32"
+        self.can_eject = connection == "usb" and sys.platform in ("win32", "darwin")
 
     @property
     def books_root(self) -> Path:
@@ -46,11 +64,18 @@ class StorageDevice(Device):
     def _gone(self, e: OSError) -> QuireError:
         if not self._here():
             return QuireError(f"{self.name} was disconnected.")
+        if MAC and e.errno == EPERM:
+            return QuireError(f"macOS isn't letting Quire use {self.name}. In System Settings, open Privacy & Security, then Files and "
+                              "Folders, and turn on Removable Volumes for Quire.")
         return QuireError(f"{self.name} reported a problem: {e.strerror or e}.")
 
     def list_books(self):
         out = []
-        for folder, dirs, files in os.walk(self.books_root):
+
+        def refused(e):
+            if MAC and e.errno == EPERM:  # an empty list would look like missing books
+                raise self._gone(e) from e
+        for folder, dirs, files in os.walk(self.books_root, onerror=refused):
             dirs[:] = [d for d in dirs if d.casefold() not in SKIP_DIRS and not d.casefold().endswith(".sdr") and d[:1] != "."]
             for name in files:
                 path = Path(folder) / name
@@ -61,7 +86,7 @@ class StorageDevice(Device):
                 except OSError:
                     continue
                 rel = path.relative_to(self.root).as_posix()
-                out.append(DeviceFile(rel, name, rel, st.st_size,
+                out.append(DeviceFile(rel, _plain_name(name), _plain_name(rel), st.st_size,
                                       datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
         if not self._here():  # pulled out part way: a short list would look like missing books
             raise QuireError(f"{self.name} was disconnected.")
@@ -78,7 +103,7 @@ class StorageDevice(Device):
     def send(self, source, name, progress: Progress):
         size = source.stat().st_size
         folder = self.books_root / SUBFOLDER
-        copies = same_book(name, [(p, p.name) for p in folder.glob("*.*")])
+        copies = same_book(name, [(p, p.name) for p in folder.glob("*.*") if not _litter(p.name)])
         name = settle_name(name, copies)
         dest = folder / name
         free = self.space()[0]
@@ -118,7 +143,11 @@ class StorageDevice(Device):
             if self.profile == "kindle" and sidecar.is_dir() and not siblings:
                 shutil.rmtree(sidecar, ignore_errors=True)
             if path.parent.name == SUBFOLDER:
+                left = list(path.parent.iterdir()) if MAC else []
                 try:
+                    if all(_litter(p.name) for p in left):
+                        for p in left:
+                            p.unlink()
                     path.parent.rmdir()
                 except OSError:
                     pass
@@ -139,7 +168,7 @@ class StorageDevice(Device):
             if self.profile != "kindle" or not beside.is_dir():
                 return [], b""
             found = [p.read_bytes() for p in beside.iterdir()
-                     if p.name.lower().endswith(ENDINGS) and p.is_file() and p.stat().st_size < SIDECAR_LIMIT]
+                     if p.name.lower().endswith(ENDINGS) and not _litter(p.name) and p.is_file() and p.stat().st_size < SIDECAR_LIMIT]
             if not found:
                 return [], b""
             with open(path, "rb") as f:
@@ -157,8 +186,8 @@ class StorageDevice(Device):
                 inside = Path(folder).relative_to(root)
                 dirs[:] = [d for d in dirs if len(inside.parts) + 2 <= SIDECAR_DEPTH and within(root, Path(folder, d))]
                 for name in names:
-                    if Path(folder, name).stat().st_size <= SIDECAR_LIMIT:
-                        out[(inside / name).as_posix()] = Path(folder, name).read_bytes()
+                    if not _litter(name) and Path(folder, name).stat().st_size <= SIDECAR_LIMIT:
+                        out[_plain_name((inside / name).as_posix())] = Path(folder, name).read_bytes()
         except OSError as e:
             raise self._gone(e) from e
         if not self._here():  # pulled out part way: half the records would look like all of them
@@ -204,6 +233,8 @@ class StorageDevice(Device):
     def eject(self):
         if not self.can_eject:
             return
+        if MAC:
+            return self._eject_mac()
         letter = str(self.root)[:2]
         import comtypes.client
         shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
@@ -211,6 +242,19 @@ class StorageDevice(Device):
         if item is None:
             raise QuireError(f"{self.name} was already disconnected.")
         item.InvokeVerb("Eject")
+
+    def _eject_mac(self):
+        disk = next((m.disk for m in mounts() if m.path == str(self.root)), None)
+        if disk is None:
+            raise QuireError(f"{self.name} was already disconnected.")
+        try:
+            got = subprocess.run([DISKUTIL, "eject", disk], capture_output=True, text=True, errors="replace", timeout=60)
+        except subprocess.TimeoutExpired:
+            raise QuireError(f"{self.name} is taking too long to eject. Close anything open from it and try again.") from None
+        if got.returncode and self._here():
+            m = re.search(r"dissented by PID \d+ \((.+?)\)", got.stdout + got.stderr)
+            who = f"{Path(m.group(1)).name} is" if m else "Another program is"
+            raise QuireError(f"{who} still using {self.name}, so it wasn't ejected. Close anything open from it and try again.")
 
 
 def copy(source: Path, dest: Path, size: int, progress: Progress, sync: bool = False) -> None:
@@ -244,7 +288,80 @@ def identify(root: Path, label: str = "") -> tuple[str, str] | None:
     return None
 
 
+# -- on a Mac ---------------------------------------------------------------------------
+DISKUTIL = "/usr/sbin/diskutil"
+IMAGES = False  # whether a disk image counts as a reader. Only the tests have a use for that.
+_disks: dict[tuple, dict | float] = {}  # what diskutil said about each disk, or when to ask it again
+
+
+class Mount(NamedTuple):
+    path: str
+    disk: str       # the whole disk, such as "disk4"
+    session: tuple  # differs each time a disk is plugged in
+
+
+class _Statfs(ctypes.Structure):
+    _fields_ = [("bsize", ctypes.c_uint32), ("iosize", ctypes.c_int32), ("counts", ctypes.c_uint64 * 5), ("fsid", ctypes.c_int32 * 2),
+                ("owner", ctypes.c_uint32), ("type", ctypes.c_uint32), ("flags", ctypes.c_uint32), ("subtype", ctypes.c_uint32),
+                ("kind", ctypes.c_char * 16), ("path", ctypes.c_char * 1024), ("source", ctypes.c_char * 1024),
+                ("more", ctypes.c_uint32 * 8)]
+
+
+def mounts() -> list[Mount]:
+    """The disks under /Volumes, from the system's own list. Nothing is asked of the disks, so none is woken or waited for."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Intel Macs keep an older function under the plain name.
+    ask = getattr(libc, "getfsstat$INODE64", None) or libc.getfsstat
+    count = ask(None, 0, 2)  # 2: don't wait for any of them
+    if count <= 0:
+        return []
+    table = (_Statfs * (count + 4))()
+    out = []
+    for m in table[:max(0, ask(table, ctypes.sizeof(table), 2))]:
+        path, disk = os.fsdecode(m.path), re.search(r"\b(disk\d+)(s\d+)*\b", os.fsdecode(m.source))
+        if path.startswith("/Volumes/") and disk and m.flags & 0x1000:  # on this computer, not on a network
+            out.append(Mount(path, disk.group(1), (path, m.source, *m.fsid)))
+    return out
+
+
+def _disk_facts(m: Mount) -> dict | None:
+    """What diskutil says about a disk, asked once each time it is plugged in."""
+    facts = _disks.get(m.session, 0.0)
+    if isinstance(facts, float):
+        if time.monotonic() < facts:
+            return None
+        try:
+            got = subprocess.run([DISKUTIL, "info", "-plist", m.path], capture_output=True, timeout=5)
+            facts = plistlib.loads(got.stdout)
+            if got.returncode or "Error" in facts:
+                raise ValueError
+        except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException):
+            facts = time.monotonic() + 15
+        _disks[m.session] = facts
+    return facts if isinstance(facts, dict) else None
+
+
+def _scan_mac() -> list[StorageDevice]:
+    out, here = [], mounts()
+    for gone in set(_disks) - {m.session for m in here}:
+        del _disks[gone]
+    for m in here:
+        facts = _disk_facts(m)
+        if not facts or facts.get("plain") or facts.get("Internal") and not facts.get("RemovableMedia"):
+            continue
+        if facts.get("BusProtocol") == "Disk Image" and not IMAGES:
+            continue
+        found = identify(Path(m.path), _plain_name(facts.get("VolumeName") or Path(m.path).name))
+        if found:
+            out.append(StorageDevice(m.path, *found))
+        elif not facts.get("RemovableMedia"):
+            facts["plain"] = True  # an ordinary hard disk, which would only be woken by looking again
+    return out
+
+
 def scan() -> list[StorageDevice]:
+    if MAC:
+        return _scan_mac()
     if sys.platform != "win32":
         return []
     k = ctypes.windll.kernel32

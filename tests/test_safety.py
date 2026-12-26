@@ -1,9 +1,9 @@
 """The ideas that look after books: records beside a book, the second copy, a new Kindle, and places that can't be right."""
-import sys
 import time
 
 import pytest
 from bench import Bench, story
+from fake_kindle import Disk, both_ways, open_kindle
 
 from quire.devices.base import SIDECAR_LIMIT
 from quire.devices.storage import StorageDevice
@@ -50,13 +50,10 @@ def test_records_beside_a_book_on_a_drive(tmp_path):
         plain.put_sidecars(plain.list_books()[0], {"a": b"1"})
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-def test_records_beside_a_book_over_mtp(tmp_path):
-    from fake_mtp import Disk, connect
-
-    from quire.devices.mtp import MtpKindle
+@both_ways
+def test_records_beside_a_book_over_mtp(tmp_path, way):
     disk = Disk()
-    d = MtpKindle("usb#vid_1949&pid_9981", "Kindle", connect(disk))
+    d = open_kindle(way, disk)
     (tmp_path / "b").write_bytes(b"book" * 1000)
     for n in "bc":
         d.send(tmp_path / "b", f"{n}.azw3", lambda _: None)
@@ -75,6 +72,9 @@ def test_records_beside_a_book_over_mtp(tmp_path):
     with pytest.raises(QuireError):
         d.put_sidecars(other, {"b.azw3f": b"cut short"})
     disk.fail_after = None
+    if way == "usb":  # unplugged, so plugged in again
+        d = open_kindle(way, disk)
+        (book, _) = sorted(d.list_books(), key=lambda f: f.name)
     assert disk.streams == 0 and d.sidecars(book) == RECORDS
 
 

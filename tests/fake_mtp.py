@@ -8,6 +8,7 @@ from ctypes import POINTER, c_wchar_p
 
 from comtypes import COMObject, GUID
 from comtypes.hresult import E_FAIL, S_FALSE, S_OK
+from fake_kindle import STORAGE, Disk  # noqa: F401
 
 from quire.devices import mtp
 from quire.devices.mtp import api
@@ -25,39 +26,6 @@ def co_string(text):
 
 def put_string(target, text):
     ctypes.cast(target, POINTER(ctypes.c_void_p))[0] = co_string(text)
-
-
-class Node:
-    def __init__(self, id, name, parent, folder=False, data=b"", category=None):
-        self.id, self.name, self.parent, self.folder, self.data, self.category = id, name, parent, folder, data, category
-
-
-class Disk:
-    def __init__(self, free=10 ** 9):
-        self.nodes, self.n, self.free, self.fail_after = {}, 0, free, None
-        self.truncate = False
-        # Awkward behaviour of real devices, each off unless a test turns it on.
-        self.streams = 0          # open streams; Windows reports the device busy while one is open
-        self.late = 0             # how many times a new file reports size 0 first
-        self.no_size = False      # never reports sizes
-        self.no_free = False      # never reports free space
-        self.gone_after = None    # unplugged after this many property calls
-        self.model = "Kindle Paperwhite"
-        self.model_fails = 0
-        self.gets = 0
-        self.closed = False
-        self.locked_system = False
-        self.storage = self.add("Internal Storage", "DEVICE", category=mtp.CATEGORY_STORAGE).id
-        self.documents = self.add("documents", self.storage, folder=True).id
-
-    def add(self, name, parent, folder=False, data=b"", category=None):
-        self.n += 1
-        node = Node(f"o{self.n}", name, parent, folder, data, category)
-        self.nodes[node.id] = node
-        return node
-
-    def children(self, parent):
-        return [n for n in self.nodes.values() if n.parent == parent]
 
 
 class Enum(COMObject):
@@ -137,9 +105,9 @@ class Properties(COMObject):
             if node is None:
                 return -2147023728  # ERROR_NOT_FOUND
             v.SetStringValue(ctypes.byref(mtp.OBJECT_NAME), node.name)
-            if node.category:
+            if node.category == STORAGE:
                 v.SetGuidValue(ctypes.byref(mtp.OBJECT_CONTENT_TYPE), ctypes.byref(mtp.TYPE_FUNCTIONAL))
-                v.SetGuidValue(ctypes.byref(mtp.FUNCTIONAL_CATEGORY), ctypes.byref(node.category))
+                v.SetGuidValue(ctypes.byref(mtp.FUNCTIONAL_CATEGORY), ctypes.byref(mtp.CATEGORY_STORAGE))
                 v.SetUnsignedLargeIntegerValue(ctypes.byref(mtp.STORAGE_CAPACITY), 16 * 10 ** 9)
                 if not disk.no_free:
                     v.SetUnsignedLargeIntegerValue(ctypes.byref(mtp.STORAGE_FREE), disk.free)
@@ -147,9 +115,7 @@ class Properties(COMObject):
                 v.SetStringValue(ctypes.byref(mtp.OBJECT_FILE_NAME), node.name)
                 v.SetGuidValue(ctypes.byref(mtp.OBJECT_CONTENT_TYPE),
                                ctypes.byref(mtp.TYPE_FOLDER if node.folder else mtp.TYPE_FILE))
-                size = len(node.data)
-                if disk.late and node.id == f"o{disk.n}":
-                    disk.late, size = disk.late - 1, 0
+                size = disk.reported_size(node)
                 if not disk.no_size:
                     v.SetUnsignedLargeIntegerValue(ctypes.byref(mtp.OBJECT_SIZE), size)
         v.AddRef()
@@ -186,7 +152,8 @@ class Content(COMObject):
         self.disk = disk
 
     def EnumObjects(self, this, flags, parent, filter, out):
-        hand_over(Enum([n.id for n in self.disk.children(parent)]), api.IEnumPortableDeviceObjectIDs, out)
+        found = [] if self.disk.locked and parent == "DEVICE" else self.disk.children(parent)
+        hand_over(Enum([n.id for n in found]), api.IEnumPortableDeviceObjectIDs, out)
         return S_OK
 
     def Properties(self, this, out):

@@ -4,13 +4,11 @@ import struct
 import time
 
 import pytest
-pytest.importorskip("comtypes")  # the stand-in Kindle is built from Windows objects
-from fake_mtp import Disk, connect
+from fake_kindle import KINDS, Disk, open_kindle
 from helpers import epub, png
 
 from quire import clippings, mail, sidecar
 from quire.convert import convert
-from quire.devices import mtp
 from quire.devices.manager import DeviceManager
 from quire.epub import Epub, parse_html
 from quire.jobs import Cancelled
@@ -132,10 +130,10 @@ def test_plugging_in_saves_highlights_and_progress(service):
     assert service.lib.kindle(book)["percent"] > 98
 
 
-@pytest.fixture
-def mtp_kindle():
+@pytest.fixture(params=KINDS)
+def mtp_kindle(request):
     disk = Disk()
-    return disk, mtp.MtpKindle("usb#vid_1949&pid_9981#1", "Kindle", connect(disk))
+    return disk, open_kindle(request.param, disk)
 
 
 def test_progress_over_mtp(mtp_kindle, tmp_path):
