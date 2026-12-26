@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A local ebook library with Kindle transfer"
 requires-python = ">=3.11"
 dependencies = ["flask>=3", "waitress>=3", "lxml>=5", "pillow>=10", "pypdfium2>=4.30",
-  "pywebview>=5; sys_platform == 'win32'", "comtypes>=1.4.5; sys_platform == 'win32'"]
+  "pywebview>=5; sys_platform in 'win32 darwin'", "comtypes>=1.4.5; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "mobi>=0.4"]
