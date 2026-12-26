@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 from statistics import median
@@ -174,7 +175,7 @@ def unstick(pages: list, real) -> int:
 
     def parted(word: str, edge: bool) -> str:
         low = word.casefold()
-        if len(low) < 4 or word[1:] != low[1:] or real(word) or real(low):
+        if len(low) < 3 or word[1:] != low[1:] or real(word) or real(low):
             return word
         for seen, printed in ("d", "tl"), ("h", "li"):  # "litde" for little, "chmb" for climb
             for m in re.finditer(seen, word):
@@ -186,7 +187,7 @@ def unstick(pages: list, real) -> int:
         for z in range(1, len(low) + 1):
             for a in range(max(0, z - 18), z):
                 part = low[a:z]
-                if a in best and (part != "i" or word[a:z] == "I") and (a or word[0] == low[0] or part in OPENERS) and fits(part, least):
+                if a in best and (part != "i" or word[a:z] == "I") and (a or word[0] == low[0] or part in OPENERS or low[z:] in OPENERS) and fits(part, least):
                     n, rare, cuts = best[a]
                     best[z] = min(best.get(z, (9,)), (n + 1, max(rare, -known[part]) if n else -known[part], (*cuts, z)))
         n, _, cuts = best.get(len(low), (9, 0, ()))
@@ -195,6 +196,9 @@ def unstick(pages: list, real) -> int:
     def mended(m) -> str:
         whole = m[1] + m[2]
         return m[1] if known[whole.casefold()] and not (real(m[1]) and real(m[2])) and real(whole) else m[0]
+
+    def capital(m) -> str:
+        return f"{m[1]} {m[2]}" if (m[1] in SMALL or known[m[0].casefold()] < 3) and real(m[1]) and real(m[2]) else m[0]
 
     def spaced(m) -> str:
         return f"{m[1]}{m[2]} {m[3]}" if known[m[3].casefold()] > 1 and real(m[1]) and real(m[3]) else m[0]
@@ -209,7 +213,9 @@ def unstick(pages: list, real) -> int:
                     if first and broken or m.string[m.end():].rstrip() == "-":
                         return m[0]
                     return parted(m[0], first or final)
-                text = re.sub(r"\b([^\W\d_]{2,}) (?=([^\W\d_A-Z]{2,})\b)", mended, run[1])
+                text = re.sub("[\ufb00-\ufb06]", lambda m: unicodedata.normalize("NFKC", m[0]), run[1])  # "ff" as one letter
+                text = re.sub(r"\b([A-Za-z][a-z]+)([A-Z][a-z]+)\b", capital, text)
+                text = re.sub(r"\b([^\W\d_]{2,}) (?=([^\W\d_A-Z]{2,})\b)", mended, text)
                 text = letters.sub(part, text)
                 text = re.sub(r"(?<![\w.@/])([a-z]{2,})([.?!;:,])([A-Za-z][a-z]+)\b(?![.@/])", spaced, text)
                 changed += text != run[1]

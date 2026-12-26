@@ -17,7 +17,7 @@
 /* initials */
 .face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }
 .face.f1 { background: #1f3a29; color: #7fdba0; } .face.f2 { background: #322a55; color: #b7a5ff; } .face.f3 { background: #22384f; color: #8cc4ff; } .face.f4 { background: #4a2a35; color: #ffaac4; } .face.f5 { background: #463617; color: #f2c766; }
-.nav .face { width: 18px; height: 18px; font-size: 9px; margin: 0 -1px; } .by .face { margin: -3px 7px -3px 0; } td .face { width: 24px; height: 24px; font-size: 11px; margin: -4px 9px -4px 0; vertical-align: baseline; }
+.nav > span.face { flex: none; width: 18px; height: 18px; font-size: 9px; margin: 0 -1px; } .by .face { margin: -3px 7px -3px 0; } td .face { width: 24px; height: 24px; font-size: 11px; margin: -4px 9px -4px 0; vertical-align: baseline; }
 
 /* the list */
 :root[data-on~=ledger] #content > table { border: 1px solid var(--line-strong); border-radius: 13px; border-collapse: separate; border-spacing: 0; background: color-mix(in srgb, var(--surface) 38%, var(--bg)); box-shadow: 0 1px 2px var(--shadow); }

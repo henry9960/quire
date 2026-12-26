@@ -247,6 +247,7 @@ def unstuck(*lines, real=lambda w: w.casefold() in WORDS):
 
 def test_words_read_as_one():
     assert unstuck("x ofthe managersand, Ifyou bringthetalent. x") == ["x of the managers and, If you bring the talent. x"]
+    assert unstuck("x \ufb00 Bringthe ofa ofGreat x", real=lambda w: w.casefold() in WORDS | {"great"}) == ["x ff Bring the of a of Great x"]
     assert unstuck("x andinvaluable ofsmoothness x") == ["x and invaluable of smoothness x"]  # rare words stay whole
     assert unstuck("x the man ager x", "x good man x") == ["x the manager x", "x good man x"]
     assert unstuck("x litde x chmb x", real=lambda w: w in WORDS | {"little", "climb"}) == ["x little x climb x"]
@@ -254,7 +255,7 @@ def test_words_read_as_one():
 
 
 def test_words_that_are_left_alone():
-    for line in ("x Goodhis Peopleson OFTHE x", "x zyxthe thezyx x", "x see www.people.good or a.people@customer.good x", "x goodman x"):
+    for line in ("x Peopleson OFTHE x", "x zyxthe thezyx x", "x see www.people.good or a.people@customer.good x", "x goodman x"):
         assert unstuck(line) == [line]
     assert unstuck("x the perfor-", "ofthe x ofthe x") == ["x the perfor-", "ofthe x of the x"]  # half of a broken word at a line's start
     page = _reflow.Page(1, 600, 800, segs=[_reflow.Seg(0, 1, 0, 10, [[0, "ofthe manager"]])])
