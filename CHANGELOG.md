@@ -28,6 +28,7 @@
 - *Find books* works on a Mac.
 
 ### New look
+- A new icon: a row of books, one with a gold bookmark.
 - Categories are folders that open as you point at them. They stay in one row: drag it sideways to see more.
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
 - A calmer page: more room, fewer lines and buttons, one title for each page, and filled pills in place of outlined ones.
