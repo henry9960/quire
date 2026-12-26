@@ -161,8 +161,16 @@ def test_a_book_that_shrinks_while_it_is_copied(tmp_path):
             d._upload(disk.documents[1:], NAME, io.BytesIO(bytes(1000)), 5000, quiet)
     else:
         with pytest.raises(QuireError, match="changed"):
-            d.send(src, NAME, cut)
-    assert books_on(disk) == {} and len(d.list_books()) == 0
+            d.send(src, "b.pdf", cut)
+    assert not [n for n in disk.nodes.values() if n.name == "b.pdf"] and books_on(disk) == {} and len(d.list_books()) == 0
+
+
+def test_a_kindle_book_that_shrinks_while_it_is_copied_arrives_whole(tmp_path):
+    """Where covers can't be stored it is read before the copying starts, so a change after that doesn't matter."""
+    disk, _, d = plug()
+    src = book(tmp_path, bytes(900_000))
+    d.send(src, NAME, lambda _: os.truncate(src, 300_000))
+    assert src.stat().st_size == 300_000 and [len(data) for data in books_on(disk).values()] == [900_000]
 
 
 @pytest.mark.parametrize("end", ["in", "out"])

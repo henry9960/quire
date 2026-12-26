@@ -112,7 +112,7 @@ def checks():
         assert frame.origin.x + frame.size.width <= free.origin.x + free.size.width + 1 and frame.origin.y + frame.size.height <= free.origin.y + free.size.height + 1
 
     def search():
-        assert js("document.querySelector('#search kbd').textContent") == "\u2318K"
+        assert js("document.querySelector('#search .keys').textContent") == "\u2318K"
         key("k", 40, CMD)
         assert js("document.activeElement.matches('#search input')")
         for char, code in (("t", 17), ("e", 14), ("a", 0)):
