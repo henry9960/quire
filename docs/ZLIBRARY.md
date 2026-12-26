@@ -8,55 +8,26 @@ An unexpected package version or missing tool produces a setup message instead o
 
 ## Setup
 
-Once on each computer, because the search program isn't part of Quire's own files. It needs two free programs:
+Open *Find books* in Quire. The first time, it installs its search program by itself, with the progress at the bottom right. Then add
+your Z-Library login. If the setup stops, *Try again* carries on where it was.
 
-- **Node.js 22 or newer**: the LTS version from <https://nodejs.org>.
-- **uv 0.6 or newer**: see <https://docs.astral.sh/uv/getting-started/installation/>.
-
-### On a Mac
-
-1. Install Node.js with the installer from <https://nodejs.org>. Homebrew's works too: `brew install node uv`, and then skip step 2.
-2. Open Terminal (press Cmd+Space, type *Terminal*, press Return). Paste this and press Return to install uv:
-
-   ```sh
-   curl -LsSf https://astral.sh/uv/install.sh | sh
-   ```
-
-3. Type `cd` and a space, drag the Quire folder from Finder into the Terminal window, and press Return.
-4. Paste this and press Return. It takes a few minutes the first time:
-
-   ```sh
-   python3 -m quire.setup_search
-   ```
-
-5. Add your login. This makes the `.env` file and opens it in TextEdit. Fill in the email and password, then save:
-
-   ```sh
-   cp -n .env.example .env; open -e .env
-   ```
-
-   A `.env` from your Windows computer works as it is: copy it into the Quire folder instead. Finder hides files whose name starts
-   with a dot. Cmd+Shift+. (full stop) shows them.
-6. Quit Quire and start it again.
-
-If a Mac without Python offers to install the *command line developer tools* at step 4, accept, and run the command again after that.
-
-### On Windows
-
-Open PowerShell in the Quire folder and run:
+The same setup can be run by hand from the Quire folder, which shows everything it does:
 
 ```powershell
 python -m quire.setup_search
 ```
 
-Then copy `.env.example` to `.env`, fill in your login, and restart Quire.
+On a Mac that is `python3 -m quire.setup_search`. If a Mac without Python offers to install the *command line developer tools*, open
+*Find books* instead: that uses Quire's own Python.
 
 ### What it does
 
-It says what is missing if Node.js or uv isn't there or is too old. Otherwise it runs these pinned steps, and ends by starting the MCP
+It needs Node.js 22 or newer and uv 0.6 or newer. If the computer doesn't have them, it fetches them from nodejs.org and uv's page on
+GitHub into `.quire/tools` in your user folder. `quire/programs.txt` pins their versions, addresses and SHA-256 sums, and a file with
+another sum is thrown away. Then it runs these pinned steps, and ends by starting the MCP
 server and asking for its list of tools, which needs no login. Run it again whenever you like: a finished setup is left alone, and one
-that was interrupted carries on. Everything it installs stays under `node_modules`; nothing is installed for the whole computer. If
-there is no Python from 3.10 to 3.13, uv downloads one into its own folder.
+that was interrupted carries on. The rest of what it installs stays under `node_modules`; nothing is installed for the whole computer. If
+there is no Python from 3.10 to 3.13, uv downloads one.
 
 ```powershell
 cd quire/integrations/zlibrary
@@ -95,8 +66,9 @@ Add this entry to the JSON list named by `QUIRE_CUSTOM_SOURCES_FILE`:
 }
 ```
 
-Quire comes with this entry in `quire_sources.json`. Place the values in the environment or the `.env` beside that JSON file:
-copy `.env.example` to `.env` and fill it in. Git ignores only `.env`, so keep logins out of the JSON file. Credentials are passed
+Quire comes with this entry in `quire_sources.json`. A login typed into Quire comes first: its email is in `.quire/zlibrary.json` in
+your user folder and its password in Windows Credential Manager or the Mac's Keychain. Otherwise place the values in the environment
+or the `.env` beside that JSON file: copy `.env.example` to `.env` and fill it in. Git ignores only `.env`, so keep logins out of the JSON file. Credentials are passed
 in the child environment, not command-line arguments. Upstream error bodies and stderr are not
 displayed because they can contain credentials. Restart Quire after changing its sources file.
 Do not map an old website's URL to `ZLIBRARY_EAPI_DOMAIN` automatically: by default the MCP

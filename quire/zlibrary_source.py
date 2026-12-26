@@ -5,33 +5,105 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from .sources import BookSource, Found, MAX_BOOK, _block, _bytes, _dotenv, _filled, _link, _texts
+from . import mail, setup_search
+from .sources import BookSource, Found, MAX_BOOK, NeedsSetup, _block, _bytes, _dotenv, _filled, _link, _texts
 from .tools import find_program
 from .util import BOOK_EXTS, QuireError, split_authors
 
 BRIDGE = Path(__file__).parent / "integrations" / "zlibrary" / "bridge.mjs"
 MESSAGES = {
-    "setup": f"needs its setup, once on each computer. In the Quire folder, run: {'python3' if sys.platform == 'darwin' else 'python'} -m quire.setup_search "
-             "(docs/ZLIBRARY.md says how).",
-    "node": "needs Node.js 22 or newer. Get it from https://nodejs.org, then restart Quire.",
+    "setup": "isn't set up on this computer yet. Open Find books in Quire, and it sets itself up.",
+    "node": "needs a newer Node.js than this computer has. Open Find books in Quire and set it up again.",
+    "login": "needs your login. Open Find books in Quire and add it.",
     "version": "needs zlibrary-mcp 1.4.0 with search_books. Its installed tools do not match this adapter.",
     "blocked": "was stopped by the site's browser check. This does not establish that your download quota is used up.",
     "html": "returned HTML instead of JSON. The endpoint may be a web page or browser check.",
     "rate": "is rate limiting requests (HTTP 429). Try again later.",
     "unavailable": "is temporarily unavailable (HTTP 503). Try again later.",
-    "auth": "could not sign in. Check the credentials in your sources file.",
+    "auth": "could not sign in. Check your email and password.",
     "timeout": "did not answer in time. Try again later.",
     "protocol": "returned an unexpected MCP response.",
     "upstream": "could not complete the request. Its server did not provide a usable response.",
 }
+# The email of a login typed into Quire. Its password is in Windows Credential Manager or the Mac's Keychain.
+LOGIN, VAULT = Path.home() / ".quire" / "zlibrary.json", "Quire/Z-Library"
+
+
+def saved_email() -> str:
+    try:
+        found = json.loads(LOGIN.read_text(encoding="utf-8")).get("email")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return found if isinstance(found, str) else ""
+
+
+def save_login(email: str, password: str) -> None:
+    email = email.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        raise QuireError("Enter the email address of your Z-Library account.")
+    if not password:
+        raise QuireError("Enter your Z-Library password.")
+    mail.save_password(email, password, VAULT)
+    LOGIN.parent.mkdir(exist_ok=True)
+    new = LOGIN.with_name(LOGIN.name + ".part")
+    new.write_text(json.dumps({"email": email}), encoding="utf-8")
+    os.replace(new, LOGIN)
+
+
+def forget_login() -> None:
+    LOGIN.unlink(missing_ok=True)
+    mail.forget_password(VAULT)
+
+
+def set_up(job) -> None:
+    """Run setup_search beside Quire and pass on how far it is. Stopping the job stops everything it started."""
+    windows, app = os.name == "nt", setup_search.APP
+    python = Path(sys.prefix) / ("Scripts/python.exe" if windows else "bin/python")
+    env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"} | {"PYTHONIOENCODING": "utf-8"}
+    hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if windows else {}
+    said: list[str] = []
+    with subprocess.Popen([str(python if python.is_file() else sys.executable), "-m", "quire.setup_search", "--window"], cwd=app, env=env,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                          errors="replace", **(hidden or {"process_group": 0})) as p:
+        def listen():
+            for line in p.stdout:
+                if line.startswith(setup_search.MARK):
+                    _, share, job.current = line.strip().split(" ", 2)
+                    job.fraction = float(share)
+                elif line.strip():
+                    said[:] = [*said[-40:], line.rstrip()]
+        listener = threading.Thread(target=listen, daemon=True)
+        listener.start()
+        try:
+            while p.poll() is None:
+                job.check()
+                time.sleep(0.2)
+        finally:
+            if windows and p.poll() is None:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, **hidden)
+            elif not windows:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):  # nothing was left
+                    pass
+        listener.join(5)
+    if p.returncode == setup_search.BUSY:
+        raise QuireError("Find books is already being set up by another Quire. Try again in a few minutes.")
+    if p.returncode:
+        logging.getLogger("quire").warning("Find books setup failed:\n%s", "\n".join(said))
+        raise QuireError("Setting up Find books didn't finish. Check your internet connection, then try again. It carries on where it stopped.")
+    job.finish("Find books", True)
 
 
 def _run(command, given, timeout, env):
@@ -61,26 +133,41 @@ class ZLibraryMCP(BookSource):
         self.home = "https://github.com/rookslog/zlibrary-mcp"
         self._env = _texts(given.get("env"), "env")
         self._problem = ""
+        self.needs_login = False
+        self.email = self._password = ""  # a login typed into Quire comes before one in the settings
+
+    def _login(self):
+        """The password is only read once it is needed: on a Mac, reading it may bring up a question."""
+        if self.needs_login:
+            raise QuireError(f"{self.name} {MESSAGES['login']}")
+        if not self.email:
+            return self._env
+        self._password = self._password or mail.load_password(VAULT) or ""
+        if not self._password:
+            raise QuireError(f"{self.name} {MESSAGES['login']}")
+        return {**self._env, "ZLIBRARY_EMAIL": self.email, "ZLIBRARY_PASSWORD": self._password}
 
     def _call(self, operation, args):
         if self._problem:
             raise QuireError(self._problem)
         node = find_program("node")
         if not node:
-            raise QuireError(f"{self.name} {MESSAGES['setup']}")
+            raise NeedsSetup(f"{self.name} {MESSAGES['setup']}")
+        env = {**os.environ, **self._login()}
         try:
             result = _run([node, str(BRIDGE)], json.dumps({"operation": operation, "source": self.source, "args": args}),
-                200 if operation == "download" else 85, {**os.environ, **self._env})
+                200 if operation == "download" else 85, env)
         except subprocess.TimeoutExpired:
             raise QuireError(f"{self.name} {MESSAGES['timeout']}") from None
         except OSError:
-            raise QuireError(f"{self.name} {MESSAGES['setup']}") from None
+            raise NeedsSetup(f"{self.name} {MESSAGES['setup']}") from None
         try:
             response = json.loads(result.stdout)
             if result.returncode or not isinstance(response, dict):
                 raise ValueError
             if response.get("ok") is not True:
-                raise QuireError(f"{self.name} {MESSAGES.get(response.get('code'), MESSAGES['upstream'])}")
+                code = response.get("code")
+                raise (NeedsSetup if code in ("setup", "node") else QuireError)(f"{self.name} {MESSAGES.get(code, MESSAGES['upstream'])}")
             data = response["data"]
             if not isinstance(data, dict):
                 raise ValueError
@@ -142,6 +229,8 @@ def configured():
     beside = _dotenv(file.with_name(".env"))
     def known(name):
         value = os.environ.get(name) or beside.get(name)
+        if not value and name in ("ZLIB_EMAIL", "ZLIB_PASSWORD", "ZLIBRARY_EMAIL", "ZLIBRARY_PASSWORD"):
+            return ""  # Quire asks for it
         if not value:
             raise QuireError(f"Z-Library configuration needs {name}.")
         return value
@@ -150,7 +239,12 @@ def configured():
         value = os.environ.get(official) or os.environ.get(old) or beside.get(official) or beside.get(old)
         if value:
             env[official] = value
-    fallback = ZLibraryMCP("zlibrary", {"name": "Z-Library", "env": env})
+    def signed_in(source):
+        source._env = {k: v for k, v in source._env.items() if v}
+        source.email = saved_email()
+        source.needs_login = not source.email and not {"ZLIBRARY_EMAIL", "ZLIBRARY_PASSWORD"} <= set(source._env)
+        return source
+    fallback = signed_in(ZLibraryMCP("zlibrary", {"name": "Z-Library", "env": env}))
     if not file.exists():
         return fallback
     try:
@@ -161,7 +255,7 @@ def configured():
         if entry is not None:
             given = _filled(entry, known)
             given["env"] = env | _texts(given.get("env"), "env")
-            return ZLibraryMCP("zlibrary", given)
+            return signed_in(ZLibraryMCP("zlibrary", given))
     except (OSError, ValueError, RecursionError, QuireError):
         fallback._problem = "Z-Library configuration could not be read. Check quire_sources.json and its environment variables."
         logging.getLogger("quire").warning(fallback._problem)

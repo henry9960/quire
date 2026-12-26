@@ -128,6 +128,20 @@ def main():
     p = subprocess.run([start[0], "--help"], env=SHORT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
     assert p.returncode == 0 and "Setting up" in p.stdout and "--library" in p.stdout, p.stdout + p.stderr
 
+    print("- on a Mac without Python", flush=True)
+    bare, text = room / "bare", (app / "Start Quire.command").read_text(encoding="utf-8")
+    for place in ("/Library/Frameworks", "/opt/homebrew", "/usr/local"):
+        text = text.replace(place, str(room / "none"))
+    alone = app / "Without Python.command"
+    alone.write_text(text, encoding="utf-8")
+    alone.chmod(0o755)
+    bare.mkdir()
+    p = subprocess.run([str(alone), "--help"], env={**SHORT, "HOME": str(bare)}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+    print(p.stdout, p.stderr, flush=True)
+    assert p.returncode == 0 and "Fetching Python" in p.stdout and "--library" in p.stdout
+    assert (bare / ".quire" / "env" / "bin" / "python").resolve().is_relative_to((bare / ".quire" / "python").resolve())
+    alone.unlink()
+
     print("- its folder has moved", flush=True)
     app.rename(room / "moved")
     subprocess.run(["open", str(HOME / "Quire.app")], check=True)

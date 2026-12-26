@@ -62,7 +62,7 @@ class Job:
 
 class Jobs:
     def __init__(self):
-        self._pools = {name: ThreadPoolExecutor(1, thread_name_prefix=name) for name in ("library", "device", "mail", "online", "lookup", "ideas")}
+        self._pools = {name: ThreadPoolExecutor(1, thread_name_prefix=name) for name in ("library", "device", "mail", "online", "lookup", "ideas", "setup")}
         self._jobs: dict[int, Job] = {}
         self._numbers = itertools.count(1)
         self._lock = threading.Lock()

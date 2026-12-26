@@ -286,7 +286,7 @@ dialog form > .error:not(:empty) { margin: 0 26px 10px; }
 .ways { display: grid; gap: 8px; }
 .way { display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; background: var(--lit); border-radius: 10px; padding: 13px 15px; }
 .way b { font-weight: 500; display: block; } .way .badge { justify-self: end; }
-.find { display: flex; gap: 8px; width: 100%; max-width: 620px; margin: 0 0 14px; } .find input { flex: 1; min-width: 0; }
+.find { display: flex; gap: 8px; width: 100%; max-width: 620px; margin: 0 0 14px; } .find input { flex: 1; min-width: 0; } .ask { gap: 8px 14px; margin: 0 0 14px; }
 .aside { display: flex; gap: 8px; color: var(--text-2); margin-bottom: 18px; }
 .search-rating { display: inline-flex; align-items: center; gap: 7px; margin: 4px 0; }
 .search-rating-stars { position: relative; display: inline-block; color: var(--muted); white-space: nowrap; font-size: 16px; line-height: 1.2; }

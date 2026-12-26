@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from quire import sources, zlibrary_source
+from quire.jobs import Jobs
 from quire.sources import Finder, Found, Web
 from quire.util import QuireError
 from quire.zlibrary_source import ZLibraryMCP
@@ -72,7 +74,7 @@ def test_mcp_cannot_copy_arbitrary_local_file(monkeypatch, tmp_path):
     assert not (tmp_path / 'result').exists()
 
 
-@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check'), ('setup','quire.setup_search'), ('node','Node.js 22')])
+@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check'), ('setup','sets itself up'), ('node','newer Node.js'), ('auth','email and password')])
 def test_bridge_error_codes_do_not_expose_upstream_body(monkeypatch, code, message):
     monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: 'node')
     def run(cmd, given, timeout, env):
@@ -119,8 +121,79 @@ def test_bad_config_does_not_break_app_start(monkeypatch, tmp_path):
 
 def test_without_node_it_says_how_to_set_up(monkeypatch):
     monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: None)
-    with pytest.raises(QuireError, match='quire.setup_search'):
-        made().search('Emma')
+    problem, = Finder(made()).search('Emma')['problems']
+    assert 'sets itself up' in problem['message'] and problem['setup'] is True
+
+
+def test_a_typed_login_is_used_at_once_and_comes_first(monkeypatch, tmp_path):
+    for name in ('ZLIB_EMAIL', 'ZLIB_PASSWORD', 'ZLIBRARY_EMAIL', 'ZLIBRARY_PASSWORD'):
+        monkeypatch.delenv(name, raising=False)
+    shutil.copy(Path(zlibrary_source.__file__).parents[1] / 'quire_sources.json', tmp_path)
+    monkeypatch.setenv('QUIRE_CUSTOM_SOURCES_FILE', str(tmp_path / 'quire_sources.json'))
+    used = []
+    def run(command, given, timeout, env):
+        used.append((env.get('ZLIBRARY_EMAIL'), env.get('ZLIBRARY_PASSWORD')))
+        return SimpleNamespace(returncode=0, stdout='{"ok": true, "data": {"books": []}}')
+    monkeypatch.setattr(zlibrary_source, '_run', run)
+    monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: 'node')
+    finder = Finder()
+    assert finder.sources()[0].needs_login and 'needs your login' in finder.search('Emma')['problems'][0]['message'] and not used
+    zlibrary_source.save_login(' me@example.org ', ' pass"%word! ')
+    finder.reload()
+    assert not finder.search('Emma')['problems'] and used == [('me@example.org', ' pass"%word! ')]
+    assert 'word' not in zlibrary_source.LOGIN.read_text()
+    monkeypatch.setenv('ZLIB_EMAIL', 'old@example.org')
+    monkeypatch.setenv('ZLIB_PASSWORD', 'old')
+    finder.reload()
+    finder.search('Emma')
+    assert used[-1][0] == 'me@example.org'
+    zlibrary_source.forget_login()
+    finder.reload()
+    finder.search('Emma')
+    assert used[-1] == ('old@example.org', 'old')
+
+
+@pytest.mark.parametrize('email, password', [('', 'x'), ('me', 'x'), ('a b@c.d', 'x'), ('me@example.org', '')])
+def test_half_a_login_is_not_saved(email, password):
+    with pytest.raises(QuireError):
+        zlibrary_source.save_login(email, password)
+    assert not zlibrary_source.saved_email()
+
+
+@pytest.mark.parametrize('code, state, says', [(0, 'done', ''), (1, 'failed', 'carries on where it stopped'), (2, 'failed', 'already being set up')])
+def test_the_setup_runs_beside_quire(monkeypatch, tmp_path, code, state, says):
+    (tmp_path / 'quire').mkdir()
+    (tmp_path / 'quire' / '__init__.py').write_text('')
+    (tmp_path / 'quire' / 'setup_search.py').write_text(f"print('@quire 0.35 its Python packages', flush=True)\nimport time; time.sleep(1); raise SystemExit({code})")
+    monkeypatch.setattr(zlibrary_source.setup_search, 'APP', tmp_path)
+    jobs = Jobs()
+    job = jobs.start('setup', 'setup', 'Setting up', 1, zlibrary_source.set_up)
+    seen = set()
+    while job.state in ('waiting', 'running'):
+        seen.add((job.current, job.view()['percent']))
+        time.sleep(0.02)
+    assert ('its Python packages', 35) in seen and job.state == state and says in job.error
+
+
+def test_stopping_the_setup_stops_what_it_started(monkeypatch, tmp_path):
+    (tmp_path / 'quire').mkdir()
+    (tmp_path / 'quire' / '__init__.py').write_text('')
+    beat = tmp_path / 'beat'
+    inner = f"import time\nwhile True: open({str(beat)!r}, 'a').write('.'); time.sleep(0.05)"
+    (tmp_path / 'quire' / 'setup_search.py').write_text(f"import subprocess, sys; subprocess.run([sys.executable, '-c', {inner!r}])")
+    monkeypatch.setattr(zlibrary_source.setup_search, 'APP', tmp_path)
+    job = Jobs().start('setup', 'setup', 'Setting up', 1, zlibrary_source.set_up)
+    end = time.monotonic() + 20
+    while not beat.exists():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    job.cancel()
+    while job.state == 'running':
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    size = beat.stat().st_size
+    time.sleep(0.4)
+    assert job.state == 'cancelled' and beat.stat().st_size == size
 
 
 @pytest.mark.parametrize('start', [b'', b'\xef\xbb\xbf'])

@@ -23,7 +23,7 @@ def test_the_starter_can_be_opened_in_finder():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a Mac's or Linux's shell")
-def test_a_mac_without_python_is_told_what_to_install(tmp_path):
+def test_a_mac_that_cant_get_python_is_told_why(tmp_path):
     copy = tmp_path / "it's here" / STARTER.name
     copy.parent.mkdir()
     text = STARTER.read_text(encoding="utf-8")
@@ -31,8 +31,10 @@ def test_a_mac_without_python_is_told_what_to_install(tmp_path):
         assert place in text
         text = text.replace(place, str(tmp_path / "none"))
     copy.write_text(text, encoding="utf-8")
+    copy.with_name("quire").mkdir()
+    copy.with_name("quire").joinpath("programs.txt").write_text("# nothing for this computer\n")
     p = subprocess.run(["/bin/bash", str(copy)], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    assert p.returncode == 1 and "needs Python 3.11 or newer" in p.stdout and "python.org" in p.stdout
+    assert p.returncode == 1 and "Fetching Python" in p.stdout and "couldn't fetch the Python it needs" in p.stdout
 
 
 def test_the_app_starts_this_copy_and_is_written_only_when_it_changes(tmp_path, monkeypatch):

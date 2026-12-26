@@ -20,7 +20,7 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
-from . import articles, booktext, clippings, convert, formats, mail, online, sidecar
+from . import articles, booktext, clippings, convert, formats, mail, online, sidecar, zlibrary_source
 from .devices.base import PROFILES, TAG
 from .devices.manager import DeviceManager
 from .dressing import Dressing
@@ -58,6 +58,7 @@ class Service:
         self.ideas = Ideas(self)
         self.small = SmallBooks(self)
         self.finder = Finder()
+        self._setup: Job | None = None
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
         self.synced: dict | None = None  # what the latest sync found, for the interface
         self.jobs.after = lambda job: job.kind in ("import", "fetch", "get", "links", "addsend", "convert") and self.study()
@@ -70,6 +71,12 @@ class Service:
         for f in self.kept.iterdir():
             if f.suffix == ".part" or "-" not in f.name:  # Quire was closed while it was making one
                 f.unlink(missing_ok=True)
+
+    def set_up_search(self) -> Job:
+        """Install what Find books needs. Asking again while that goes on gives the same job."""
+        if not self._setup or self._setup.state not in ("waiting", "running"):
+            self._setup = self.jobs.start("setup", "setup", "Setting up Find books", 1, zlibrary_source.set_up)
+        return self._setup
 
     # -- the text of books, for the ideas ---------------------------------
     def text(self, book_id: int) -> booktext.BookText:

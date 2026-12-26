@@ -376,6 +376,10 @@ def _dotenv(file: Path) -> dict[str, str]:
 
 
 
+class NeedsSetup(QuireError):
+    """The search program isn't there or doesn't start. Setting it up again helps."""
+
+
 class Finder:
     """Z-Library only. Search failures remain visible without losing the rest of the app."""
 
@@ -390,6 +394,11 @@ class Finder:
     def sources(self):
         return [self._source]
 
+    def reload(self) -> None:
+        """Take over a login that was typed in or forgotten."""
+        from .zlibrary_source import configured
+        self._source = configured()
+
     def search(self, query: str, agent: bool = False) -> dict:
         query = " ".join(query.split())[:200]
         if not query:
@@ -398,7 +407,7 @@ class Finder:
         try:
             found = source.search(query)
         except QuireError as e:
-            return {"results": [], "problems": [{"source": source.name, "message": str(e)}]}
+            return {"results": [], "problems": [{"source": source.name, "message": str(e), "setup": isinstance(e, NeedsSetup)}]}
         except Exception as e:
             log.warning("Z-Library search failed (%s)", type(e).__name__)
             return {"results": [], "problems": [{"source": source.name, "message": "Z-Library returned an unreadable response."}]}

@@ -10,6 +10,11 @@ set "HOMEDIR=%USERPROFILE%\.quire"
 set "ENVDIR=%HOMEDIR%\env"
 set "PY=%ENVDIR%\Scripts\python.exe"
 set "STAMP=%ENVDIR%\installed.txt"
+if not exist "%APP%requirements.txt" (
+  echo Quire has to be taken out of its zip file first. Right-click the zip file, choose Extract All, and open this in the new folder.
+  pause
+  exit /b 1
+)
 if not exist "%HOMEDIR%" mkdir "%HOMEDIR%"
 call :ready && goto run
 rem Setup holds this file open, so that a second start can't get in its way.
@@ -49,7 +54,7 @@ exit /b %errorlevel%
 set "TAKEN="
 set "FAILED="
 call :ready && exit /b 0
-echo Setting up Quire. This happens once and needs the internet.
+echo Setting up Quire. This happens once, needs the internet and takes a minute or two.
 rem An environment that was half made, or whose Python has been removed, is made again.
 if exist "%ENVDIR%" (
   "%PY%" -c "import pip" >nul 2>&1 || rmdir /s /q "%ENVDIR%"
@@ -57,14 +62,40 @@ if exist "%ENVDIR%" (
 if not exist "%PY%" (
   py -3 -m venv "%ENVDIR%" 2>nul || python -m venv "%ENVDIR%" 2>nul
 )
-set "FAILED=Quire needs Python 3.11 or newer. Install it from https://www.python.org/downloads/ and run this again."
+rem A Python that is too old, or newer than Quire's parts are made for, won't do.
+"%PY%" -c "import sys; sys.exit(not (3, 11) <= sys.version_info < (3, 15))" >nul 2>&1 || rmdir /s /q "%ENVDIR%" 2>nul
+set "FAILED=Quire couldn't fetch the Python it needs. Check your internet connection and run this again."
+if not exist "%PY%" call :python || exit /b 1
 if not exist "%PY%" exit /b 1
-"%PY%" -c "import sys; sys.exit(sys.version_info < (3, 11))" || (
-  rmdir /s /q "%ENVDIR%"
-  exit /b 1
-)
 set "FAILED=Setup didn't finish. Check your internet connection and run this again."
 "%PY%" -m pip install --disable-pip-version-check -q -r "%APP%requirements.txt" || exit /b 1
 copy /y "%APP%requirements.txt" "%STAMP%" >nul
 set "FAILED="
+exit /b 0
+
+:python
+rem Without a Python to use, Quire fetches its own into its folder. Nothing is installed for the whole computer.
+echo Fetching Python. This computer doesn't have one that Quire can use.
+set "TOOLS=%HOMEDIR%\tools"
+for /f "usebackq tokens=1-5" %%a in ("%APP%quire\programs.txt") do if "%%a %%c"=="uv windows" (
+  set "UVNAME=uv-%%b"
+  set "UVSUM=%%d"
+  set "UVURL=%%e"
+)
+set "UV=%TOOLS%\%UVNAME%\uv.exe"
+if not exist "%UV%" call :uv || exit /b 1
+set "UV_PYTHON_INSTALL_DIR=%HOMEDIR%\python"
+set "UV_PYTHON_INSTALL_REGISTRY=0"
+"%UV%" venv -q --no-config --managed-python --python 3.12 --seed "%ENVDIR%"
+exit /b %errorlevel%
+
+:uv
+set "NEW=%TOOLS%\new-uv"
+if exist "%NEW%" rmdir /s /q "%NEW%"
+mkdir "%NEW%\out"
+"%SystemRoot%\System32\curl.exe" -fsSL --retry 3 -o "%NEW%\uv.zip" "%UVURL%" || exit /b 1
+"%SystemRoot%\System32\certutil.exe" -hashfile "%NEW%\uv.zip" SHA256 | "%SystemRoot%\System32\find.exe" /i "%UVSUM%" >nul || exit /b 1
+"%SystemRoot%\System32\tar.exe" -xf "%NEW%\uv.zip" -C "%NEW%\out" || exit /b 1
+move "%NEW%\out" "%TOOLS%\%UVNAME%" >nul || exit /b 1
+rmdir /s /q "%NEW%"
 exit /b 0

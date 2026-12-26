@@ -26,7 +26,7 @@ from urllib.parse import quote, urlsplit
 from flask import Flask, Response, g, jsonify, redirect, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import __version__, clippings, convert, mail, online, sidecar
+from . import __version__, clippings, convert, mail, online, setup_search, sidecar, zlibrary_source
 from .epub import Epub, parse_html
 from .jobs import Job
 from .service import Service
@@ -516,6 +516,32 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.get("/api/find")
     def find():
         return jsonify(service.finder.search(request.args.get("q", ""), agent=g.get("agent", False)))
+
+    # Only for the window: an assistant can't sign in or install anything.
+    def finding():
+        source = service.finder.sources()[0]
+        return {"ready": setup_search.installed(), "needs_login": getattr(source, "needs_login", False), "saved": zlibrary_source.saved_email()}
+
+    @app.get("/api/find/status")
+    def find_status():
+        return jsonify(finding())
+
+    @app.post("/api/find/setup")
+    def find_setup():
+        return started(service.set_up_search())
+
+    @app.put("/api/find/login")
+    def save_find_login():
+        d = body()
+        zlibrary_source.save_login(str(d.get("email") or ""), str(d.get("password") or ""))
+        service.finder.reload()
+        return jsonify(finding())
+
+    @app.delete("/api/find/login")
+    def forget_find_login():
+        zlibrary_source.forget_login()
+        service.finder.reload()
+        return jsonify(finding())
 
     @app.post("/api/get")
     def get_book():

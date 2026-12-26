@@ -22,7 +22,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/articles.py` | Turning a link into a book |
 | `quire/mcp.py` | The server for assistants |
 | `quire/mac.py`, `keychain.py` | The app, menus and passwords on a Mac. `Start Quire.command` starts it there |
-| `quire/tools.py`, `setup_search.py` | Finding other programs, and setting up Find books |
+| `quire/tools.py`, `programs.txt`, `setup_search.py` | Finding other programs, fetching missing ones, and setting up Find books |
 | `quire/ideas/` | Reading aids, looks and other extras |
 | `quire/static/` | The page: `app.js` the library, `folders.js` the category folders, `reader.js` the reader, `ui.js` shared pieces |
 

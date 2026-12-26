@@ -1,9 +1,12 @@
 """Finding programs, and the setup of Find books. test_search_for_real.py runs that setup for real."""
+import hashlib
+import io
 import json
 import os
 import shutil
 import ssl
 import sys
+import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -73,11 +76,12 @@ def test_a_python_without_certificates_uses_the_macs(mac, monkeypatch, tmp_path,
 @pytest.fixture
 def computer(monkeypatch, tmp_path):
     """A computer with Node and uv, where the steps only say that they ran."""
-    c = SimpleNamespace(programs={"node": "/x/node", "uv": "/x/uv", "npm": "/x/npm"}, versions={"/x/node": (22, 0, 0), "/x/uv": (0, 6, 0)},
+    c = SimpleNamespace(programs={"node": "/x/node", "uv": "/x/uv", "npm": "/x/npm"}, versions={"/x/node": (22, 0, 0), "/x/uv": (0, 6, 0), "/own/node": (24, 24, 0), "/own/uv": (0, 14, 0)},
                         ran=[], works=[False, True], fetched=False)
     monkeypatch.setattr(setup_search, "find_program", c.programs.get)
     monkeypatch.setattr(setup_search, "version", c.versions.get)
-    monkeypatch.setattr(setup_search, "run", lambda what, command, folder, env: c.ran.append(command))
+    monkeypatch.setattr(setup_search, "run", lambda what, command, folder, env, share=0: c.ran.append(command))
+    monkeypatch.setattr(setup_search, "fetch_program", lambda name: None)  # as on a computer nothing can be fetched for
     monkeypatch.setattr(setup_search, "ready", lambda node, env: ["search_books"] if c.works.pop(0) else [])
     monkeypatch.setattr(setup_search, "fetched", lambda: c.fetched)
     monkeypatch.setattr(setup_search, "APP", tmp_path)
@@ -113,6 +117,60 @@ def test_what_is_missing_or_too_old_is_said(computer, capsys, name, has, says):
         computer.versions[f"/x/{name}"] = has
     assert setup_search.main() == 1 and not computer.ran
     assert says in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("has", [None, (0, 5, 0), ()])
+def test_a_missing_or_old_program_is_fetched(computer, monkeypatch, has):
+    asked = []
+    monkeypatch.setattr(setup_search, "fetch_program", lambda name: asked.append(name) or f"/own/{name}")
+    for name in ("node", "uv"):
+        if has is None:
+            computer.programs[name] = None
+        else:
+            computer.versions[f"/x/{name}"] = has
+    assert setup_search.main() == 0 and asked == ["node", "uv"]
+    assert computer.ran[1][0] == "/own/uv"
+
+
+def test_without_the_internet_it_says_so(computer, monkeypatch, capsys):
+    def offline(name):
+        raise OSError("no address")
+    monkeypatch.setattr(setup_search, "fetch_program", offline)
+    computer.programs["node"] = None
+    assert setup_search.main() == 1 and "Check your internet connection" in capsys.readouterr().err
+
+
+def test_two_at_once_keep_out_of_each_others_way(computer):
+    with setup_search.alone() as free:
+        assert free and setup_search.main() == setup_search.BUSY and not computer.ran
+    assert setup_search.main() == 0
+
+
+def test_only_the_right_file_is_kept(monkeypatch, tmp_path):
+    """The program comes out of its archive only when that has the expected SHA-256."""
+    whole = io.BytesIO()
+    with zipfile.ZipFile(whole, "w") as z:
+        z.writestr("node-v1/node.exe", b"program")
+        z.writestr("node-v1/npm.cmd", b"npm")
+    given = tmp_path / "node.zip"
+    given.write_bytes(whole.getvalue())
+    monkeypatch.setattr(tools, "_home", lambda: tmp_path / "tools")
+    row = ["1.0", "0" * 64, given.as_uri()]
+    monkeypatch.setattr(tools, "_row", lambda name: tuple(row))
+    with pytest.raises(OSError, match="isn't the file"):
+        tools.fetch_program("node")
+    assert not list((tmp_path / "tools").iterdir()) and tools.own_program("node") is None
+    row[1] = hashlib.sha256(whole.getvalue()).hexdigest()
+    seen = []
+    found = tools.fetch_program("node", seen.append)
+    assert seen[-1] == 1 and same(found, tmp_path / "tools" / "node-1.0" / "node.exe")
+    assert [p.name for p in (tmp_path / "tools").iterdir()] == ["node-1.0"]
+
+
+def test_every_kind_of_computer_has_its_programs():
+    rows = [line.split() for line in tools.PROGRAMS.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+    assert {(r[0], r[2]) for r in rows} == {(p, c) for p in ("uv", "node") for c in ("windows", "mac-arm64", "mac-x86_64")}
+    assert all(len(r) == 5 and len(r[3]) == 64 and r[1] in r[4] and r[4].startswith(("https://github.com/astral-sh/uv/", "https://nodejs.org/dist/")) for r in rows)
 
 
 def test_a_step_that_fails_stops_the_setup(computer, monkeypatch, capsys):

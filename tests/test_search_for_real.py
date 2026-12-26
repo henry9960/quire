@@ -18,7 +18,7 @@ import pytest
 
 from quire import setup_search, zlibrary_source
 from quire.sources import Finder
-from quire.tools import find_program
+from quire.tools import fetch_program, find_program, own_program
 
 pytestmark = pytest.mark.skipif(not os.environ.get("QUIRE_REAL_SETUP"), reason="downloads the real search program")
 APP = Path(setup_search.__file__).parents[1]
@@ -50,9 +50,11 @@ def finish(python=sys.executable):
 
 
 def test_setup(tmp_path):
-    assert find_program("node") and find_program("uv"), "not found with the PATH that Finder gives"
     if (APP / "quire/integrations/zlibrary/node_modules").exists() and not os.environ.get("CI"):
         pytest.skip("this computer's own setup is left as it is")
+    for name in ("node", "uv"):  # Quire's own copies, whatever this computer has
+        assert setup_search.version(fetch_program(name)) >= {"node": setup_search.NODE, "uv": setup_search.UV}[name]
+        assert find_program(name) == own_program(name)
     first = start()
     for line in first.stdout:  # stopped half-way through the Python packages
         if line.startswith("2 of 3"):

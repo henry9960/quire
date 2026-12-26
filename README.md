@@ -5,16 +5,20 @@ convert them, and move them to and from a Kindle.
 
 ## Start
 
-Double-click **Start Quire.cmd**. The first run needs [Python 3.11+](https://www.python.org/downloads/) and the
-internet, and sets up its own environment in `%USERPROFILE%\.quire`. Your books go in `%USERPROFILE%\Quire Library`.
+1. Download Quire. If it's a zip file, right-click it and choose *Extract All* first.
+2. Double-click **Start Quire.cmd**. The first time, it fetches what it needs, which takes a minute or two and needs the internet.
+3. To search for books, open **Find books** and add your Z-Library login. The first time, Quire gets its search ready by itself.
+
+You don't have to install anything first. If Windows says it protected your PC, and you trust where your copy came from, choose
+*More info*, then *Run anyway*. Your books go in `%USERPROFILE%\Quire Library`, and Quire's own files in `%USERPROFILE%\.quire`.
+If the computer has no suitable Python (3.11 to 3.14), Quire keeps its own copy there.
 
 Options: `Start Quire.cmd --library D:\Books` keeps the library elsewhere. `--browser` uses your web browser; stop it
 with *Quit Quire* in Settings or by closing the console window. `--no-usb` leaves plugged-in devices alone.
 
 ### On a Mac
 
-You need macOS 13 or newer, [Python 3.11+](https://www.python.org/downloads/) (from python.org or Homebrew; the one that
-comes with Apple's developer tools is too old) and, for the first run, the internet.
+You need macOS 13 or newer and, for the first run, the internet. Quire fetches the rest by itself.
 
 1. Put the `quire` folder in your home folder. If it's in Downloads, Documents or on the Desktop, macOS may ask
    whether Quire may look there.
@@ -123,7 +127,9 @@ The full-width search bar accepts a title or author. Results show stars and a nu
 of five when Z-Library supplies one; unrated books have no stars. This is the source's rating,
 not your personal library rating. *Get* adds the book; *Get and send* also sends it to your Kindle.
 
-Set it up once on each computer, from the `quire` folder: `python -m quire.setup_search` (`python3` on a Mac).
+The first time you open it, Quire installs its search program. That takes a few minutes and about 600 MB, and you can use the rest
+of Quire meanwhile. Add your Z-Library login there or in Settings. The password is kept in Windows Credential Manager or your
+Mac's Keychain, so it isn't in the `quire` folder if you pass that on. A login in a `.env` file is, so take that file out first.
 
 See [Z-Library setup and diagnostics](docs/ZLIBRARY.md). The previous Gutenberg, Standard Ebooks,
 OPDS and configurable HTML/JSON search providers and catalogue picker have been removed. Old
@@ -151,8 +157,8 @@ claude mcp add quire --scope user -- "$HOME/.quire/env/bin/python" "$HOME/quire/
 by default Quire reads `quire_sources.json` in the app folder. Only its first Z-Library entry is
 used. `${NAME}` placeholders read environment variables or the `.env` beside the JSON file.
 `ZLIBRARY_EMAIL` and `ZLIBRARY_PASSWORD` are also accepted directly, with `ZLIB_EMAIL` and
-`ZLIB_PASSWORD` supported for existing local setups. To set your login, copy `.env.example` to `.env` and fill in the
-email and password. Git ignores `.env` but not `quire_sources.json`, so never type a login into that one.
+`ZLIB_PASSWORD` supported for existing local setups. A login typed into Quire comes before these. To use a file instead,
+copy `.env.example` to `.env` and fill in the email and password. Git ignores `.env` but not `quire_sources.json`, so never type a login into that one.
 `ZLIB_URL` is only a note of the website: Quire doesn't read it.
 Restart Quire after changing settings. No credentials are sent in command-line arguments.
 

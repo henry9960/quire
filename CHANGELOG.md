@@ -2,11 +2,16 @@
 
 ## 26 December 2026
 
+### Starting
+- Nothing has to be installed first. If a computer has no suitable Python, *Start Quire* fetches one for itself.
+- *Find books* sets itself up the first time you open it, with everything it needs.
+- Type your Z-Library login in *Find books* or Settings. A `.env` file still works, but isn't needed.
+
 ### On a Mac
 - Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.
 - Kindles and Kobos are found, filled, read and ejected on a Mac. This hasn't been tried with a real one yet.
 - Passwords are kept in your Mac's Keychain. Covers use the Mac's own fonts, and books that Apple Books keeps as folders can be added.
-- *Find books* works on a Mac. Set it up once, on a Mac or Windows, with `python -m quire.setup_search` (`python3` on a Mac).
+- *Find books* works on a Mac.
 
 ### New look
 - Categories are folders that open as you point at them. They stay in one row: drag it sideways to see more.

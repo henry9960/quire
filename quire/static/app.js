@@ -277,7 +277,7 @@ function go(view, device = null) {
   drawWhere();
   if (view === 'library') return reload().catch(fail);
   if (view === 'highlights') drawHighlights().catch(fail);
-  if (view === 'find') { drawFind(); content.querySelector('.find input').focus(); }
+  if (view === 'find') { drawFind(); content.querySelector('.find input').focus(); openFind().catch(fail); }
   if (view === 'device') loadDevice().catch(fail);
   if (ideaView(view)) { content.replaceChildren(); ideaDraw(ideaView(view)); }
 }
@@ -696,6 +696,13 @@ async function poll() {
   polling = false;
 }
 function finished(j) {
+  if (j.kind === 'setup') {
+    const ok = j.state === 'done';
+    S.finder = { ...S.finder, ready: ok, job: false, failed: !ok };
+    toast(ok ? 'Find books is ready' : j.error || 'Stopped', { sticky: j.state === 'failed' });
+    if (S.view === 'find') drawFind();
+    return;
+  }
   const bad = j.results.filter(r => !r.ok).map(r => `${r.title}: ${r.message}`), notes = j.results.filter(r => r.ok && r.message && r.result !== 'same').map(r => `${r.title}: ${r.message}`);
   const n = k => j.results.filter(r => r.result === k).length, done = { send: 'sent', email: 'emailed', convert: 'converted', export: 'saved', remove: 'removed', amazon: 'ready', listen: 'read aloud' }[j.kind];
   let text = j.state === 'failed' ? j.error : '';
@@ -822,19 +829,50 @@ function folderDialog() {
 }
 
 // -- finding books ------------------------------------------------------------------------------------------
+// The search program is installed by itself the first time this page is opened. A setup that failed waits for the button.
+async function openFind() {
+  S.finder = { ...S.finder, ...await api('/api/find/status') };
+  if (!S.finder.ready && !S.finder.job && !S.finder.failed) await setUpFind();
+  else if (S.view === 'find') drawFind();
+}
+async function setUpFind() {
+  S.finder = { ...S.finder, ready: false, failed: false, job: true };
+  try { track((await api('/api/find/setup', { method: 'POST', json: {} })).job); } catch (e) { S.finder.job = false; S.finder.failed = true; fail(e); }
+  if (S.view === 'find') drawFind();
+}
+function loginDialog() {
+  const saved = S.finder?.saved || '', email = h('input', { type: 'email', value: saved, placeholder: 'you@example.com', autocomplete: 'off', required: true }), password = h('input', { type: 'password', autocomplete: 'off', required: true });
+  const keep = async (method, json) => { S.finder = { ...S.finder, ...await api('/api/find/login', { method, json }) }; if (S.view === 'find') drawFind(); };
+  const el = dialog('Z-Library login', [
+    h('p', { class: 'hint' }, 'The email and password you use on Z-Library. You need an account there to search it.'),
+    field('Email', email), field('Password', password, `Kept in ${mac ? 'your Mac\u2019s Keychain' : 'Windows Credential Manager'}, not in Quire\u2019s own files.`),
+  ], {
+    left: saved && h('button', { type: 'button', class: 'danger', onclick: async () => { try { await keep('DELETE'); el.close(); toast('Z-Library login removed'); } catch (e) { fail(e); } } }, 'Remove'),
+    onsave: async () => { await keep('PUT', { email: email.value, password: password.value }); toast('Z-Library login saved'); },
+  });
+  (saved ? password : email).focus();
+}
 function drawFind() {
-  const { hunt } = S, input = h('input', { type: 'search', value: hunt.text, placeholder: 'Search Z-Library by title or author', 'aria-label': 'Title or author', autocomplete: 'off', spellcheck: 'false' });
+  const { hunt, finder = { ready: true } } = S, input = h('input', { type: 'search', value: hunt.text, placeholder: 'Search Z-Library by title or author', 'aria-label': 'Title or author', autocomplete: 'off', spellcheck: 'false' });
   const get = async (f, then) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key } }); if (then) S.after.set(j.id, then); track(j); } catch (e) { fail(e); } };
   const found = f => h('div', { class: 'found' }, h('div', {}, h('b', {}, f.title), h('p', {}, f.authors.join(', ') || 'Unknown author'), searchRating(f.rating),
     h('small', { class: 'hint' }, [f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
   h('div', { class: 'row-of' }, h('button', { onclick: () => get(f) }, 'Get'), h('button', { class: 'primary', onclick: () => get(f, deliver) }, 'Get and send')));
+  $('#tools').replaceChildren(...(finder.needs_login ? [] : [h('button', { class: 'plain', onclick: loginDialog }, 'Login')]));
+  const typed = content.querySelector('.find input');
+  if (typed) input.value = typed.value;
+  const focused = typed && document.activeElement === typed;
   content.replaceChildren(h('div', { class: 'page' },
-    h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy }, 'Search')),
+    h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy || !finder.ready || finder.needs_login }, 'Search')),
+    finder.needs_login && h('div', { class: 'row-of ask' }, h('p', {}, 'Searching needs your Z-Library login.'), h('button', { class: 'primary', onclick: loginDialog }, 'Add login')),
+    !finder.ready && (finder.failed ? h('div', { class: 'row-of ask' }, h('p', { class: 'error' }, 'Find books isn\u2019t set up yet.'), h('button', { onclick: setUpFind }, 'Try again'))
+      : h('p', { class: 'hint' }, 'Getting Find books ready. This happens once and takes a few minutes. You can use the rest of Quire meanwhile.')),
     hunt.busy ? h('p', { class: 'hint' }, 'Searching Z-Library…')
-      : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'No matching books returned. Try another title or author, or check the catalogue messages above.')]));
+      : hunt.results && [hunt.problems.map(p => [h('p', { class: 'error' }, p.message.startsWith(p.source) ? p.message : `${p.source}: ${p.message}`), p.setup && h('button', { onclick: () => { hunt.results = null; setUpFind(); } }, 'Set it up again')]), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'No matching books returned. Try another title or author, or check the catalogue messages above.')]));
+  if (focused) input.focus();
 }
 async function search(text) {
-  if (!text.trim() || S.hunt.busy) return;
+  if (!text.trim() || S.hunt.busy || !S.finder?.ready || S.finder.needs_login) return;
   S.hunt = { text, results: null, problems: [], busy: true };
   drawFind();
   try { const got = await api(`/api/find?q=${encodeURIComponent(text)}`); Object.assign(S.hunt, got); } catch (e) { fail(e); }
@@ -882,13 +920,16 @@ async function drawHighlights() {
 const HOSTS = { 'gmail.com': 'smtp.gmail.com', 'googlemail.com': 'smtp.gmail.com', 'icloud.com': 'smtp.mail.me.com', 'me.com': 'smtp.mail.me.com', 'yahoo.com': 'smtp.mail.yahoo.com', 'yahoo.co.uk': 'smtp.mail.yahoo.com', 'fastmail.com': 'smtp.fastmail.com', 'aol.com': 'smtp.aol.com' };
 async function settingsDialog() {
   let s;
-  try { s = await api('/api/settings'); } catch (e) { return fail(e); }
+  let found;
+  try { [s, found] = await Promise.all([api('/api/settings'), api('/api/find/status')]); } catch (e) { return fail(e); }
+  S.finder = { ...S.finder, ...found };
   const line = (title, text, act) => h('div', { class: 'line' }, h('div', {}, h('b', {}, title), text && h('p', { class: 'hint' }, text)), act);
   const go = (label, name, run, stay) => h('button', { type: 'button', 'aria-label': name, onclick: () => { if (!stay) el.close(); run(); } }, label);
   const el = dialog('Settings', [
     line('Send to Kindle by email', s.mail ? `To ${s.mail.kindle}` : 'No cable needed.', go(s.mail ? 'Change' : 'Set up', 'Email settings', () => mailDialog())),
     h('label', { class: 'line' }, h('div', {}, h('b', {}, 'Fill in missing details'), h('p', { class: 'hint' }, 'Looks new books up on Open Library and Google Books by title, author and ISBN.')),
       h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } })),
+    line('Z-Library login', found.saved || (found.needs_login ? 'For Find books.' : 'Set in the .env file.'), go(found.needs_login ? 'Add' : 'Change', 'Z-Library login', loginDialog)),
     line('Folder or memory card', 'Use one as if it were a Kindle or Kobo.', go('Choose', 'Choose a folder or memory card', folderDialog)),
     line('Links in the sidebar', S.links.map(l => l.name).join(', '), go('Edit', 'Edit links', linksDialog)),
     line('Trash', s.trash.items ? `${plural(s.trash.items, 'item')}, ${size(s.trash.size)}` : 'Empty', s.trash.items > 0 && go('Show', 'Show the trash', trashDialog)),
