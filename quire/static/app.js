@@ -1,8 +1,8 @@
-import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
+import { api, coverOf, dialog, face, fail, field, h, icon, loadPrefs, menu, plain, plural, prefs, savePrefs, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
 import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
-import { folderRow, folderTile, newFolderTile, travel } from './folders.js';
+import { folderRow, folderTile, newFolderTile } from './folders.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -20,7 +20,7 @@ try {
   for (const r of loaded) if (r.status === 'rejected') console.error(r.reason);
 } catch (e) { console.error(e); }
 for (const k of ['sort', 'desc', 'layout', 'cover']) if (typeof prefs.view[k] === typeof S[k]) S[k] = prefs.view[k];
-const unfolded = new Set(prefs.view.unfolded || ['tags']); // categories open in the sidebar, 'tags' for the tags in none, 'folders' when the big folders are put away
+const unfolded = new Set(prefs.view.unfolded || []); // categories open in the sidebar, 'tags' for the tags in none, 'folders' when the big folders are put away
 const remember = () => { prefs.view = { sort: S.sort, desc: S.desc, layout: S.layout, cover: S.cover, unfolded: [...unfolded].slice(-60) }; savePrefs(); };
 const quoted = v => `"${v.replaceAll('"', '""')}"`;
 // One series is read in its own order, whatever the chosen sort.
@@ -78,14 +78,14 @@ async function loadMore() {
     S.books.push(...fresh);
     if (!fresh.length) S.total = S.books.length;
     const holder = content.querySelector('.grid, tbody');
-    holder?.append(...fresh.map(S.layout === 'grid' ? card : row));
+    holder?.append(...fresh.map(S.layout === 'grid' ? keptCard : row));
   } catch (e) { fail(e); } finally { more = false; }
 }
 content.addEventListener('scroll', () => { if (content.scrollTop + content.clientHeight > content.scrollHeight - 900) loadMore(); }, { passive: true });
 
 // -- sections --------------------------------------------------------------------------
 let typing;
-const openGroups = new Set(['Authors']);
+const openGroups = new Set();
 const has = (k, v) => S.view === 'library' && S.filters.some(x => x.field === k && x.value === v);
 const item = (label, n, current, go, pic) => h('button', { class: 'nav', 'aria-current': current ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); clearTimeout(typing); S.text = ''; $('#search input').value = ''; go(); } }, typeof pic === 'string' ? icon(pic) : pic, h('span', {}, label), n !== undefined && h('span', { class: 'n' }, n.toLocaleString()));
 // A list hanging from the row above it. With many rows there is a box to find one.
@@ -100,7 +100,7 @@ function drawSections() {
   const f = S.facets;
   if (!f) return;
   const group = (label, key, rows) => rows.length ? h('details', { open: openGroups.has(label), ontoggle: e => openGroups[e.target.open ? 'add' : 'delete'](label) }, h('summary', {}, label),
-    tree(rows, label, r => item(key === 'format' ? r.name.toUpperCase() : r.name, r.count, has(key, r.name), () => filter(key, r.name), key === 'author' && face(r.name)))) : null;
+    tree(rows, label, r => item(r.name, r.count, has(key, r.name), () => filter(key, r.name), key === 'author' && face(r.name)))) : null;
   const scroll = $('#sections').scrollTop;
   $('#sections').replaceChildren(...[
     item('All books', f.total, S.view === 'library' && !S.filters.length, () => home(), 'books'),
@@ -110,9 +110,9 @@ function drawSections() {
     ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
     h('div', { class: 'group' }, h('div', { class: 'label' }, 'Categories', h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: () => categoryDialog() }, icon('plus'))),
       f.categories.filter(c => c.parent === null).map(branch), looseTags()),
-    h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'link', onclick: linksDialog }, S.links.length ? 'Edit' : 'Add')),
+    S.links.length > 0 && h('div', { class: 'group' }, h('div', { class: 'label' }, 'Links', h('button', { class: 'icon', 'aria-label': 'Edit links', title: 'Edit links', onclick: linksDialog }, icon('pencil'))),
       S.links.map(l => h('a', { class: 'nav', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.url }, icon('link'), h('span', {}, l.name)))),
-    group('Authors', 'author', f.authors), group('Series', 'series', f.series), group('Formats', 'format', f.formats),
+    group('Authors', 'author', f.authors), group('Series', 'series', f.series),
   ].filter(Boolean));
   $('#sections').scrollTop = scroll;
   drawWhere(); drawFilters();
@@ -156,34 +156,39 @@ async function placeTags(tags, to) {
   try { await api('/api/tags/category', { method: 'PUT', json: { tags, category: to } }); if (to !== null) { unfolded.add(to); remember(); } await reload({ keep: true }); } catch (e) { fail(e); }
 }
 
-// Into a category and back out, with its books flying between the folder and the page.
-const enter = c => travel(c.id, c.books.map(b => b.id), () => filter('category', String(c.id))).catch(fail);
-function home() {
-  const from = S.view === 'library' && S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value), back = () => { S.filters = []; return go('library'); };
-  return from ? travel(from.id, from.books.map(b => b.id), back).catch(fail) : back();
-}
+const enter = c => filter('category', String(c.id));
+const home = () => { S.filters = []; return go('library'); };
 function pathTo(c) { const up = c.parent !== null && category(c.parent); return up ? [...pathTo(up), up] : []; }
 
+// One filter on its own is the name of the page. More of them, or words to search for, are shown below it.
+const named = () => S.view === 'library' && S.filters.length === 1 && !S.text && S.filters[0];
 function drawWhere() {
-  const d = S.devices.find(x => x.id === S.device), one = S.filters.length === 1 && S.filters[0], c = S.view === 'library' && one?.field === 'category' && category(one.value);
-  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'find' ? 'Find books' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : 'All books';
-  const step = (text, run) => [h('button', { class: 'crumb', onclick: run }, text), icon('chevron')];
-  $('#where').replaceChildren(...[c && [step('All books', home), pathTo(c).map(x => step(x.name, () => enter(x)))].flat(3), h('span', {}, name), S.view === 'library' && S.facets && h('small', {}, S.total.toLocaleString())].flat().filter(Boolean));
+  const d = S.devices.find(x => x.id === S.device), one = named(), c = one?.field === 'category' && category(one.value);
+  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'find' ? 'Find books' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : S.text ? 'Results' : 'All books';
+  const step = (text, run) => [h('button', { class: 'crumb', onclick: run }, text), icon('chevron')], n = S.view === 'library' ? S.facets && S.total : S.view === 'device' && S.files.length;
+  $('#where').replaceChildren(...[one && one.field !== 'status' && step('All books', home), c && pathTo(c).map(x => step(x.name, () => enter(x))), h('span', {}, name), n > 0 && h('small', {}, n.toLocaleString())].flat(3).filter(Boolean));
 }
 
 // -- filters ------------------------------------------------------------------------------------
 const FILTERS = ['status', 'format', 'rating'];
+const SORTS = [['added', true, 'Newest'], ['title', false, 'Title'], ['author', false, 'Author'], ['series', false, 'Series'], ['rating', true, 'Rating'], ['pubdate', true, 'Published']];
 function drawFilters() {
   const f = S.facets, chosen = S.filters.filter(x => FILTERS.includes(x.field)), badge = $('#filter .n');
-  badge.hidden = !chosen.length; badge.textContent = chosen.length;
-  const set = (field, value) => { const was = has(field, value); S.filters = S.filters.filter(x => x.field !== field); if (!was) S.filters.push({ field, value }); S.picked.clear(); closeDetail(); drawChips(); reload().catch(fail); };
-  const row = (label, field, all) => all.length > 0 && h('fieldset', {}, h('legend', {}, label), h('div', { class: 'row-of' }, all.map(([v, t, n]) => h('button', { type: 'button', class: 'choice', 'aria-pressed': String(has(field, v)), onclick: () => set(field, v) }, t, n !== undefined && h('span', { class: 'n' }, n.toLocaleString())))));
+  badge.hidden = !chosen.length || Boolean(named()); badge.textContent = chosen.length;
+  const narrow = change => () => { change(); S.picked.clear(); closeDetail(); drawChips(); reload().catch(fail); };
+  const set = (field, value) => narrow(() => { const was = has(field, value); S.filters = S.filters.filter(x => x.field !== field); if (!was) S.filters.push({ field, value }); });
+  const look = change => () => { change(); remember(); drawFilters(); drawLibrary(); };
+  const row = (label, all) => all.length > 0 && h('fieldset', {}, h('legend', {}, label), h('div', { class: 'row-of' }, all.map(([text, yes, run, n]) => h('button', { type: 'button', class: 'choice', 'aria-pressed': String(yes), onclick: run }, text, n !== undefined && h('span', { class: 'n' }, n.toLocaleString())))));
   const focus = $('#filters').contains(document.activeElement) ? [...$('#filters').querySelectorAll('button')].indexOf(document.activeElement) : -1;
   $('#filters').replaceChildren(...[
-    row('Reading', 'status', Object.entries(STATUS).map(([v, t]) => [v || 'unread', t, f.status[v] || 0])),
-    row('Format', 'format', f.formats.map(x => [x.name, x.name.toUpperCase(), x.count])),
-    row('Rating', 'rating', [['>=3', '3 and up'], ['>=4', '4 and up'], ['5', '5 stars']]),
-    chosen.length > 0 && h('footer', {}, h('button', { type: 'button', class: 'link', onclick: () => { S.filters = S.filters.filter(x => !chosen.includes(x)); drawChips(); reload().catch(fail); } }, 'Clear filters')),
+    row('Sort by', SORTS.map(([k, desc, t]) => [t, S.sort === k, () => { S.sort = k; S.desc = desc; remember(); drawFilters(); reload().catch(fail); }])),
+    row('Show as', [['grid', 'Covers'], ['list', 'List']].map(([k, t]) => [t, S.layout === k, look(() => { S.layout = k; })])),
+    f.categories.length > 0 && row('Folders', [['Shown', false], ['Hidden', true]].map(([t, away]) => [t, unfolded.has('folders') === away, look(() => unfolded[away ? 'add' : 'delete']('folders'))])),
+    S.layout === 'grid' && h('label', { class: 'field' }, h('span', {}, 'Cover size'), h('input', { type: 'range', min: 104, max: 216, step: 4, value: S.cover, oninput: e => { S.cover = +e.target.value; drawCovers(); }, onchange: remember })),
+    row('Reading', Object.entries(STATUS).map(([v, t]) => [t, has('status', v || 'unread'), set('status', v || 'unread'), f.status[v] || 0])),
+    f.formats.length > 1 && row('Format', f.formats.map(x => [x.name.toUpperCase(), has('format', x.name), set('format', x.name), x.count])),
+    row('Rating', [['>=3', '3 and up'], ['>=4', '4 and up'], ['5', '5 stars']].map(([v, t]) => [t, has('rating', v), set('rating', v)])),
+    chosen.length > 0 && h('footer', {}, h('button', { type: 'button', class: 'link', onclick: narrow(() => { S.filters = S.filters.filter(x => !chosen.includes(x)); }) }, 'Clear filters')),
   ].filter(Boolean));
   if (focus >= 0) $('#filters').querySelectorAll('button')[focus]?.focus();
 }
@@ -266,9 +271,9 @@ function filter(fieldName, value) {
 }
 
 function go(view, device = null) {
-  S.view = view; S.device = device; S.quotes = null; S.picked.clear(); S.filesPicked.clear();
-  closeDetail(); drawActions(); drawSections(); drawDocks(); drawChips();
-  for (const s of ['#search', '#filter', '#sort', '#layout', '#zoom']) $(s).hidden = view !== 'library' && !(s === '#search' && on('sidesearch'));
+  S.view = view; S.device = device; S.quotes = null; S.files = []; S.picked.clear(); S.filesPicked.clear();
+  closeDetail(); drawActions(); drawSections(); drawDocks(); drawChips(); $('#tools').replaceChildren();
+  for (const s of ['#search', '#filter']) $(s).hidden = view !== 'library' && !(s === '#search' && on('sidesearch'));
   drawWhere();
   if (view === 'library') return reload().catch(fail);
   if (view === 'highlights') drawHighlights().catch(fail);
@@ -280,43 +285,35 @@ function go(view, device = null) {
 const chipName = f => f.field === 'category' ? category(f.value)?.name || 'Category' : f.field === 'status' ? { ...STATUS, unread: STATUS[''] }[f.value] : f.field === 'format' ? f.value.toUpperCase() : f.field === 'rating' ? { '>=3': '3 stars and up', '>=4': '4 stars and up', 5: '5 stars' }[f.value] : f.value;
 function drawChips() {
   const label = chipName;
-  // A category on its own is named at the top of the page.
-  $('#chips').replaceChildren(...(S.view !== 'library' || (S.filters.length === 1 && S.filters[0].field === 'category') ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
+  $('#chips').replaceChildren(...(S.view !== 'library' || named() ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
 }
 
 // -- library --------------------------------------------------------------------------------
 // The folders above the books: every category in All books, and those inside the one that is open.
-const tileOf = (c, more) => {
-  const tile = folderTile(c, { tags: tagsIn(c.id), inside: S.facets.categories.filter(x => x.parent === c.id).length, open: () => enter(c), more });
-  return takesTags(takesBooks(tile, () => shelve(c, [...S.picked])), c.id);
-};
+const tileOf = c => takesTags(takesBooks(folderTile(c, { tags: tagsIn(c.id), inside: S.facets.categories.filter(x => x.parent === c.id).length, open: () => enter(c) }), () => shelve(c, [...S.picked])), c.id);
 function folders() {
-  const c = S.filters.length === 1 && S.filters[0].field === 'category' && category(S.filters[0].value);
-  if (S.text || (S.filters.length && !c) || !S.facets.total) return [];
-  const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null)), tags = c ? tagsIn(c.id) : [], away = !c && unfolded.has('folders');
-  const add = h('button', { onclick: () => categoryDialog() }, icon('plus'), 'New category');
-  const books = h('hr', { class: 'divide' });
-  if (c) return [h('header', { class: 'band' }, h('h2', { class: c.colour }, icon('files'), c.name), h('div', { class: 'row-of' }, h('button', { onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit'), add)),
-    tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, icon('tag'), t.name))), mine.length > 0 && [folderRow(c.id, mine.map(x => tileOf(x))), books]];
-  const show = h('button', { class: 'twist', 'aria-expanded': String(!away), 'aria-label': 'Show the category folders', onclick: () => { unfolded[away ? 'delete' : 'add']('folders'); remember(); drawLibrary(); } }, icon('chevron'));
-  return [h('header', { class: 'band' }, h('h2', {}, show, 'Categories'), mine.length > 0 && add), !away && folderRow('', mine.length ? mine.map(x => tileOf(x)) : newFolderTile(() => categoryDialog())), books];
+  const one = named(), c = one?.field === 'category' && category(one.value);
+  $('#tools').replaceChildren(...c ? [h('button', { class: 'plain', onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit')] : []);
+  if (S.text || (S.filters.length && !c) || !S.facets.total || (!c && unfolded.has('folders') && S.facets.categories.length)) return [];
+  const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null)), tags = c ? tagsIn(c.id).filter(t => t.name !== c.name) : [];
+  return [tags.length > 0 && h('div', { class: 'tags' }, tags.map(t => h('button', { onclick: () => filter('tag', t.name) }, t.name))),
+    (mine.length > 0 || !c) && [folderRow(c ? c.id : '', mine.length ? mine.map(tileOf) : newFolderTile(() => categoryDialog())), h('hr', { class: 'divide' })]].flat().filter(Boolean);
 }
 function drawLibrary() {
-  const inside = S.filters.length === 1 && S.filters[0].field === 'category' && !S.text;
+  const inside = named()?.field === 'category', banner = folders();
   if (!S.books.length) {
     drawActions();
     const none = !S.facets.total;
-    if (inside && !none) return content.replaceChildren(...folders().flat().filter(Boolean), h('div', { class: 'empty' }, h('h2', {}, 'Nothing in here yet'), h('p', {}, 'Drag books or tags onto this category in the sidebar, or press Edit and tick the tags it should hold.')));
+    if (inside && !none) return content.replaceChildren(...banner, h('div', { class: 'empty' }, h('h2', {}, 'Nothing in here yet'), h('p', {}, 'Drag books onto this category in the sidebar.')));
     content.replaceChildren(h('div', { class: 'empty' },
       h('h2', {}, none ? 'Your library is empty' : 'No books match'),
-      h('p', {}, none ? 'Add EPUB, Kindle, PDF, comic, Word, FB2 or text files. Drag them onto this window, or choose them. Quire copies them, so your originals stay where they are.'
+      h('p', {}, none ? 'Drag some books onto this window, or choose them. Quire makes copies, so your originals stay where they are.'
         : 'Try fewer words, or clear the search to see everything.'),
-      h('div', { class: 'row-of' }, none ? [h('button', { class: 'primary', onclick: quickSend }, 'Upload and send'), h('button', { onclick: addDialog }, 'Add books')]
+      h('div', { class: 'row-of' }, none ? h('button', { class: 'primary', onclick: addDialog }, 'Add books')
         : h('button', { onclick: () => { S.text = ''; S.filters = []; $('#search input').value = ''; drawChips(); reload().catch(fail); } }, 'Clear search'))));
     return;
   }
-  const banner = folders().flat().filter(Boolean);
-  if (S.layout === 'grid') content.replaceChildren(...banner, h('div', { class: 'grid', role: 'listbox', 'aria-label': 'Books', 'aria-multiselectable': 'true' }, S.books.map(card)));
+  if (S.layout === 'grid') content.replaceChildren(...banner, h('div', { class: 'grid', role: 'listbox', 'aria-label': 'Books', 'aria-multiselectable': 'true' }, S.books.map(keptCard)));
   else content.replaceChildren(...banner, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Select all', onchange: e => e.target.checked ? pickAll() : clearPick() })),
     h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'Author'), h('th', { class: 'hide-s' }, 'Series'), on('ledger') && h('th', { class: 'hide-s num' }, 'Added'), h('th', { class: 'num wide' }, 'Formats'))), h('tbody', {}, S.books.map(row))));
   rove();
@@ -332,6 +329,16 @@ function common(b) {
     ondragend: () => { if (S.lone) clearPick(); S.lone = false; },
     ondragstart: e => { S.lone = !S.picked.has(b.id); if (S.lone) { closeDetail(); choose(b.id); } e.dataTransfer.setData('application/x-quire', '1'); e.dataTransfer.effectAllowed = 'copy'; },
   };
+}
+// A book that hasn't changed keeps its card, so that its cover never blinks from one page to the next.
+const cards = new Map();
+function keptCard(b) {
+  const now = JSON.stringify(b), had = cards.get(b.id);
+  if (had?.now === now) return had.el;
+  if (cards.size > 3000) cards.clear();
+  const el = card(b);
+  cards.set(b.id, { now, el });
+  return el;
 }
 function card(b) {
   return h('article', { class: 'card', role: 'option', 'aria-label': [b.title, b.authors.join(', ') || 'unknown author', b.status && STATUS[b.status]].filter(Boolean).join(', '), ...common(b) },
@@ -355,7 +362,7 @@ function click(e, b) {
   if (!S.detail) S.opening = b.id;
   choose(b.id);
   const open = () => openDetail(b.id).catch(e => { S.opening = null; fail(e); });
-  if (S.detail || e.clientX < innerWidth - 338) return open();
+  if (S.detail || e.clientX < innerWidth - 380) return open();
   opener = setTimeout(open, 260);
 }
 let opener;
@@ -391,9 +398,10 @@ function drawActions() {
   }
   bar.hidden = S.view !== 'library' || !ids.length || (ids.length === 1 && [S.detail, S.opening].includes(ids[0]));
   if (bar.hidden) return;
-  bar.replaceChildren(h('b', {}, `${plural(ids.length, 'book')} selected`), ...sendButtons(ids),
-    h('button', { onclick: () => bulkEdit(ids) }, 'Edit details'), h('button', { onclick: () => exportDialog(ids) }, 'Save copies'),
-    h('button', { onclick: () => categoriesDialog(ids) }, 'Categories'), h('button', { onclick: () => convertDialog(ids) }, 'Convert'), ...gather('bulk', ids), h('button', { class: 'danger', onclick: () => remove(ids) }, 'Delete'), h('button', { class: 'plain', onclick: clearPick }, 'Clear'));
+  const [send, ...others] = sendButtons(ids);
+  bar.replaceChildren(h('b', {}, `${plural(ids.length, 'book')} selected`), send, h('button', { onclick: () => bulkEdit(ids) }, 'Edit details'), h('button', { onclick: () => categoriesDialog(ids) }, 'Categories'),
+    ...menu('More', [...others, h('button', { onclick: () => exportDialog(ids) }, 'Save copies'), h('button', { onclick: () => convertDialog(ids) }, 'Convert'), ...gather('bulk', ids), h('button', { class: 'danger', onclick: () => remove(ids) }, 'Delete')]),
+    h('button', { class: 'icon', 'aria-label': 'Clear selection', title: 'Clear selection', onclick: clearPick }, icon('close')));
 }
 
 function sendButtons(ids) {
@@ -411,7 +419,7 @@ async function sendWireless(ids) {
   const el = dialog(ids.length === 1 ? 'Send to Kindle' : `Send ${ids.length} books to Kindle`, h('div', { class: 'ways' },
     !plugged && way('Cable', `Plug in your Kindle and unlock it. Quire sends ${it} as soon as the Kindle appears.`, h('span', { class: 'badge' }, 'Waiting')),
     ready ? way('Email', `To ${s.mail.kindle}, from ${s.mail.sender}.`, act('Email now', () => job('/api/email', { ids }), true))
-      : way('Email', 'Connect your email account once. After that, sending takes one step with no cable.', act('Set up email', () => settingsDialog(ids), plugged)),
+      : way('Email', 'Connect your email account once. After that, sending takes one step with no cable.', act('Set up email', () => mailDialog(ids), plugged)),
     way('Amazon\u2019s page', 'Opens in your browser next to a folder with the files ready to drag in. Up to 200 MB.', act('Open page', () => job('/api/amazon', { ids })))), { cancel: 'Close' });
   if (!plugged) { S.waiting = { ids, el }; el.addEventListener('close', () => { S.waiting = null; }); }
 }
@@ -425,30 +433,30 @@ async function openDetail(id) {
   S.detail = id; S.opening = null;
   const locked = b.formats.length && b.formats.every(f => f.drm);
   const link = (text, k, v) => h('button', { class: 'link', onclick: () => filter(k, v ?? text) }, text);
-  const about = plain(b.description), more = gather('detailActions', b);
+  const about = plain(b.description), [send, ...others] = sendButtons([id]), inside = b.categories.map(category).filter(Boolean), tags = b.tags.filter(t => !inside.some(c => c.name === t));
   box.hidden = false;
   box.replaceChildren(...[
-    h('div', { class: 'top' }, 'Details', h('button', { class: 'icon', 'aria-label': 'Close details', onclick: () => clearPick() }, icon('close'))),
+    h('div', { class: 'top' }, h('button', { class: 'icon', 'aria-label': 'Edit details', title: 'Edit details', onclick: () => editDialog(b) }, icon('pencil')),
+      menu('More', [...others, ...gather('detailActions', b), h('button', { onclick: () => exportDialog([id]) }, 'Save a copy'), b.formats.some(f => !f.drm && !['pdf', 'kfx'].includes(f.format)) && h('button', { onclick: () => convertDialog([id]) }, 'Convert'),
+        h('button', { onclick: () => api(`/api/books/${id}/reveal`, { method: 'POST', json: {} }).catch(fail) }, 'Show in folder'), h('button', { class: 'danger', onclick: () => remove([id]) }, 'Delete')]),
+      h('button', { class: 'icon', 'aria-label': 'Close details', title: 'Close', onclick: () => clearPick() }, icon('close'))),
     h('div', { class: 'front' }, coverOf(b, true)), h('h2', {}, b.title),
     h('p', { class: 'by' }, face(b.authors[0]), b.authors.length ? b.authors.flatMap((a, i) => [i ? ', ' : '', link(a, 'author')]) : 'Unknown author'),
     b.series && h('p', {}, link(seriesOf(b), 'series', b.series)),
     h('div', { class: 'stars', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5].map(n => h('button', { 'aria-label': plural(n, 'star'), 'aria-pressed': String(b.rating >= n), onclick: () => patch(id, { rating: b.rating === n ? 0 : n }) }, icon('star')))),
     h('div', { class: 'main-actions' }, locked ? h('p', { class: 'hint' }, 'This book is locked with DRM. It opens only in the app or on the device it was bought for.')
-      : h('button', { onclick: () => read(id) }, !(b.place?.percent > 0) ? 'Read' : b.place.percent >= (b.place.kindle ? 98 : 100) ? 'Read again' : `Continue ${b.place.kindle ? 'from your Kindle' : 'reading'} (${whole(b.place.percent)})`), ...sendButtons([id]),
-    h('div', { class: 'row-of' }, h('button', { onclick: () => editDialog(b) }, 'Edit details'), h('button', { onclick: () => exportDialog([id]) }, 'Save a copy'), h('button', { class: 'danger', onclick: () => remove([id]) }, 'Delete')), more.length > 0 && h('details', { class: 'extras', open: S.extras, ontoggle: e => { S.extras = e.target.open; } }, h('summary', {}, 'More'), more)),
-    h('label', { class: 'field' }, h('span', {}, 'Reading status'), h('select', { onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
-    b.kindle && h('p', { class: 'hint' }, onKindle(b.kindle)),
-    ...gather('detail', b),
-    h('div', { class: 'tags' }, b.categories.map(category).filter(Boolean).map(c => h('button', { class: `folder ${c.colour}`, onclick: () => filter('category', String(c.id)) }, icon('files'), c.name)),
-      h('button', { onclick: () => categoriesDialog([id], b.categories, b.tags) }, b.categories.length ? 'Change' : 'Add to a category')),
+      : h('button', { onclick: () => read(id), title: b.place?.kindle ? 'From your place on the Kindle' : null }, !(b.place?.percent > 0) ? 'Read' : b.place.percent >= (b.place.kindle ? 98 : 100) ? 'Read again' : 'Continue'), send),
+    h('div', { class: 'state' }, h('select', { 'aria-label': 'Reading status', onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t))),
+      b.kindle ? h('p', { class: 'hint' }, onKindle(b.kindle)) : b.place?.percent > 0 && b.status !== 'read' && h('p', { class: 'hint' }, `${whole(b.place.percent)} read`), gather('detail', b)),
+    h('div', { class: 'tags' }, inside.map(c => h('button', { class: `folder ${c.colour}`, onclick: () => enter(c) }, c.name)), tags.map(t => h('button', { onclick: () => filter('tag', t) }, t)),
+      h('button', { class: 'add', 'aria-label': 'Change categories', title: 'Change categories', onclick: () => categoriesDialog([id], b.categories, b.tags) }, icon('plus'), !inside.length && !tags.length && 'Category')),
     about && h('p', { class: 'about' }, about),
-    b.tags.length ? h('div', { class: 'tags' }, b.tags.map(t => h('button', { onclick: () => filter('tag', t) }, t))) : null,
+    b.clippings.some(c => c.text) ? h('div', { class: 'page' }, h('h3', {}, 'Highlights'), inOrder(b.clippings).map(quote)) : null,
+    h('details', { class: 'extras', open: S.extras, ontoggle: e => { S.extras = e.target.open; } }, h('summary', {}, 'About this file'),
     h('dl', {}, ...[['Published', [b.publisher, b.pubdate].filter(Boolean).join(', ')], ['Language', b.language], ...Object.entries(b.identifiers).map(([k, v]) => k === 'url' && /^https?:/.test(v) ? ['Web page', h('a', { href: v, target: '_blank', rel: 'noopener noreferrer' }, v.replace(/^https?:\/\/(www\.)?/, ''))] : [k.toUpperCase(), v]), ['Added', new Date(b.added).toLocaleDateString()]]
       .filter(x => x[1]).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
     h('div', {}, b.formats.map(f => h('div', { class: 'file' }, h('b', {}, f.format.toUpperCase()), h('span', {}, size(f.size) + (f.drm ? ', locked' : '')),
-      b.formats.length > 1 && h('button', { class: 'icon', 'aria-label': `Remove ${f.format.toUpperCase()} file`, onclick: () => dialog(`Remove the ${f.format.toUpperCase()} file?`, h('p', {}, 'The book and its other files stay. The removed file goes to Quire\u2019s trash.'), { save: 'Remove file', onsave: async () => { const { tokens } = await api(`/api/books/${id}/files/${f.format}`, { method: 'DELETE' }); await reload({ keep: true }); toast(`${f.format.toUpperCase()} file moved to trash`, { action: 'Undo', run: () => restore(tokens) }); } }) }, icon('close'))))),
-    h('div', { class: 'row-of', style: { marginTop: '10px' } }, b.formats.some(f => !f.drm && !['pdf', 'kfx'].includes(f.format)) && h('button', { onclick: () => convertDialog([id]) }, 'Convert'), h('button', { onclick: () => api(`/api/books/${id}/reveal`, { method: 'POST', json: {} }).catch(fail) }, 'Show in folder')),
-    b.clippings.some(c => c.text) ? h('div', { class: 'page' }, h('h3', {}, 'Highlights'), inOrder(b.clippings).map(quote)) : null,
+      b.formats.length > 1 && h('button', { class: 'icon', 'aria-label': `Remove ${f.format.toUpperCase()} file`, onclick: () => dialog(`Remove the ${f.format.toUpperCase()} file?`, h('p', {}, 'The book and its other files stay. The removed file goes to Quire\u2019s trash.'), { save: 'Remove file', onsave: async () => { const { tokens } = await api(`/api/books/${id}/files/${f.format}`, { method: 'DELETE' }); await reload({ keep: true }); toast(`${f.format.toUpperCase()} file moved to trash`, { action: 'Undo', run: () => restore(tokens) }); } }) }, icon('close')))))),
   ].filter(Boolean));
   box.scrollTop = top;
   if (spot >= 0) spots()[spot]?.focus({ preventScroll: true });
@@ -562,7 +570,7 @@ async function restore(tokens) {
 async function trashDialog() {
   let items;
   try { ({ items } = await api('/api/trash')); } catch (e) { return fail(e); }
-  dialog('Trash', items.length ? h('div', { class: 'bin' }, items.map(t => {
+  const el = dialog('Trash', items.length ? h('div', { class: 'bin' }, items.map(t => {
     const line = h('div', { class: 'result' }, h('div', {}, h('b', {}, t.title), h('div', {}, t.authors.join(', ')), h('small', { class: 'hint' }, `${t.only ? `${t.only} only, deleted` : 'Deleted'} ${new Date(t.deleted).toLocaleDateString()}`)),
       h('button', { type: 'button', onclick: async e => {
         const b = e.currentTarget, all = line.parentElement; b.disabled = true;
@@ -574,7 +582,7 @@ async function trashDialog() {
         } catch (x) { b.disabled = false; line.querySelector('.error')?.remove(); line.firstChild.append(h('div', { class: 'error' }, x.message)); }
       } }, 'Restore'));
     return line;
-  })) : h('p', {}, 'The trash is empty.'), { cancel: 'Close', wide: true });
+  })) : h('p', {}, 'The trash is empty.'), { cancel: 'Close', wide: true, left: items.length > 0 && h('button', { type: 'button', class: 'danger', onclick: () => dialog('Empty the trash?', h('p', {}, `${plural(items.length, 'deleted item')} will be erased. This can\u2019t be undone.`), { save: 'Empty trash', onsave: async () => { await api('/api/trash/empty', { method: 'POST', json: {} }); el.close(); } }) }, 'Empty trash') });
 }
 
 function convertDialog(ids) {
@@ -596,12 +604,13 @@ function exportDialog(ids) {
 
 const BOOKS = '.epub,.azw3,.azw,.kfx,.mobi,.prc,.pdf,.cbz,.fb2,.docx,.txt,.html,.htm';
 function addDialog() {
-  const files = h('input', { type: 'file', multiple: true, hidden: true, accept: BOOKS, onchange: () => { if (files.files.length) { upload([...files.files]); el.close(); } } });
-  const [input, folder] = folderField('Or add a whole folder', 'If it\u2019s a calibre library, its details, tags and covers come too. Nothing in it is changed.');
+  let send = false;
+  const files = h('input', { type: 'file', multiple: true, hidden: true, accept: BOOKS, onchange: () => { if (files.files.length) { (send ? uploadAndSend : upload)([...files.files]); el.close(); } } }), pick = then => { send = then; files.click(); };
+  const [input, folder] = folderField('Or add a whole folder', 'A calibre library keeps its details, tags and covers.');
   input.setAttribute('aria-label', 'Folder');
   const links = h('textarea', { rows: 3, placeholder: 'https://', 'aria-label': 'Links', spellcheck: 'false' });
-  const el = dialog('Add books', [h('div', {}, h('button', { type: 'button', class: 'primary', onclick: () => files.click() }, 'Choose files'), files),
-    h('div', { class: 'field' }, h('span', {}, 'Or paste links to essays and articles'), links, h('small', { class: 'hint' }, 'One on each line. Quire fills in the title, author, date and pictures. You can also press Ctrl+V anywhere in the library.'),
+  const el = dialog('Add books', [h('div', { class: 'row-of' }, h('button', { type: 'button', class: 'primary', onclick: () => pick(false) }, 'Choose files'), h('button', { type: 'button', onclick: () => pick(true) }, `Choose and send to ${destination()?.name || 'Kindle'}`), files),
+    h('div', { class: 'field' }, h('span', {}, 'Or paste links to essays and articles'), links, h('small', { class: 'hint' }, 'One on each line. You can also paste them anywhere in the library.'),
       h('div', { class: 'row-of' }, h('button', { type: 'button', onclick: async () => { if (await addLinks(links.value)) el.close(); } }, 'Add links'))), folder],
     { save: 'Add folder', quiet: true, onsave: () => start('/api/import/path', { path: input.value }) });
 }
@@ -619,15 +628,10 @@ addEventListener('paste', e => {
   addLinks(text);
 });
 
-// Where "Upload and send" goes: a plugged-in Kindle first, then the Kindle's email address, then any other device.
+// Where books added to be sent go: a plugged-in Kindle first, then the Kindle's email address, then any other device.
 function destination() {
   const ready = S.devices.filter(d => !d.problem), kindle = ready.filter(d => d.profile === 'kindle');
   return kindle.find(d => d.connection !== 'folder') || kindle[0] || (S.email && { id: 'email', name: S.email }) || ready[0] || null;
-}
-function quickSend() {
-  const files = h('input', { type: 'file', multiple: true, hidden: true, accept: BOOKS, onchange: () => { if (files.files.length) uploadAndSend([...files.files]); files.remove(); } });
-  document.body.append(files);
-  files.click();
 }
 const uploadAndSend = files => upload(files, destination()?.id || 'ask');
 // Books that were added while nothing was connected. A Kindle may have been plugged in since.
@@ -738,13 +742,13 @@ function synced(r, asked) {
 function drawDocks() {
   const box = $('#docks');
   if (!S.devices.length) {
-    return box.replaceChildren(h('div', { class: 'nodock' }, 'Plug in a Kindle or Kobo and unlock it. It appears here.', h('button', { class: 'link', onclick: folderDialog }, 'Use a folder or memory card')));
+    return box.replaceChildren(h('p', { class: 'nodock' }, 'Plug in a Kindle or Kobo'));
   }
   box.replaceChildren(...S.devices.map(d => {
-    const el = h('button', { class: `dock${d.problem ? ' problem' : ''}`, 'data-device': d.problem ? null : d.id, 'aria-current': S.view === 'device' && S.device === d.id ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); go('device', d.id); },
+    const el = h('button', { class: `dock${d.problem ? ' problem' : ''}`, 'data-device': d.problem ? null : d.id, title: d.problem ? null : 'Drop books here to send them', 'aria-current': S.view === 'device' && S.device === d.id ? 'true' : null, onclick: () => { $('#side').classList.remove('open'); go('device', d.id); },
       ondragover: e => { if (e.dataTransfer.types.includes('application/x-quire')) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; el.classList.add('over'); } }, ondragleave: () => el.classList.remove('over'),
       ondrop: e => { el.classList.remove('over'); if (!e.dataTransfer.types.includes('application/x-quire')) return; e.preventDefault(); e.stopPropagation(); job(`/api/devices/${d.id}/send`, { ids: [...S.picked] }); } },
-    h('b', {}, d.name), d.problem ? h('small', {}, d.problem) : [d.free != null && [h('meter', { min: 0, max: d.total || 1, value: d.total - d.free, 'aria-label': 'Space used' }), h('small', {}, `${size(d.free)} free of ${size(d.total)}`)], h('small', {}, 'Drop books here to send them')]);
+    h('b', {}, d.name), d.problem ? h('small', {}, d.problem) : d.free != null && h('small', {}, `${size(d.free)} free`));
     return el;
   }));
 }
@@ -757,8 +761,6 @@ async function pollDevices() {
       if (filled !== S.filled) { S.filled = filled; reload({ keep: true }).catch(() => {}); }
       if (last && last.id !== S.synced) { const seen = S.synced; S.synced = last.id; if (seen !== null || last.ago < 60) synced(last); }
       S.synced ??= 0;
-      const to = destination();
-      $('#quick').title = to ? `Choose files. They go into your library and to ${to.name}.` : 'Choose files. They go into your library, then you pick how to send them.';
       if (now !== devicesWere) {
         const ids = d => d.map(x => x.id).join();
         const changed = ids(devices) !== ids(S.devices);
@@ -778,8 +780,9 @@ async function pollDevices() {
 async function loadDevice() {
   const id = S.device, d = S.devices.find(x => x.id === id);
   if (!d) return;
-  if (!content.querySelector('.device-page')) content.replaceChildren(h('div', { class: 'empty' }, h('p', {}, `Reading ${d.name}`)));
-  const { books } = await api(`/api/devices/${id}/books`);
+  const slow = !content.querySelector('.device-page') && setTimeout(() => { if (S.device === id) content.replaceChildren(h('div', { class: 'empty' }, h('p', {}, `Reading ${d.name}`))); }, 400);
+  let books;
+  try { ({ books } = await api(`/api/devices/${id}/books`)); } finally { clearTimeout(slow); }
   if (S.device !== id || S.view !== 'device') return;
   S.files = books;
   const kept = new Set(books.map(f => f.id));
@@ -787,13 +790,13 @@ async function loadDevice() {
   const boxes = [], set = (f, on) => { S.filesPicked[on ? 'add' : 'delete'](f.id); };
   const sync = () => { boxes.forEach(([f, c, r]) => { c.checked = S.filesPicked.has(f.id); r.classList.toggle('on', c.checked); }); drawActions(); };
   const onlyHere = books.filter(f => !f.small && (!f.book || !f.sure));
-  content.replaceChildren(h('div', { class: 'page device-page' },
-    h('header', {}, h('div', {}, h('h2', {}, d.name), h('p', { class: 'hint' }, `${plural(books.length, 'book')}, ${onlyHere.length} not in your library`)),
-      h('div', { class: 'row-of' },
-        onlyHere.length ? h('button', { class: 'primary', onclick: () => { S.filesPicked = new Set(onlyHere.map(f => f.id)); sync(); } }, 'Select books not in library') : null,
-        d.profile === 'kindle' && h('button', { title: 'Saves highlights, notes and your place in each book. This also happens whenever you plug the Kindle in.', onclick: () => job(`/api/devices/${id}/sync`, {}) }, 'Sync now'),
-        d.can_eject && h('button', { onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast('Windows is ejecting the device. Wait for it to disappear before unplugging.'); } catch (e) { fail(e); } } }, 'Eject'),
-        d.connection === 'folder' && h('button', { onclick: async () => { try { S.devices = (await api(`/api/folders/${id}`, { method: 'DELETE' })).devices; go('library'); } catch (e) { fail(e); } } }, 'Stop using this folder'))), gather('device', d),
+  drawWhere();
+  $('#tools').replaceChildren(...[
+    d.profile === 'kindle' && h('button', { class: 'plain', title: 'Saves highlights, notes and your place in each book. This also happens whenever you plug the Kindle in.', onclick: () => job(`/api/devices/${id}/sync`, {}) }, 'Sync now'),
+    d.can_eject && h('button', { class: 'plain', onclick: async () => { try { await api(`/api/devices/${id}/eject`, { method: 'POST', json: {} }); toast('Windows is ejecting the device. Wait for it to disappear before unplugging.'); } catch (e) { fail(e); } } }, 'Eject'),
+    d.connection === 'folder' && h('button', { class: 'plain', onclick: async () => { try { S.devices = (await api(`/api/folders/${id}`, { method: 'DELETE' })).devices; go('library'); } catch (e) { fail(e); } } }, 'Stop using this folder')].filter(Boolean));
+  content.replaceChildren(h('div', { class: 'page device-page' }, gather('device', d),
+    onlyHere.length > 0 && h('p', { class: 'aside' }, `${plural(onlyHere.length, 'book')} here ${onlyHere.length === 1 ? 'isn\u2019t' : 'aren\u2019t'} in your library.`, h('button', { class: 'link', onclick: () => { S.filesPicked = new Set(onlyHere.map(f => f.id)); sync(); } }, onlyHere.length === 1 ? 'Select it' : 'Select them')),
     books.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Select all', onchange: e => { S.filesPicked = new Set(e.target.checked ? books.map(f => f.id) : []); sync(); } })), h('th', {}, 'Title'), h('th', { class: 'hide-s' }, 'In library'), h('th', { class: 'num' }, 'Format'), h('th', { class: 'num' }, 'Size'))),
       h('tbody', {}, books.map(f => {
         const c = h('input', { type: 'checkbox', 'aria-label': `Select ${f.title}`, onclick: e => { e.stopPropagation(); set(f, c.checked); sync(); } });
@@ -817,13 +820,12 @@ function folderDialog() {
 
 // -- finding books ------------------------------------------------------------------------------------------
 function drawFind() {
-  const { hunt } = S, input = h('input', { type: 'search', value: hunt.text, placeholder: 'Title or author', 'aria-label': 'Title or author', autocomplete: 'off', spellcheck: 'false' });
+  const { hunt } = S, input = h('input', { type: 'search', value: hunt.text, placeholder: 'Search Z-Library by title or author', 'aria-label': 'Title or author', autocomplete: 'off', spellcheck: 'false' });
   const get = async (f, then) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key } }); if (then) S.after.set(j.id, then); track(j); } catch (e) { fail(e); } };
   const found = f => h('div', { class: 'found' }, h('div', {}, h('b', {}, f.title), h('p', {}, f.authors.join(', ') || 'Unknown author'), searchRating(f.rating),
-    h('small', { class: 'hint' }, [f.source_name, f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
+    h('small', { class: 'hint' }, [f.format.toUpperCase(), f.language, f.rights].filter(Boolean).join(', '), f.page && /^https?:/.test(f.page) && [' ', h('a', { class: 'about-link', href: f.page, target: '_blank', rel: 'noopener noreferrer' }, 'About this book')])),
   h('div', { class: 'row-of' }, h('button', { onclick: () => get(f) }, 'Get'), h('button', { class: 'primary', onclick: () => get(f, deliver) }, 'Get and send')));
   content.replaceChildren(h('div', { class: 'page' },
-    h('header', {}, h('div', {}, h('h2', {}, 'Find books'), h('p', { class: 'hint' }, 'Search Z-Library by title or author.'))),
     h('form', { class: 'find', onsubmit: e => { e.preventDefault(); search(input.value); } }, input, h('button', { class: 'primary', disabled: hunt.busy }, 'Search')),
     hunt.busy ? h('p', { class: 'hint' }, 'Searching Z-Library…')
       : hunt.results && [hunt.problems.map(p => h('p', { class: 'error' }, `${p.source}: ${p.message}`)), hunt.results.length ? hunt.results.map(found) : h('p', {}, 'No matching books returned. Try another title or author, or check the catalogue messages above.')]));
@@ -848,10 +850,11 @@ async function drawHighlights() {
     const form = new FormData(); form.append('file', file.files[0]);
     try { const r = await api('/api/clippings/import', { method: 'POST', form }); toast(r.added ? `${plural(r.added, 'new highlight')} imported` : 'No new highlights'); S.facets = await api('/api/facets'); drawSections(); drawHighlights().catch(fail); } catch (e) { fail(e); }
   } });
-  const choose = h('button', { onclick: () => file.click() }, 'Import My Clippings.txt'), known = new Map(books.map(b => [b.id, b]));
-  const save = path => h('a', { class: 'button', href: path, download: 'highlights.md' }, 'Save as Markdown');
+  const choose = h('button', { class: 'plain', title: 'Reads the My Clippings.txt file from a Kindle', onclick: () => file.click() }, 'Import'), known = new Map(books.map(b => [b.id, b]));
+  const save = path => h('a', { class: 'button', title: 'Saves them as a Markdown file', href: path, download: 'highlights.md' }, 'Export');
   const groups = Map.groupBy(clippings.filter(c => c.text), c => known.has(c.book) ? String(c.book) : `${c.title}\n${c.author}`);
-  if (!groups.size) return content.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'No highlights yet'), h('p', {}, 'Highlight something on your Kindle, then plug it in. Quire saves your highlights, notes and place in each book by itself. You can also import the My Clippings.txt file from the Kindle\u2019s documents folder.'), choose, file));
+  $('#tools').replaceChildren(...[choose, groups.size > 0 && save('/api/clippings.md')].filter(Boolean));
+  if (!groups.size) return content.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'No highlights yet'), h('p', {}, 'Highlight something on your Kindle, then plug it in. They show up here by themselves.'), file));
   // A highlight of a book that isn't in the library still gets a cover, drawn from its title.
   const bookOf = g => known.get(g[0].book) || { id: null, title: g[0].title, authors: g[0].author ? [g[0].author] : [], cover: 0 };
   const count = g => { const notes = g.filter(c => c.kind === 'note').length, marks = g.length - notes; return [marks && plural(marks, 'highlight'), notes && plural(notes, 'note')].filter(Boolean).join(', '); };
@@ -867,37 +870,43 @@ async function drawHighlights() {
     }
     S.quotes = null;
     const all = [...groups].sort((x, y) => Math.max(...y[1].map(c => c.id)) - Math.max(...x[1].map(c => c.id)));
-    content.replaceChildren(h('div', { class: 'page' }, h('header', {}, h('h2', {}, 'Highlights'), h('div', { class: 'row-of' }, choose, file, save('/api/clippings.md'))),
-      h('div', { class: 'grid' }, all.map(([key, g]) => { const b = bookOf(g); return h('button', { class: 'card', onclick: () => show(key) }, h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b))), h('h3', { title: b.title }, b.title), h('p', {}, count(g))); }))));
+    content.replaceChildren(h('div', { class: 'page' }, file, h('div', { class: 'grid' }, all.map(([key, g]) => { const b = bookOf(g); return h('button', { class: 'card', onclick: () => show(key) }, h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b))), h('h3', { title: b.title }, b.title), h('p', {}, count(g))); }))));
   }
   draw();
 }
 
 // -- settings -----------------------------------------------------------------------------------------------------------
 const HOSTS = { 'gmail.com': 'smtp.gmail.com', 'googlemail.com': 'smtp.gmail.com', 'icloud.com': 'smtp.mail.me.com', 'me.com': 'smtp.mail.me.com', 'yahoo.com': 'smtp.mail.yahoo.com', 'yahoo.co.uk': 'smtp.mail.yahoo.com', 'fastmail.com': 'smtp.fastmail.com', 'aol.com': 'smtp.aol.com' };
-async function settingsDialog(send) {
+async function settingsDialog() {
+  let s;
+  try { s = await api('/api/settings'); } catch (e) { return fail(e); }
+  const line = (title, text, act) => h('div', { class: 'line' }, h('div', {}, h('b', {}, title), text && h('p', { class: 'hint' }, text)), act);
+  const go = (label, name, run, stay) => h('button', { type: 'button', 'aria-label': name, onclick: () => { if (!stay) el.close(); run(); } }, label);
+  const el = dialog('Settings', [
+    line('Send to Kindle by email', s.mail ? `To ${s.mail.kindle}` : 'No cable needed.', go(s.mail ? 'Change' : 'Set up', 'Email settings', () => mailDialog())),
+    h('label', { class: 'line' }, h('div', {}, h('b', {}, 'Fill in missing details'), h('p', { class: 'hint' }, 'Looks new books up on Open Library and Google Books by title, author and ISBN.')),
+      h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } })),
+    line('Folder or memory card', 'Use one as if it were a Kindle or Kobo.', go('Choose', 'Choose a folder or memory card', folderDialog)),
+    line('Links in the sidebar', S.links.map(l => l.name).join(', '), go('Edit', 'Edit links', linksDialog)),
+    line('Trash', s.trash.items ? `${plural(s.trash.items, 'item')}, ${size(s.trash.size)}` : 'Empty', s.trash.items > 0 && go('Show', 'Show the trash', trashDialog)),
+    line('Library', s.library),
+    h('h3', {}, 'Extras'), ideas.built.filter(b => partOf(b.key)?.setup).map(b => line(b.label, b.what, go('Change', `Change ${b.label}`, () => partOf(b.key).setup(), true))),
+    ideas.later.length > 0 && [h('h3', {}, 'Not ready yet'), ideas.later.map(b => h('div', { class: 'line later', 'aria-disabled': 'true' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what))))],
+  ], { cancel: 'Close', left: [s.can_quit && h('button', { type: 'button', class: 'plain', onclick: async () => { try { await api('/api/quit', { method: 'POST', json: {} }); document.body.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Quire has closed'), h('p', {}, 'You can close this tab. Start Quire again whenever you like.'))); } catch (e) { fail(e); } } }, 'Quit Quire'), h('span', { class: 'hint' }, `Version ${s.version}`)] });
+}
+async function mailDialog(send) {
   let s, ready = false;
   try { s = await api('/api/settings'); } catch (e) { return fail(e); }
   const m = s.mail || {};
   const kindle = h('input', { value: m.kindle || '', placeholder: 'name_123@kindle.com', autocomplete: 'off' }), sender = h('input', { type: 'email', value: m.sender || '', placeholder: 'you@example.com', autocomplete: 'off' }), host = h('input', { value: m.host || '', placeholder: 'smtp.example.com' }),
     port = h('input', { value: m.port || 465, inputmode: 'numeric' }), user = h('input', { value: m.user && m.user !== m.sender ? m.user : '', placeholder: 'Same as your email' }), password = h('input', { type: 'password', autocomplete: 'off', placeholder: s.has_password ? 'Saved. Leave empty to keep it' : '' });
   sender.addEventListener('change', () => { const known = HOSTS[sender.value.split('@')[1]?.toLowerCase()]; if (known && !host.value) { host.value = known; port.value = known === 'smtp.mail.me.com' ? 587 : 465; } });
-  const bin = h('span', {}, `${size(s.trash.size)} in ${plural(s.trash.items, 'item')}`);
-  const el = dialog('Settings', [
-    h('h3', {}, 'Send to Kindle by email'),
+  const el = dialog('Send to Kindle by email', [
     h('p', { class: 'hint' }, 'Quire emails books from your own account. Find your Kindle\u2019s address, and approve the address you send from, on Amazon under Content and Devices, Preferences, Personal Document Settings.'),
     field('Kindle address', kindle), field('Your email', sender), h('div', { class: 'pair w' }, field('Outgoing mail server', host), field('Port', port)), field('Sign-in name', user),
     field('App password', password, 'Gmail, iCloud and Yahoo need an app password made in your account\u2019s security settings. It is kept in Windows Credential Manager. Outlook.com no longer allows this kind of sign-in.'),
-    h('h3', {}, 'Library'), h('p', { class: 'hint' }, s.library),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.lookup, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/lookup', { method: 'PUT', json: { on: c.checked } }); } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Fill in missing details when books are added',
-      h('span', { class: 'hint' }, 'Sends the title, author and ISBN to Open Library and Google Books. Details a book already has are never changed.')), h('div', { class: 'row-of' }, 'Trash: ', bin, s.trash.items ? h('button', { type: 'button', onclick: () => { el.close(); trashDialog(); } }, 'Show trash') : null, s.trash.items ? h('button', { type: 'button', onclick: e => { const b = e.currentTarget; dialog('Empty the trash?', h('p', {}, `${plural(s.trash.items, 'deleted item')} will be erased. This can\u2019t be undone.`), { save: 'Empty trash', onsave: async () => { const t = await api('/api/trash/empty', { method: 'POST', json: {} }); bin.textContent = `${size(t.size)} in ${plural(t.items, 'item')}`; b.remove(); } }); } }, 'Empty trash') : null),
-    h('h3', {}, 'Extras'), ideas.built.filter(b => partOf(b.key)?.setup).map(b => h('div', { class: 'way' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what)), h('button', { type: 'button', 'aria-label': `Change ${b.label}`, onclick: () => partOf(b.key).setup() }, 'Change'))),
-    ideas.later.length > 0 && [h('h3', {}, 'Not ready yet'), ideas.later.map(b => h('div', { class: 'way later', 'aria-disabled': 'true' }, h('div', {}, h('b', {}, b.label), h('p', { class: 'hint' }, b.what))))],
-    h('h3', {}, 'Devices'), h('div', {}, h('button', { type: 'button', onclick: () => { el.close(); folderDialog(); } }, 'Use a folder or memory card')),
-    s.can_quit && h('div', {}, h('button', { type: 'button', onclick: async () => { try { await api('/api/quit', { method: 'POST', json: {} }); document.body.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Quire has closed'), h('p', {}, 'You can close this tab. Start Quire again whenever you like.'))); } catch (e) { fail(e); } } }, 'Quit Quire')),
-    h('p', { class: 'hint' }, `Quire ${s.version}`),
   ], {
-    save: 'Test and save email', cancel: 'Close', left: s.mail && h('button', { type: 'button', class: 'danger', onclick: async () => { try { await api('/api/settings/mail', { method: 'DELETE' }); el.close(); toast('Email settings removed'); } catch (e) { fail(e); } } }, 'Remove email'),
+    save: 'Test and save', left: s.mail && h('button', { type: 'button', class: 'danger', onclick: async () => { try { await api('/api/settings/mail', { method: 'DELETE' }); el.close(); toast('Email settings removed'); } catch (e) { fail(e); } } }, 'Remove'),
     onsave: async () => { await api('/api/settings/mail', { method: 'PUT', json: { kindle: kindle.value, sender: sender.value, host: host.value, port: port.value, user: user.value, password: password.value } }); ready = true; toast('Signed in. Send to Kindle is ready.'); },
   });
   // Opened on the way to sending something, so go on with that.
@@ -905,20 +914,15 @@ async function settingsDialog(send) {
 }
 
 // -- wiring ----------------------------------------------------------------------------------------------------------------
-$('#search input').addEventListener('input', e => { clearTimeout(typing); typing = setTimeout(() => { S.text = e.target.value; S.picked.clear(); if (S.view !== 'library') { S.filters = []; return go('library'); } drawActions(); reload().catch(fail); }, 180); });
-$('#sort').value = `${S.sort}-${S.desc ? 1 : 0}`;
-$('#sort').addEventListener('change', e => { const [a, b] = e.target.value.split('-'); S.sort = a; S.desc = b === '1'; remember(); reload().catch(fail); });
-const drawLayout = () => { for (const b of $('#layout').children) b.setAttribute('aria-pressed', String(b.dataset.layout === S.layout)); };
+$('#search input').addEventListener('input', e => { clearTimeout(typing); typing = setTimeout(() => { S.text = e.target.value; S.picked.clear(); if (S.view !== 'library') { S.filters = []; return go('library'); } drawActions(); drawChips(); reload().catch(fail); }, 180); });
 const drawCovers = () => content.style.setProperty('--cover', `${S.cover}px`);
-S.cover = Math.min(216, Math.max(104, S.cover)); $('#zoom').value = S.cover; drawCovers();
-$('#zoom').addEventListener('input', e => { S.cover = +e.target.value; drawCovers(); });
-$('#zoom').addEventListener('change', remember);
-$('#layout').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.layout = b.dataset.layout; remember(); drawLayout(); drawLibrary(); });
-$('#quick').addEventListener('click', quickSend);
+S.cover = Math.min(216, Math.max(104, S.cover)); drawCovers();
 $('#add').addEventListener('click', addDialog);
 $('#settings').addEventListener('click', () => settingsDialog());
 $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
-$('#main').addEventListener('click', e => { if (!e.target.closest('#menu')) $('#side').classList.remove('open'); });
+$('#main').addEventListener('click', e => { if (!e.target.closest('#menu')) $('#side').classList.remove('open');
+  if (S.detail && !e.target.closest('[data-id], button, a, input, select, #actions, [popover]')) clearPick();  // beside the details, which closes them
+});
 
 addEventListener('keydown', e => {
   if (readerOpen()) return readerKeys(e);
@@ -974,7 +978,7 @@ addEventListener('drop', async e => {
 });
 
 Object.assign(app, { S, content, reload, go, openDetail, start, track, after: S.after });
-drawLayout(); drawDocks();
+drawDocks();
 api('/api/links').then(({ links }) => { S.links = links; drawSections(); }).catch(() => {});
 go('library');
 pollDevices();

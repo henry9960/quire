@@ -13,7 +13,7 @@ with *Quit Quire* in Settings or by closing the console window. `--no-usb` leave
 
 ## From your computer to your Kindle in one step
 
-Press **Upload and send**, at the bottom of the sidebar, and choose files. Or drag them onto the window and drop them on
+Press **Add books**, then **Choose and send to Kindle**. Or drag them onto the window and drop them on
 **Add and send**. Quire adds them to the library, converts them if the Kindle needs it, and sends them. They go to the
 Kindle that's plugged in, or to your Kindle's email address if you've set one up in Settings. With neither, Quire asks, and
 sends by itself as soon as a Kindle is plugged in.
@@ -53,14 +53,14 @@ It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen
 
 ## Categories, tags and filters
 
-Categories are the folders at the top of *All books*. Press **New category** to make one, and open a folder to see what's
+Categories are the folders at the top of *All books*. Press the **+** beside *Categories* in the sidebar to make one, and open a folder to see what's
 inside. Categories can go inside each other, have a colour, and take books dragged onto them. A book can be in several.
 Deleting a category never deletes books.
 
 Tags live inside categories. Drag a tag from the sidebar onto a category, or tick it in *Edit*, and every book with that tag shows
 up there by itself. Tags without a category are under *Other tags*.
 
-**Filter**, above your books, narrows them by reading status, format or rating.
+**View**, above your books, sorts them, switches between covers and a list, and narrows them by reading status, format or rating.
 
 | Key | Does |
 |---|---|

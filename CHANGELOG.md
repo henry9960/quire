@@ -3,10 +3,14 @@
 ## 26 December 2026
 
 ### New look
-- Categories are folders that open as you point at them. Covers fly out when you open one. They stay in one row: drag it sideways to see more.
+- Categories are folders that open as you point at them. They stay in one row: drag it sideways to see more.
 - Tags live inside categories. Drag a tag onto a category, or tick it in *Edit*.
-- **Filter** above your books: reading status, format and rating. *Finished* and *Not started* have left the sidebar.
-- Settings is a small icon beside the name. *Upload and send* is below the Kindle at the bottom of the sidebar.
+- A calmer page: more room, fewer lines and buttons, one title for each page, and filled pills in place of outlined ones.
+- **View** above your books holds sorting, covers or list, cover size, folders, reading status, format and rating.
+- A book's details show *Read* and *Send to Kindle*. The rest is behind the pencil and the three dots.
+- *Add books* also sends to your Kindle, in place of *Upload and send*. Links and the trash are in Settings, which is a small icon beside the name.
+- Clicking outside a window or a book's details closes it. Unsaved changes are asked about first.
+- Pages change at once, without a fade or a flash.
 - Smaller buttons, and menus in Quire's own style. The sidebar has no scrollbar, and a thin line parts the folders from your books.
 - Nine looks, such as *Midnight* and *Zipped when finished*. Drawn jackets have no outline.
 

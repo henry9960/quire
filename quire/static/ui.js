@@ -89,17 +89,30 @@ export function dialog(title, body, { save = 'Save', onsave, left, cancel = 'Can
         try { if (await onsave() !== false) el.close(); } catch (x) { error.textContent = x.message; } finally { ok.disabled = false; }
       },
     }, h('h2', {}, title), h('div', { class: 'in' }, body), error,
-    h('footer', {}, left && h('div', { class: 'left row-of' }, left), h('button', { type: 'button', onclick: () => el.close() }, cancel), ok)));
+    h('footer', {}, left && h('div', { class: 'left row-of' }, left), h('button', { type: 'button', class: ok ? 'plain' : '', onclick: () => el.close() }, cancel), ok)));
   el.addEventListener('close', () => el.remove());
   if (onsave) {
     let changed = false;
     el.addEventListener('input', () => { changed = true; });
-    el.addEventListener('cancel', e => { if (changed && e.target === el) { e.preventDefault(); changed = false; error.textContent = 'Your changes aren\u2019t saved. Press Escape again to drop them.'; } });
+    el.addEventListener('cancel', e => { if (changed && e.target === el) { e.preventDefault(); changed = false; error.textContent = 'Your changes aren\u2019t saved. Close again to drop them.'; } });
   }
+  // A press that starts and ends outside closes it, as Escape does.
+  let away = false;
+  const outside = e => { const r = el.getBoundingClientRect(); return e.target === el && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  el.addEventListener('pointerdown', e => { away = outside(e) && !el.querySelector('select:open'); });
+  el.addEventListener('click', e => { if (away && outside(e)) { if (el.requestClose) el.requestClose(); else el.close(); } });
   document.body.append(el);
   el.showModal();
   (el.querySelector('.in button.primary') || el.querySelector('.in input:not([hidden]), .in select, footer .primary, footer button'))?.focus();
   return el;
+}
+
+// Buttons put away behind one small one.
+export function menu(label, items) {
+  const box = h('div', { class: 'menu', popover: 'auto', onclick: e => { if (e.target.closest('button')) box.hidePopover(); } }, items);
+  const open = h('button', { type: 'button', class: 'icon', 'aria-label': label, title: label }, icon('more'));
+  open.popoverTargetElement = box;
+  return [open, box];
 }
 
 export const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint && h('small', { class: 'hint' }, hint));
@@ -107,7 +120,7 @@ export const field = (label, input, hint) => h('label', { class: 'field' }, h('s
 // Tints from the palette for books without a cover: [fill, text].
 const CLOTH = [['#1b3452', '#a9d0ff'], ['#24402e', '#a4dfb8'], ['#43351f', '#efd09a'], ['#4d2c28', '#f6b8ac'], ['#3a3a3a', '#d6d6d6']];
 export function coverOf(book, large) {
-  if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: 'lazy', draggable: 'false' });
+  if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: large ? 'eager' : 'lazy', decoding: 'sync', draggable: 'false' });
   const drawn = first('cover', book, large);
   if (drawn) return drawn;
   let n = 0;

@@ -10,6 +10,7 @@
 </head>
 <body>
 <svg width="0" height="0" class="defs" aria-hidden="true">
+  <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="4.500" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19.500" cy="12" r="2"/></g></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4.500 4.500"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
@@ -40,23 +41,15 @@
     <header><h1><img src="/static/icon.svg" alt="" width="18" height="18">Quire</h1><button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#i-settings"/></svg></button></header>
     <div id="sections"></div>
     <div id="docks"></div>
-    <button id="quick"><svg><use href="#i-send"/></svg>Upload and send</button>
   </nav>
   <main id="main">
     <header id="bar">
       <button id="menu" class="icon" aria-label="Show sections"><svg><use href="#i-list"/></svg></button>
       <h2 id="where"></h2>
       <label id="search"><svg><use href="#i-search"/></svg><input type="search" placeholder="Search title, author, tag" aria-label="Search the library" autocomplete="off" spellcheck="false"></label>
-      <button id="filter" popovertarget="filters"><svg><use href="#i-filter"/></svg>Filter<span class="n" hidden></span></button>
-      <div id="filters" popover aria-label="Filter books"></div>
-      <select id="sort" aria-label="Sort by">
-        <option value="added-1">Newest first</option><option value="title-0">Title</option><option value="author-0">Author</option>
-        <option value="series-0">Series</option><option value="rating-1">Rating</option><option value="pubdate-1">Published</option>
-      </select>
-      <input id="zoom" type="range" min="104" max="216" step="4" aria-label="Cover size" title="Cover size">
-      <div id="layout" class="seg" role="group" aria-label="Layout">
-        <button data-layout="grid" aria-label="Show covers"><svg><use href="#i-grid"/></svg></button><button data-layout="list" aria-label="Show as list"><svg><use href="#i-list"/></svg></button>
-      </div>
+      <div id="tools" class="row-of"></div>
+      <button id="filter" popovertarget="filters"><svg><use href="#i-filter"/></svg>View<span class="n" hidden></span></button>
+      <div id="filters" popover aria-label="Sort and filter books"></div>
       <button id="add" class="primary"><svg><use href="#i-plus"/></svg>Add books</button>
     </header>
     <div id="chips"></div>
