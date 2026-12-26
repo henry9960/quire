@@ -384,7 +384,7 @@ def test_categories(tmp_path):
     lib.shelve(deep, [a, b, 999])
     got = lib.categories()
     assert [(c["name"], c["depth"], c["count"], c["colour"]) for c in got] == [("Work", 0, 2, "purple"), ("Essays", 1, 2, "blue")]
-    assert lib.search(f"category:{work}")["total"] == 2 and lib.search("category:interv")["total"] == 2 and lib.search("-category:work")["total"] == 1
+    assert lib.search(f"category:{work}")["total"] == 2 and lib.search("category:essa")["total"] == 2 and lib.search("-category:work")["total"] == 1
     assert lib.search("category:99999999999999999999999")["total"] == 0
     for bad in ((None, "work", "blue", None), (work, "Work", "blue", deep), (work, "Work", "blue", work), (None, " ", "blue", None), (None, "x", "blue", 77), (None, "x", "blue", "1")):
         with pytest.raises(QuireError):
