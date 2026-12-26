@@ -7,12 +7,15 @@ import pytest
 from fake_mtp import Disk, connect
 from helpers import epub, png
 
-from quire import mail, sidecar
+from quire import clippings, mail, sidecar
 from quire.convert import convert
 from quire.devices import mtp
+from quire.devices.manager import DeviceManager
+from quire.epub import Epub, parse_html
 from quire.jobs import Cancelled
 from quire.library import Library
 from quire.meta import Meta
+from quire.mobi_read import MobiFile
 from quire.service import Service
 from quire.util import QuireError
 
@@ -232,3 +235,68 @@ def test_a_made_file_never_replaces_the_persons_own(tmp_path):
     lib.add_format(i, tmp_path / "own.azw3", "azw3")
     lib.add_format(i, tmp_path / "made.azw3", "azw3", made=True)
     assert lib.file(i, "azw3").read_bytes() == b"own"
+
+
+def test_the_kindles_place_reaches_the_shelves_and_the_reader(tmp_path):
+    from quire.server import create_app
+    s = Service(Library(tmp_path / "lib"), devices=DeviceManager(mtp=False, drives=False))
+    try:
+        one = s.lib.add_file(epub(tmp_path / "a.epub"))["book"]
+        assert s.lib.book(one)["place"] is None and s.lib.kindle_place(one) is None
+        s.lib.set_position(one, 1, .5, 30)
+        assert s.lib.book(one)["place"] == {"percent": 30, "kindle": False}
+        s.lib.set_kindle(one, 43.5, 50, "2099-01-01T00:00:00Z")
+        assert s.lib.search()["books"][0]["place"] == {"percent": 43.5, "kindle": True} and s.lib.kindle_place(one) == 43.5
+        c = create_app(s, token="t").test_client()
+        c.get("/?t=t")
+        got = c.get(f"/api/read/{one}", headers={"X-Quire": "1"})
+        assert got.status_code == 200 and got.json["kindle"]["percent"] == 43.5 and got.json["position"]["percent"] == 30
+        s.lib.set_kindle(one, None, None, "2099-01-02T00:00:00Z")  # opened, but how far isn't known
+        assert s.lib.book(one)["place"] == {"percent": 30, "kindle": False}
+    finally:
+        s.close()
+
+
+def test_highlights_find_a_book_renamed_after_it_was_sent(tmp_path):
+    lib = Library(tmp_path / "lib")
+    one = lib.add_file(epub(tmp_path / "a.epub"))["book"]
+    lib.update(one, {"title": "A Better Name", "authors": ["Someone Else"]})
+    lib.add_clippings(clippings.parse(CLIPPINGS))
+    assert {c["book"] for c in lib.clippings()} == {one}
+    gone = lib.delete([one])["tokens"]
+    back = lib.restore(gone)["ids"][0]
+    lib.add_clippings(clippings.parse(CLIPPINGS.replace(b"worth keeping", b"found later")))
+    assert {c["book"] for c in lib.clippings()} == {back}
+    other = lib.add_file(epub(tmp_path / "b.epub", chapters=2))["book"]  # a book really called that comes first
+    lib.add_clippings(clippings.parse(CLIPPINGS.replace(b"worth keeping", b"in the other")))
+    assert [c["book"] for c in lib.clippings() if "other" in c["text"]] == [other]
+    lib.close()
+
+
+def test_a_book_with_missing_chapters_says_so(tmp_path):
+    lib = Library(tmp_path / "lib")
+    assert not lib.add_file(epub(tmp_path / "a.epub"))["message"]
+    got = lib.add_file(epub(tmp_path / "b.epub", title="Holes", extra={"OEBPS/text/ch2.xhtml": None, "OEBPS/text/ch3.xhtml": None}))
+    assert got["result"] == "added" and "2 parts of the book are missing" in got["message"]
+    lib.close()
+
+
+def test_the_kindles_place_is_found_to_the_sentence(tmp_path):
+    from quire.server import create_app
+    s = Service(Library(tmp_path / "lib"), devices=DeviceManager(mtp=False, drives=False))
+    try:
+        one = s.lib.add_file(epub(tmp_path / "a.epub"))["book"]
+        book = MobiFile(s.produce(one, "azw3"))
+        raw = book.raw_text(book.main)
+        offset = raw.index("Paragraph 41 of chapter 3".encode())
+        assert s._save_place(one, [progress_file(offset, offset, 4070908800000)], book.data[:sidecar.HEAD])
+        c = create_app(s, token="t").test_client()
+        c.get("/?t=t")
+        there = c.get(f"/api/read/{one}", headers={"X-Quire": "1"}).json["kindle"]
+        with Epub(s.lib.file(one, "epub")) as e:
+            text = sidecar.letters("".join(parse_html(e.read(e.spine[there["spine"]].href)).xpath("//*[local-name()='body']//text()")))
+        assert there["spine"] == 3 and text[there["letters"]:].startswith("Paragraph41ofchapter3")
+        assert not s._save_place(one, [progress_file(offset, offset, 4070908800000)], book.data[:sidecar.HEAD])
+        assert sidecar.find_letters(5, lambda i: "nothing here", "x" * 60, 2) is None and sidecar.find_letters(5, lambda i: "a", "", 2) is None
+    finally:
+        s.close()

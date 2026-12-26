@@ -26,7 +26,7 @@ from urllib.parse import quote, urlsplit
 from flask import Flask, Response, g, jsonify, redirect, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import __version__, clippings, convert, mail, online
+from . import __version__, clippings, convert, mail, online, sidecar
 from .epub import Epub, parse_html
 from .service import Service
 from .util import QuireError, safe_name
@@ -532,7 +532,14 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
                     if e.href in spine:
                         yield {"title": e.title, "depth": depth, "spine": spine[e.href], "fragment": e.fragment}
                     yield from rows(e.children, depth + 1)
-            return {"spine": [f"/read/{i}/{quote(item.href)}" for item in book.spine], "sizes": sizes,
+            kindle = lib.kindle_place(i)
+            if kindle is not None:
+                want, near = kindle / 100 * sum(sizes), 0
+                while near < len(sizes) - 1 and sum(sizes[:near + 1]) <= want:
+                    near += 1
+                found = sidecar.find_letters(len(sizes), lambda n: _shown(book, n), lib.kindle_words(i), near)
+                kindle = {"percent": kindle, "spine": found and found[0], "letters": found and found[1]}
+            return {"kindle": kindle, "spine": [f"/read/{i}/{quote(item.href)}" for item in book.spine], "sizes": sizes,
                     "toc": list(rows(book.toc())), "rtl": book.rtl}
         return jsonify(kind="epub", title=title, position=lib.position(i), **books_open.use(path, info))
 
@@ -572,6 +579,11 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         return r
 
     return app
+
+
+def _shown(book: Epub, n: int) -> str:
+    root = clean(parse_html(book.read(book.spine[n].href)))
+    return "".join(root.xpath("//*[local-name()='body']//text()"))
 
 
 def _links(found, strict: bool = True) -> list[dict]:

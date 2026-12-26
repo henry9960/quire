@@ -237,7 +237,7 @@ function common(b) {
 }
 function card(b) {
   return h('article', { class: 'card', role: 'option', 'aria-label': [b.title, b.authors.join(', ') || 'unknown author', b.status && STATUS[b.status]].filter(Boolean).join(', '), ...common(b) },
-    h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b), b.formats.length && b.formats.every(f => f.drm) ? h('span', { class: 'badge lock' }, 'Locked') : b.status && h('span', { class: `badge ${b.status}` }, STATUS[b.status]))),
+    h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b), b.formats.length && b.formats.every(f => f.drm) ? h('span', { class: 'badge lock' }, 'Locked') : b.status && h('span', { class: `badge ${b.status}` }, b.status === 'reading' && b.place?.percent >= 1 ? `${STATUS.reading} ${whole(b.place.percent)}` : STATUS[b.status]))),
     h('h3', { title: b.title }, b.title), h('p', {}, b.authors.join(', ') || 'Unknown author'));
 }
 function row(b) {
@@ -336,7 +336,7 @@ async function openDetail(id) {
     b.series && h('p', {}, link(seriesOf(b), 'series', b.series)),
     h('div', { class: 'stars', role: 'group', 'aria-label': 'Rating' }, [1, 2, 3, 4, 5].map(n => h('button', { 'aria-label': plural(n, 'star'), 'aria-pressed': String(b.rating >= n), onclick: () => patch(id, { rating: b.rating === n ? 0 : n }) }, icon('star')))),
     h('div', { class: 'main-actions' }, locked ? h('p', { class: 'hint' }, 'This book is locked with DRM. It opens only in the app or on the device it was bought for.')
-      : h('button', { onclick: () => read(id) }, !b.percent ? 'Read' : b.percent >= 100 ? 'Read again' : `Continue reading (${Math.floor(b.percent)}%)`), ...sendButtons([id]),
+      : h('button', { onclick: () => read(id) }, !(b.place?.percent > 0) ? 'Read' : b.place.percent >= (b.place.kindle ? 98 : 100) ? 'Read again' : `Continue ${b.place.kindle ? 'from your Kindle' : 'reading'} (${whole(b.place.percent)})`), ...sendButtons([id]),
     h('div', { class: 'row-of' }, h('button', { onclick: () => editDialog(b) }, 'Edit details'), h('button', { onclick: () => exportDialog([id]) }, 'Save a copy'), h('button', { class: 'danger', onclick: () => remove([id]) }, 'Delete'))),
     h('label', { class: 'field' }, h('span', {}, 'Reading status'), h('select', { onchange: e => patch(id, { status: e.target.value }) }, Object.entries(STATUS).map(([v, t]) => h('option', { value: v, selected: v === b.status }, t)))),
     b.kindle && h('p', { class: 'hint' }, onKindle(b.kindle)),
@@ -355,8 +355,9 @@ async function openDetail(id) {
   if (spot >= 0) spots()[spot]?.focus({ preventScroll: true });
   drawActions();
 }
+const whole = n => `${n > 0 && n < 1 ? 'under 1' : Math.floor(n)}%`;
 function onKindle(k) {
-  const day = k.read_at && new Date(k.read_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }), whole = n => `${n > 0 && n < 1 ? 'under 1' : Math.floor(n)}%`;
+  const day = k.read_at && new Date(k.read_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   return `On your Kindle: ${[k.percent != null ? `${whole(k.percent)} read` : 'opened', day && `last opened ${day}`].filter(Boolean).join(', ')}${k.furthest > k.percent + 2 ? `. Furthest page: ${whole(k.furthest)}` : ''}`;
 }
 function closeDetail() { detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; $('#detail').hidden = true; $('#detail').replaceChildren(); }

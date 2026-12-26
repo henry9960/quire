@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name
 CREATE TABLE IF NOT EXISTS shelved(category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
   book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, PRIMARY KEY(category, book));
 CREATE INDEX IF NOT EXISTS shelved_book ON shelved(book);
+CREATE TABLE IF NOT EXISTS once_called(book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  match TEXT NOT NULL, PRIMARY KEY(book, match));
 CREATE TABLE IF NOT EXISTS clippings(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
   book INTEGER REFERENCES books(id) ON DELETE SET NULL, title TEXT NOT NULL, author TEXT NOT NULL,
   kind TEXT NOT NULL, page TEXT NOT NULL, location TEXT NOT NULL, made TEXT NOT NULL, text TEXT NOT NULL,
@@ -108,6 +110,8 @@ class Library:
                 for (book_id,) in db.execute("SELECT id FROM books").fetchall():
                     self._reindex(db, book_id)
             db.execute("UPDATE books SET series_index=NULL WHERE abs(series_index)>=1e6")  # infinity can't be shown
+            if "words" not in [r[1] for r in db.execute("PRAGMA table_info(kindle)")]:
+                db.execute("ALTER TABLE kindle ADD COLUMN words TEXT NOT NULL DEFAULT ''")  # the letters that begin the page
             db.execute(f"PRAGMA user_version={VERSION}")
         self._check()
         try:
@@ -183,7 +187,7 @@ class Library:
             b["cover"] = bool(r["cover"])
             if full:
                 b.update({k: r[k] for k in ("publisher", "language", "description", "folder")})
-            books[r["id"]] = b | {"authors": [], "tags": [], "formats": [], "identifiers": {}, "percent": None}
+            books[r["id"]] = b | {"authors": [], "tags": [], "formats": [], "identifiers": {}, "percent": None, "place": None}
         for r in self.db.execute(f"SELECT book,name FROM authors WHERE book IN ({marks}) ORDER BY book,pos", ids):
             books[r[0]]["authors"].append(r[1])
         for r in self.db.execute(f"SELECT book,name FROM tags WHERE book IN ({marks}) ORDER BY name", ids):
@@ -193,6 +197,9 @@ class Library:
                                                 "made": bool(r["made"]), "name": r["name"]})
         for r in self.db.execute(f"SELECT book,percent FROM positions WHERE book IN ({marks})", ids):
             books[r[0]]["percent"] = r[1]
+            books[r[0]]["place"] = {"percent": r[1], "kindle": False}
+        for i, percent in self._ahead_on_kindle(ids).items():
+            books[i]["place"] = {"percent": percent, "kindle": True}
         if full:
             for r in self.db.execute(f"SELECT * FROM identifiers WHERE book IN ({marks})", ids):
                 books[r["book"]]["identifiers"][r["kind"]] = r["value"]
@@ -408,7 +415,7 @@ class Library:
                         self._try_cover(target, m.cover)
                     return {"result": "format", "book": target, "title": title, "format": fmt}
                 book_id = self.create(m, [(tmp, fmt, digest, m.drm)])
-                note = "Added as a separate book. Another with this title and author was already here" if like else ""
+                note = ". ".join(filter(None, [like and "Added as a separate book. Another with this title and author was already here", m.problem]))
                 return {"result": "added", "book": book_id, "title": m.title, "message": note}
         finally:
             tmp.unlink(missing_ok=True)
@@ -495,6 +502,9 @@ class Library:
     def _reindex(self, db, book_id: int):
         b = self.book(book_id)
         text = " ".join([b["title"], *b["authors"], b["series"], *b["tags"], b["publisher"], *b["identifiers"].values()])
+        # A copy on a Kindle keeps the name it was sent under, and so do its highlights.
+        db.execute("INSERT OR IGNORE INTO once_called SELECT id,match FROM books WHERE id=? AND match NOT IN ('', ?)",
+                   (book_id, self._match(b["title"], b["authors"])))
         db.execute("UPDATE books SET search=?, match=? WHERE id=?",
                    (fold(text), self._match(b["title"], b["authors"]), book_id))
 
@@ -679,7 +689,8 @@ class Library:
             pos = db.execute("SELECT spine,fraction,percent,updated FROM positions WHERE book=?", (book_id,)).fetchone()
             b["position"] = list(pos) if pos else None
             b["files"] = [dict(r) for r in db.execute("SELECT * FROM files WHERE book=?", (book_id,))]
-            b["kindle"] = self.kindle(book_id)
+            b["kindle"], b["words"] = self.kindle(book_id), self.kindle_words(book_id)
+            b["once_called"] = [r[0] for r in db.execute("SELECT match FROM once_called WHERE book=?", (book_id,))]
             b["clippings"] = [r[0] for r in db.execute("SELECT id FROM clippings WHERE book=?", (book_id,))]
             token = f"{book_id}-{time.time_ns()}"
             bin_dir, src = self.trash / token, self.folder(book_id)
@@ -755,7 +766,9 @@ class Library:
             if b["position"]:
                 db.execute("INSERT INTO positions VALUES(?,?,?,?,?)", (book_id, *b["position"]))
             if k := b.get("kindle"):
-                db.execute("INSERT INTO kindle VALUES(?,?,?,?)", (book_id, k["percent"], k["furthest"], k["read_at"]))
+                db.execute("INSERT INTO kindle(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)",
+                           (book_id, k["percent"], k["furthest"], k["read_at"], b.get("words", "")))
+            db.executemany("INSERT OR IGNORE INTO once_called VALUES(?,?)", [(book_id, x) for x in b.get("once_called", [])])
             db.executemany("UPDATE clippings SET book=? WHERE id=? AND book IS NULL", [(book_id, c) for c in b["clippings"]])
             db.executemany("INSERT OR IGNORE INTO shelved SELECT id,? FROM categories WHERE id=?", [(book_id, c) for c in b.get("categories", [])])
             self._write_opf(book_id)
@@ -878,13 +891,30 @@ class Library:
         r = self.db.execute("SELECT percent,furthest,read_at FROM kindle WHERE book=?", (book_id,)).fetchone()
         return dict(r) if r else None
 
-    def set_kindle(self, book_id: int, percent: float | None, furthest: float | None, read_at: str) -> bool:
+    def _ahead_on_kindle(self, ids) -> dict[int, float]:
+        """{book: percent} for books last read on a Kindle and not in Quire since."""
+        marks = ",".join("?" * len(ids))
+        return {r[0]: r[1] for r in self.db.execute(
+            f"SELECT k.book,k.percent FROM kindle k LEFT JOIN positions p ON p.book=k.book WHERE k.book IN ({marks}) "
+            "AND k.percent IS NOT NULL AND (p.updated IS NULL OR k.read_at>p.updated)", list(ids))}
+
+    def kindle_place(self, book_id: int) -> float | None:
+        return self._ahead_on_kindle([book_id]).get(book_id)
+
+    def kindle_words(self, book_id: int) -> str:
+        row = self.db.execute("SELECT words FROM kindle WHERE book=?", (book_id,)).fetchone()
+        return row[0] if row else ""
+
+    def set_kindle(self, book_id: int, percent: float | None, furthest: float | None, read_at: str, words: str = "") -> bool:
         """Save the place a Kindle reports. False when nothing new was read there."""
         with self.tx() as db:
             old = self.kindle(book_id)
-            if old and (read_at < old["read_at"] or (percent, furthest, read_at) == (old["percent"], old["furthest"], old["read_at"])):
+            if old and (read_at < old["read_at"] or read_at == old["read_at"]):
+                if words and read_at == old["read_at"]:
+                    db.execute("UPDATE kindle SET percent=?, furthest=?, words=? WHERE book=?", (percent, furthest, words, book_id))
                 return False  # the same place, or an older one from another Kindle
-            db.execute("INSERT OR REPLACE INTO kindle VALUES(?,?,?,?)", (book_id, percent, furthest, read_at))
+            db.execute("INSERT OR REPLACE INTO kindle(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)",
+                       (book_id, percent, furthest, read_at, words))
             db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
                        ("read" if (percent or 0) >= FINISHED else "reading", book_id))
         return True
@@ -895,7 +925,8 @@ class Library:
         with self.tx() as db:
             for c in items:
                 if (c.title, c.author) not in books:
-                    books[c.title, c.author] = self.match_book(c.title, [c.author] if c.author else [])[0]
+                    authors = [c.author] if c.author else []
+                    books[c.title, c.author] = self.match_book(c.title, authors)[0] or self._once_called(c.title, authors)
                 values = (c.key, books[c.title, c.author], c.title, c.author, c.kind, c.page, c.location, c.made, c.text, now())
                 added += db.execute("INSERT OR IGNORE INTO clippings(key,book,title,author,kind,page,location,made,text,imported) "
                                     "VALUES(?,?,?,?,?,?,?,?,?,?)", values).rowcount
@@ -913,6 +944,12 @@ class Library:
         rows = self.db.execute("SELECT id FROM books WHERE match LIKE ? ESCAPE '\\'",
                                (_like(match_key(title)) + "|%",)).fetchall()
         return (rows[0][0] if len(rows) == 1 else None), False
+
+    def _once_called(self, title: str, authors: list[str]) -> int | None:
+        """The one book that had this title and author before it was edited."""
+        names = [self._match(title, [n]) for n in split_authors(authors[0]) or authors] if authors else [self._match(title, [])]
+        found = {r[0] for n in names for r in self.db.execute("SELECT book FROM once_called WHERE match=?", (n,))}
+        return found.pop() if len(found) == 1 else None
 
     def clippings(self, book_id: int | None = None) -> list[dict]:
         sql = "SELECT * FROM clippings" + (" WHERE book=?" if book_id is not None else "") + " ORDER BY title, id"

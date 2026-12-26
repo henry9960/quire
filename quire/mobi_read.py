@@ -216,6 +216,11 @@ class MobiFile:
             out.append(piece)
         return b"".join(out)
 
+    def text_end(self, h: Header) -> int | None:
+        """Where the pages end and the styles begin, in a KF8 book's text."""
+        rec = self.record(h.start + h.fdst) if h.version == 8 and h.fdst != NONE else b""
+        return struct.unpack_from(">2I", rec, 12)[1] if rec[:4] == b"FDST" and len(rec) >= 20 else None
+
     def resources(self) -> dict[int, tuple[str, str, bytes]]:
         """1-based resource number to (file name, media type, data)."""
         first = self.main.first_image

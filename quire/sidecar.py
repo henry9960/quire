@@ -5,6 +5,8 @@ They hold typed values, big-endian, some of them wrapped in named objects. The f
 """
 from __future__ import annotations
 
+import html
+import re
 import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -91,3 +93,35 @@ def text_length(head: bytes) -> int | None:
         return None
     start = int.from_bytes(head[78:82], "big")
     return int.from_bytes(head[start + 4:start + 8], "big") or None if start + 8 <= len(head) else None
+
+
+def letters(text: str) -> str:
+    """Only letters and digits, so that spacing and punctuation can't get in the way of finding a passage."""
+    return "".join(c for c in text if c.isalnum())
+
+
+def letters_at(raw: bytes, offset: int, encoding: str, count: int = 60) -> str:
+    """The first letters shown from this offset of a book's marked-up text."""
+    text = raw[max(0, offset):max(0, offset) + 20000].decode(encoding, "ignore")
+    close, open_ = text.find(">"), text.find("<")
+    if 0 <= close and (close < open_ or open_ < 0):  # it starts inside a tag
+        text = text[close + 1:]
+    text = re.sub(r"(?s)<(style|title)\b.*?</\1>|<[^>]*>?", " ", text)
+    return letters(html.unescape(text))[:count]
+
+
+def find_letters(parts: int, read, wanted: str, near: int) -> tuple[int, int] | None:
+    """(part, letters before it) for the passage, looking outwards from the part it should be in. read(i) gives a part's text."""
+    seen: dict[int, str] = {}
+    for size in (60, 30, 18):  # fewer when the page runs on into the next chapter
+        want = wanted[:size]
+        if len(want) < min(size, 18):
+            continue
+        reach = parts if size == 60 else 4
+        for i in sorted(range(max(0, near - reach), min(parts, near + reach + 1)), key=lambda i: abs(i - near)):
+            if i not in seen:
+                seen[i] = letters(read(i))
+            at = seen[i].find(want)
+            if at >= 0 and (size > 18 or seen[i].find(want, at + 1) < 0):
+                return i, at
+    return None

@@ -158,6 +158,8 @@ class Epub:
         self.by_href: dict[str, Item] = {}
         self.spine: list[Item] = []
         self.fixed_layout = False
+        self.missing = 0  # parts of the text that the book lists but doesn't hold
+        absent = set()
         manifest = self._section("manifest")
         for el in manifest if manifest is not None else ():
             if local(el) != "item" or not el.get("href"):
@@ -166,6 +168,7 @@ class Epub:
             real = self.real_name(href) if href else None
             if not real:
                 logging.getLogger("quire").info("an EPUB lists a file it doesn't hold")
+                absent.add(el.get("id"))
                 continue
             item = Item(el.get("id") or real, real, (el.get("media-type") or "").lower().strip(),
                         el.get("properties") or "")
@@ -177,6 +180,7 @@ class Epub:
         seen = set()
         for el in spine if spine is not None else ():
             item = self.items.get(el.get("idref") or "") if local(el) == "itemref" else None
+            self.missing += not item and local(el) == "itemref" and el.get("idref") in absent
             if item and item.href not in seen and (
                     item.type in XHTML_TYPES or item.href.lower().endswith((".xhtml", ".html", ".htm", ".xml"))):
                 seen.add(item.href)

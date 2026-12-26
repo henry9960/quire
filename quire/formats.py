@@ -88,6 +88,8 @@ def _read(path, fmt, name, title_first) -> Meta:
     if fmt == "epub":
         with Epub(path) as book:
             m = book.metadata()
+            if book.missing:
+                m.problem = f"This file is incomplete: {book.missing} {'part' if book.missing == 1 else 'parts'} of the book {'is' if book.missing == 1 else 'are'} missing from it"
     elif fmt in ("azw3", "azw", "mobi", "prc"):
         m = MobiFile(path).metadata()
     elif fmt == "kfx":

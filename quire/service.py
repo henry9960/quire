@@ -113,6 +113,8 @@ class Service:
                     left.remove(book_id)
                 if found.get("format") == "pdf" and not sent.get("message"):
                     sent["message"] = "You already had this book in another format, so that was sent and not the PDF"
+                if found.get("message") and not sent.get("message"):
+                    sent["message"] = found["message"]
                 return {**sent, "result": found["result"], "book": book_id}
             try:
                 each(job, list(books), self._title, one)
@@ -552,9 +554,25 @@ class Service:
         if not places:
             return False
         here = max(places, key=lambda p: p.read_at)
-        length = sidecar.text_length(head)
+        length, words = self._own_copy(book_id, here.last, sidecar.text_length(head))
         percent = lambda offset: round(min(100.0, 100 * offset / length), 2) if length else None  # noqa: E731
-        return self.lib.set_kindle(book_id, percent(here.last), percent(here.furthest), here.read_at)
+        return self.lib.set_kindle(book_id, percent(here.last), percent(here.furthest), here.read_at, words)
+
+    def _own_copy(self, book_id: int, offset: int, length: int | None) -> tuple[int | None, str]:
+        """(where the text ends, the letters that begin the page), from Quire's own copy of the file on the Kindle.
+        The length a Kindle book states counts its styles too, so on its own it makes every place look too early."""
+        own = [self.lib.folder(book_id) / f"*{e}" for e in (".azw3", ".azw", ".mobi", ".prc")]
+        for path in [p for g in own for p in g.parent.glob(g.name)] + [*self.cache.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.mobi")]:
+            try:
+                with open(path, "rb") as f:
+                    if not length or sidecar.text_length(f.read(sidecar.HEAD)) != length:
+                        continue
+                book = MobiFile(path)
+                raw = book.raw_text(book.main)[:book.text_end(book.main)]
+                return len(raw), sidecar.letters_at(raw, offset, book.main.codec)
+            except (OSError, QuireError, struct.error, IndexError):
+                log.info("the place in %s couldn't be read", path.name, exc_info=True)
+        return length, ""
 
     def add_clippings(self, data: bytes) -> dict:
         items = clippings.parse(data)

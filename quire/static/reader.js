@@ -1,4 +1,4 @@
-import { api, fail, h, icon, prefs as kept, savePrefs } from './ui.js';
+import { api, fail, h, icon, prefs as kept, savePrefs, toast } from './ui.js';
 
 const box = document.querySelector('#reader');
 const prefs = kept.reader;
@@ -17,7 +17,14 @@ export async function openReader(bookId, closed) {
   book.total = sum || 1;
   draw();
   const again = info.position?.percent >= 100; // finished, so this is another reading
-  await show(again ? 0 : info.position?.spine ?? 0, { fraction: again ? 0 : info.position?.fraction ?? 0 });
+  const here = info.position, there = info.kindle;
+  // Read on the Kindle since: carry on from there, with a way back to the place kept here.
+  if (there && there.percent < 98 && !(here && !again && Math.abs(here.percent - there.percent) < .1)) {
+    if (here && !again) view.trail.push({ spine: here.spine, fraction: here.fraction });
+    toast(there.spine != null ? 'Opened at your place on the Kindle' : 'Opened near your place on the Kindle');
+    return there.spine != null ? show(there.spine, { letters: there.letters }) : goTo(there.percent / 100);
+  }
+  await show(again ? 0 : here?.spine ?? 0, { fraction: again ? 0 : here?.fraction ?? 0 });
 }
 
 export const readerOpen = () => !box.hidden;
@@ -64,7 +71,10 @@ function draw() {
 
 function styles() {
   const dark = prefs.theme === 'dark', [bg, fg] = { dark: ['#262626', '#dcdcdc'], sepia: ['#efe6d2', '#3a3024'], light: ['#fafafa', '#1f1f1f'] }[prefs.theme];
-  const w = frame.clientWidth, two = w > 860, gap = 56, col = two ? (w - gap * 2) / 2 : w - gap;
+  // Lines of about 65 to 70 letters are the easiest to read, whatever the window's size.
+  const widest = prefs.size * 34;
+  frame.style.maxWidth = `${2 * (widest + 56)}px`;
+  const w = frame.clientWidth, two = w > prefs.size * 40 + 112, gap = two ? 56 : Math.max(56, w - widest), col = two ? (w - gap * 2) / 2 : w - gap;
   return `html{font-family:"Sitka Text",Georgia,serif;height:100%!important;overflow:hidden!important;background:${bg}!important;margin:0!important;padding:0!important}
     body{box-sizing:border-box!important;height:100%!important;width:auto!important;max-width:none!important;min-height:0!important;margin:0!important;padding:18px ${gap / 2}px!important;
       column-width:${col}px!important;column-gap:${gap}px!important;column-fill:auto!important;background:${bg}!important;color:${fg}!important;
@@ -105,9 +115,26 @@ async function show(spine, where = {}) {
   const target = where.fragment && (doc.getElementById(where.fragment) || doc.getElementsByName(where.fragment)[0]);
   if (target) {
     view.page = pageOf(target);
+  } else if (where.letters) {
+    const spot = letter(doc, where.letters);
+    view.page = spot ? pageOf(spot) : 0;
   } else view.page = where.end ? view.pages - 1 : Math.floor((where.fraction || 0) * view.pages + 1e-6);
   settle();
   frame.style.visibility = '';
+}
+
+// The letter that has this many letters and digits before it, counted as sidecar.py does.
+function letter(doc, before) {
+  const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    for (const m of walk.currentNode.data.matchAll(/[\p{L}\p{N}]/gu)) {
+      if (before-- > 0) continue;
+      const r = doc.createRange();
+      r.setStart(walk.currentNode, m.index); r.setEnd(walk.currentNode, m.index + m[0].length);
+      return r;
+    }
+  }
+  return null;
 }
 
 const step = () => frame.clientWidth;
@@ -183,7 +210,7 @@ function goTo(fraction) {
   const want = fraction * book.total;
   let i = book.starts.length - 1;
   while (i > 0 && book.starts[i] > want) i--;
-  show(i, { fraction: Math.min(.999, (want - book.starts[i]) / Math.max(1, book.sizes[i])) }).catch(fail);
+  return show(i, { fraction: Math.min(.999, (want - book.starts[i]) / Math.max(1, book.sizes[i])) }).catch(fail);
 }
 
 function tune(key, value) {

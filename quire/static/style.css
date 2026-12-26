@@ -243,7 +243,7 @@ body:has(#actions:not([hidden])) #content { padding-bottom: 170px; scroll-paddin
 #reader .stage { position: relative; min-height: 0; background: var(--page); display: grid; grid-template-columns: minmax(44px, 1fr) minmax(0, 1080px) minmax(44px, 1fr); }
 body:has(#reader:not([hidden])) .toast:has(ul) { display: none; }
 #reader .stage.pdf { grid-template-columns: 0 1fr 0; } #reader .stage.pdf .turn { display: none; }
-#reader iframe { border: 0; width: 100%; height: 100%; background: var(--page); color-scheme: light; }
+#reader iframe { border: 0; width: 100%; justify-self: center; height: 100%; background: var(--page); color-scheme: light; }
 #reader .turn { border: 0; border-radius: 0; background: none; height: 100%; color: #8a8a8a; padding: 0; } #reader .turn:hover, #reader .turn:focus-visible { background: #80808018; color: var(--accent); }
 #reader.sepia .turn, #reader.light .turn { color: #6b6b6b; }
 #reader footer input { flex: 1; accent-color: var(--accent); height: 4px; } #reader footer span { min-width: 46px; text-align: right; font-size: 12.500px; color: var(--muted); font-variant-numeric: tabular-nums; }

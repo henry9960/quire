@@ -46,6 +46,7 @@ def epub(path, title="The Test Book", author="Zoë Ünïcode", chapters=5, parag
         sub = f'<ol><li><a href="text/ch{i}.xhtml#p{i}-30">Section {i}.1</a></li></ol>' if paragraphs > 30 else ""
         nav += f'<li><a href="text/ch{i}.xhtml#top{i}">Chapter {i}</a>{sub}</li>'
     files |= extra or {}
+    files = {k: v for k, v in files.items() if v is not None}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("mimetype", "application/epub+zip", zipfile.ZIP_STORED)
         z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'

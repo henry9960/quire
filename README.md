@@ -35,7 +35,7 @@ Kobo readers, memory cards and plain folders work too.
 
 Whenever a Kindle is plugged in and unlocked, Quire saves your highlights, your notes and your place in each book it
 knows. *Sync now* on the Kindle's page does it on request. This only reads from the Kindle. What has been saved stays,
-even if you later clear it on the Kindle. **Highlights** shows the covers of the books that have any.
+even if you later clear it on the Kindle. Opening a book in Quire carries on from the Kindle's page. **Highlights** shows the covers of the books that have any.
 
 It needs the USB cable: books read only over Wi-Fi on another Kindle aren't seen.
 
@@ -86,7 +86,7 @@ Quire's own window.
 - Covers on 2024 Kindles may show as grey in the Kindle's own library, because those models may hide the folder covers go in.
 - Fixed-layout books (many picture books and manga) convert to normal flowing pages.
 - Adding a calibre library brings its details, tags and covers, but not custom columns or a book's second language.
-- The exact place in an AZW3 book is worked out from its length, so it can be a little off.
+- Quire finds the Kindle's page by its words. If its own copy of the book has changed since it was sent, the place can be a little off.
 - Highlights are matched to books by title and author. A subtitle that only one side has can stop a match.
 
 ## Links
@@ -99,6 +99,10 @@ with the app or the library.
 Each book has a folder of ordinary files with a `metadata.opf`, so the library is readable without Quire.
 Deleted books go to `.quire\trash` inside the library until you empty it. The log is `%USERPROFILE%\.quire\quire.log`.
 The mail password is kept in Windows Credential Manager.
+
+## Ideas
+
+What could come next, ranked: [docs/IDEAS.md](docs/IDEAS.md).
 
 ## Develop
 

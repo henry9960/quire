@@ -19,5 +19,6 @@ class Meta:
     cover: bytes | None = None
     uid: str = ""  # stable id written into Kindle files
     drm: bool = False
+    problem: str = ""  # something wrong with the file that a reader would notice
     # True when the title came from the file name rather than the book itself.
     guessed: bool = False
