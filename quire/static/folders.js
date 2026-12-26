@@ -17,36 +17,32 @@ const ZIP = 'M0 16A14 14 0 0 1 14 2H162A14 14 0 0 1 176 16V87A13 13 0 0 1 163 10
 const paper = () => drawing('0 0 64 84', ['M7 0H46L64 18V77A7 7 0 0 1 57 84H7A7 7 0 0 1 0 77V7A7 7 0 0 1 7 0Z', 'leaf'], ['M46 0L64 18H51A5 5 0 0 1 46 13Z', 'corner'],
   ['M10 20H36', 'line strong'], ['M10 29H52M10 37H34M40 37H50', 'line']);
 
-const ago = when => {
-  const m = (Date.now() - new Date(when)) / 60000;
-  return m < 60 ? 'now' : m < 1440 ? `${Math.floor(m / 60)}h` : m < 43200 ? `${Math.floor(m / 1440)}d` : m < 525600 ? `${Math.floor(m / 43200)}mo` : `${Math.floor(m / 525600)}y`;
-};
 const initial = name => [...name.trim()][0]?.toUpperCase() || '';
 
 // The folder on its own, for a place to drop things.
 export const folderArt = colour => h('div', { class: `tile ${colour}` }, h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: 'sheets of2' }, h('span', { class: 'sheet' }, paper()), h('span', { class: 'sheet' }, paper())),
   h('span', { class: 'front' }, h('span', { class: 'glass' }), drawing('0 0 176 90', [FRONT, 'rim'], ['M22 72H154M22 79H154', 'creases']))));
 // Every book in it is finished, so it is zipped shut.
-const zipped = c => h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']),
-  h('span', { class: 'front' }, drawing('0 0 176 100', [ZIP, 'shell'], ['M15 18V94M25 18V94', 'rails'], [TEETH, 'teeth']), h('span', { class: 'pull' }), h('span', { class: 'when' }, `Read \u00b7 ${plural(c.count, 'book')}`)));
+const zipped = () => h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']),
+  h('span', { class: 'front' }, drawing('0 0 176 100', [ZIP, 'shell'], ['M15 18V94M25 18V94', 'rails'], [TEETH, 'teeth']), h('span', { class: 'pull' })));
 // These covers are small and few, so they are there from the start instead of one by one.
 const now = b => { const el = coverOf(b); if (el.tagName === 'IMG') el.loading = 'eager'; return el; };
 // Its favourite, held by a paperclip.
 const stamp = b => h('span', { class: 'stamp' }, h('span', { 'data-book': b.id }, now(b)), drawing('0 0 14 34', ['M4 12V26a3.500 3.500 0 0 0 7 0V7a5 5 0 0 0-10 0V25', 'clip']));
 
-// c is a category as /api/facets gives it, with the names of its tags. `more` goes in the corner of the tile.
-export function folderTile(c, { tags = [], inside = 0, open, more }) {
+// c is a category as /api/facets gives it, with the names of its tags.
+export function folderTile(c, { tags = [], inside = 0, open }) {
   const shut = on('zipped') && c.count > 0 && c.read === c.count, best = !shut && on('clipped') && c.best;
   const books = c.books.filter(b => b.id !== best?.id);  // the one on the front isn't inside too
   const sheets = [...books.map(b => h('span', { class: 'sheet book', 'data-book': b.id }, now(b))), ...Array.from({ length: Math.max(0, 2 - books.length) }, () => h('span', { class: 'sheet' }, paper()))];
   const facts = [plural(c.count, 'book'), inside && plural(inside, 'folder'), tags.length && plural(tags.length, 'tag')].filter(Boolean);
   return h('div', { class: `tile ${c.colour}${shut ? ' zip' : ''}${best ? ' best' : ''}`, 'data-category': c.id },
     h('button', { class: 'tile-open', 'aria-label': [c.name, ...facts].join(', '), onclick: open },
-      shut ? zipped(c) : h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: `sheets of${sheets.length}` }, sheets),
+      shut ? zipped() : h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: `sheets of${sheets.length}` }, sheets),
         h('span', { class: 'front' }, h('span', { class: 'glass' }), drawing('0 0 176 90', [FRONT, 'rim'], ['M22 72H154M22 79H154', 'creases']),
           c.by.length ? h('span', { class: 'people' }, c.by.map(n => h('i', {}, initial(n)))) : h('span', { class: 'letter' }, initial(c.name)),
-          best ? stamp(best) : c.latest && h('span', { class: 'when' }, `Added ${ago(c.latest)}`))),
-      h('b', {}, c.name), h('span', { class: 'facts' }, facts.join(' \u00b7 '))), more);
+          best && stamp(best))),
+      h('b', {}, c.name), h('span', { class: 'facts' }, `${facts[0]}${shut ? ', all read' : ''}`)));
 }
 
 export const newFolderTile = open => h('div', { class: 'tile fresh' }, h('button', { class: 'tile-open', onclick: open },
@@ -98,24 +94,4 @@ export function folderRow(key, tiles) {
   queueMicrotask(() => { if (!row.isConnected) return; fit(); row.scrollLeft = places.get(key) || 0; edges(); });  // once it is on the page
   new ResizeObserver(fit).observe(row);
   return row;
-}
-
-// Runs `change`, and lets the books in a folder fly from it to their places on the page, or back again.
-let flying = null;
-const onScreen = r => r.top < innerHeight && r.left < innerWidth && r.right > 0;
-export async function travel(category, books, change) {
-  if (!document.startViewTransition || still.matches || document.hidden) return change();
-  flying?.skipTransition();
-  const named = [];
-  const name = ids => {
-    for (const el of named.splice(0)) el.style.viewTransitionName = '';
-    const tile = document.querySelector(`#content .tile[data-category="${category}"]`);
-    const pairs = tile ? [...tile.querySelectorAll('[data-book]')].map(el => [+el.dataset.book, el]) : (ids || []).map(id => [id, document.querySelector(`#content .card[data-id="${id}"] .frame`)]);
-    for (const [id, el] of pairs) if (el && onScreen(el.getBoundingClientRect())) { el.style.viewTransitionName = `book-${id}`; named.push(el); }
-    return pairs.map(p => p[0]);
-  };
-  const ids = name(books);
-  const now = flying = document.startViewTransition(async () => { await change(); name(ids); });
-  now.ready.catch(() => {});
-  try { await now.updateCallbackDone; } finally { now.finished.catch(() => {}).finally(() => { if (flying === now) flying = null; for (const el of named) el.style.viewTransitionName = ''; }); }
 }

@@ -1,13 +1,10 @@
-:root[data-on~=midnight] { --bg: #161616; --side: #0f0f0f; --surface: #232323; --hover: #1f1f1f; --sel: #292929; --line: #262626; --line-strong: #353535; --lift: #2c2c2c; --menu: #1e1e1e; --pick: #2d2d2d; --muted: #9a9a9a; --shadow: rgba(0, 0, 0, .65); }
-:root[data-on~=midnight] .nav[aria-current=true] { background: linear-gradient(#2c2c2c, #232323); box-shadow: inset 0 0 0 1px #3b3b3b; }
+:root[data-on~=midnight] { --bg: #161616; --side: #0f0f0f; --surface: #232323; --hover: #1f1f1f; --sel: #292929; --line: #262626; --line-strong: #353535; --menu: #1e1e1e; --pick: #2d2d2d; --muted: #9a9a9a; --shadow: rgba(0, 0, 0, .65); }
 
 /* frosted panels */
-:root[data-on~=frost] :is(#detail, #actions, .toast, #filters) { background: color-mix(in srgb, var(--menu) 62%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
-:root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 66%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
-:root[data-on~=frost] dialog { background: color-mix(in srgb, var(--menu) 74%, transparent); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog::backdrop { background: rgba(0, 0, 0, .38); }
-:root[data-on~=frost] #detail { top: 58px; right: 12px; bottom: 12px; border: 1px solid rgba(255, 255, 255, .11); border-radius: 16px; } :root[data-on~=frost] #detail .top { background: none; position: static; }
-:root[data-on~=frost] :is(#detail, dialog, #filters) :is(button:not(.primary, .plain, .icon, .link, .choice[aria-pressed=true], .danger, .stars *), select, input:not([type=checkbox], [type=range]), textarea) { background: rgba(255, 255, 255, .075); border-color: rgba(255, 255, 255, .13); }
-:root[data-on~=frost] .stars button { background: none; }
+:root[data-on~=frost] :is(#detail, #actions, .toast, #filters, .menu) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] dialog { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog::backdrop { background: rgba(0, 0, 0, .5); }
+:root[data-on~=frost] #detail { top: 58px; right: 12px; bottom: 12px; border: 1px solid rgba(255, 255, 255, .11); border-radius: 16px; }
 
 /* initials */
 .face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }
@@ -15,7 +12,7 @@
 .nav > span.face { flex: none; width: 18px; height: 18px; font-size: 9px; margin: 0 -1px; } .by .face { margin: -3px 7px -3px 0; } td .face { width: 24px; height: 24px; font-size: 11px; margin: -4px 9px -4px 0; vertical-align: baseline; }
 
 /* the list */
-:root[data-on~=ledger] #content > table { border: 1px solid var(--line-strong); border-radius: 13px; border-collapse: separate; border-spacing: 0; background: color-mix(in srgb, var(--surface) 38%, var(--bg)); box-shadow: 0 1px 2px var(--shadow); }
+:root[data-on~=ledger] #content > table { border-radius: 13px; border-collapse: separate; border-spacing: 0; background: color-mix(in srgb, var(--surface) 38%, var(--bg)); }
 :root[data-on~=ledger] #content > table :is(th, td) { padding: 11px 14px; } :root[data-on~=ledger] #content > table th { background: color-mix(in srgb, var(--surface) 85%, var(--bg)); font-size: 12.500px; box-shadow: inset 0 -1px var(--line-strong); }
 :root[data-on~=ledger] #content > table th:first-child { border-top-left-radius: 12px; } :root[data-on~=ledger] #content > table th:last-child { border-top-right-radius: 12px; } :root[data-on~=ledger] #content > table tr:last-child td { border-bottom: 0; }
 :root[data-on~=ledger] #content > table tr:last-child td:first-child { border-bottom-left-radius: 12px; } :root[data-on~=ledger] #content > table tr:last-child td:last-child { border-bottom-right-radius: 12px; }
@@ -32,5 +29,5 @@
 #drop .over .front { transform: rotateX(-34deg); } #drop .over .folder3d { transform: scale(1.08); } #drop .over .sheet:nth-child(1) { --x: -44px; --y: -34px; --r: -16deg; } #drop .over .sheet:nth-child(2) { --x: 44px; --y: -26px; --r: 13deg; }
 
 /* search in the sidebar */
-#side > #search { flex: none; max-width: none; margin: 0 0 10px; border-color: transparent; background: rgba(255, 255, 255, .06); border-radius: 8px; padding: 1px 6px 1px 9px; } #side > #search:focus-within { border-color: var(--accent); }
-#search kbd { flex: none; font: 500 10.500px/1 Inter, "Segoe UI", sans-serif; color: var(--muted); border: 1px solid var(--line-strong); border-radius: 5px; padding: 3px 5px; } :root[data-on~=sidesearch] #where { margin-right: auto; }
+#side > #search { flex: none; max-width: none; margin: 0 0 16px; border-color: transparent; background: var(--btn); border-radius: 8px; padding: 1px 8px 1px 9px; } #side > #search:focus-within { border-color: var(--accent); }
+#search kbd { flex: none; font: 500 10.500px/1 Inter, "Segoe UI", sans-serif; color: var(--muted); } :root[data-on~=sidesearch] #where { margin-right: auto; }
