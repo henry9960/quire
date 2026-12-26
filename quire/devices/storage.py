@@ -66,7 +66,7 @@ class StorageDevice(Device):
             return QuireError(f"{self.name} was disconnected.")
         if MAC and e.errno == EPERM:
             return QuireError(f"macOS isn't letting Quire use {self.name}. In System Settings, open Privacy & Security, then Files and "
-                              "Folders, and turn on Removable Volumes for Quire.")
+                              "Folders, and turn on Removable Volumes for Quire, or for Terminal if you start Quire there.")
         return QuireError(f"{self.name} reported a problem: {e.strerror or e}.")
 
     def list_books(self):
