@@ -13,6 +13,8 @@ Progress = Callable[[float], None]
 # Formats each kind of reader opens when copied over USB, best first.
 PROFILES = {
     "kindle": ("azw3", "azw", "mobi", "prc", "kfx", "pdf", "txt"),
+    # From 2024 on. On a 2026 model the AZW3 books that Quire makes stopped on a white page; MOBI reads well there.
+    "newer kindle": ("mobi", "prc", "azw3", "azw", "kfx", "pdf", "txt"),
     "kobo": ("epub", "pdf", "cbz", "mobi", "txt", "html"),
     "folder": ("epub", "azw3", "mobi", "azw", "prc", "pdf", "cbz", "fb2", "docx", "txt", "html", "kfx"),
 }
@@ -58,6 +60,11 @@ class Device:
     profile = "folder"
     connection = "folder"  # "usb", "mtp" or "folder"
     can_eject = False
+
+    @property
+    def takes(self) -> str:
+        """Which of PROFILES says what to send it."""
+        return self.profile
 
     def space(self) -> tuple[int | None, int]:
         """(free, total) bytes. Free is None when the device doesn't say."""

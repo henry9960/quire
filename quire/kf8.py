@@ -807,15 +807,15 @@ def decode_css(data: bytes) -> str:
     return data.decode("utf-8-sig", "replace")
 
 
-def tbs(bounds: list[int], a: int, b: int) -> bytes:
-    """Trailing bytes telling the reader which contents entries touch this text record."""
+def tbs(bounds: list[int], a: int, b: int, kind: int = 8) -> bytes:
+    """Trailing bytes telling the reader which contents entries touch this text record. The kind is 8 in AZW3 and 0 in MOBI."""
     touching = [i for i in range(len(bounds) - 1) if bounds[i] < b and bounds[i + 1] > a] if a < b else []
     if not touching:
         return b"\x81"
     first, count = touching[0], len(touching)
     spans = count == 1 and bounds[first] < a and bounds[first + 1] > b
     flags = 2 | (4 if count > 1 else 0) | (1 if spans else 0)
-    data = vwi(first << 3 | flags) + vwi(8)
+    data = vwi(first << 3 | flags) + vwi(kind)
     if count > 1:
         data += bytes([min(count, 255)])
     if spans:

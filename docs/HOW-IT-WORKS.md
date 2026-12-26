@@ -14,7 +14,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/service.py` | What a person does with Quire, put together from the parts below |
 | `quire/library.py` | The catalogue, categories, tags and trash, and a folder of ordinary files for each book |
 | `quire/formats.py`, `epub.py`, `mobi_read.py` | Reading book files |
-| `quire/convert.py`, `kf8.py`, `build.py` | Converting. Everything becomes EPUB first, and EPUB becomes AZW3 |
+| `quire/convert.py`, `kf8.py`, `mobi6.py`, `build.py` | Converting. Everything becomes EPUB first, and EPUB becomes AZW3, or MOBI for Kindles from 2024 on |
 | `quire/devices/` | Kindles and other readers. One thread does all the talking to them |
 | `quire/sidecar.py`, `clippings.py` | Your place, highlights and notes, read from the Kindle |
 | `quire/small.py`, `dressing.py` | Small books Quire writes itself, and what it adds to a book's first copy for the Kindle |

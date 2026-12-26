@@ -6,6 +6,7 @@ from fake_kindle import KINDS, Disk, open_kindle
 from helpers import epub, png
 
 from quire import convert, formats
+from quire.devices.base import PROFILES
 from quire.devices.storage import StorageDevice, identify
 from quire.mobi_read import MobiFile, as_document
 from quire.util import QuireError
@@ -139,6 +140,14 @@ def test_covers_show_on_a_kindle_that_hides_their_folder(mtp_kindle, tmp_path):
     system = disk.add("system", disk.storage, folder=True)
     disk.add("thumbnails", system.id, folder=True)
     assert sent().main.text(501) == ["EBOK"] and back.read_bytes() == a
+
+
+def test_which_kindles_get_mobi(mtp_kindle, tmp_path):
+    disk, d = mtp_kindle
+    system = disk.add("system", disk.storage, folder=True)
+    assert d.takes == "newer kindle" and PROFILES[d.takes][0] == "mobi" and d.profile == "kindle"
+    disk.add("thumbnails", system.id, folder=True)
+    assert open_kindle(way_of(d), disk).takes == "kindle"
 
 
 def test_only_an_unlocked_kindle_book_is_marked_as_a_document(tmp_path):

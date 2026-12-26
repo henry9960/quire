@@ -1,4 +1,4 @@
-"""Convert between formats. EPUB is the hub: everything becomes EPUB, and EPUB becomes AZW3."""
+"""Convert between formats. EPUB is the hub: everything becomes EPUB, and EPUB becomes AZW3 or MOBI."""
 from __future__ import annotations
 
 import base64
@@ -39,7 +39,7 @@ def can_convert(src: str, dst: str) -> bool:
         return True
     if src == "kfx" or src == "pdf":
         return False
-    return src in TO_EPUB and dst in ("epub", "azw3")
+    return src in TO_EPUB and dst in ("epub", "azw3", "mobi")
 
 
 def convert(source: str | Path, src: str, dest: str | Path, dst: str, meta: Meta, progress=None) -> None:
@@ -59,15 +59,18 @@ def convert(source: str | Path, src: str, dest: str | Path, dst: str, meta: Meta
 def _convert(source, src, tmp, dst, meta, progress) -> None:
     if dst == "epub":
         to_epub(source, src, tmp, meta)
-    elif dst == "azw3":
-        from .kf8 import write_azw3
+    elif dst in ("azw3", "mobi"):
+        if dst == "azw3":
+            from .kf8 import write_azw3 as write
+        else:
+            from .mobi6 import write_mobi as write
         if src == "epub":
-            write_azw3(source, tmp, meta, progress)
+            write(source, tmp, meta, progress)
         else:
             with tempfile.TemporaryDirectory(prefix="quire-") as d:
                 middle = Path(d) / "book.epub"
                 to_epub(source, src, middle, meta)
-                write_azw3(middle, tmp, meta, progress)
+                write(middle, tmp, meta, progress)
 
 
 def to_epub(source: str | Path, src: str, dest: str | Path, meta: Meta) -> None:

@@ -70,7 +70,7 @@ class SmallBooks:
 
         The title is what the Kindle shows and what its highlights are filed under, so it must differ between slots.
         """
-        from . import build, kf8
+        from . import build, kf8, mobi6
         title = " ".join(title.split())[:120]
         name = f"{safe_name(title, 80)} - {AUTHOR}.azw3"
         if self._rows("(title=? OR name=? COLLATE NOCASE) AND NOT (idea=? AND slot=?) AND state IN ('waiting','sent')", title, name, idea, slot):
@@ -85,13 +85,15 @@ class SmallBooks:
             builder.save(Path(tmp) / "small.epub")
             made = Path(tmp) / "small.azw3"
             kf8.write_azw3(Path(tmp) / "small.epub", made, meta)
+            mobi6.write_mobi(Path(tmp) / "small.epub", made.with_suffix(".mobi"), meta)  # for the Kindles that need it
             with self.lib.tx() as db:
                 old = self._rows("idea=? AND slot=? AND state<>'gone'", idea, slot)
                 for s in old:
                     db.execute("UPDATE small SET state=? WHERE id=?", ("leaving" if s.state != "waiting" and s.name != name else "gone", s.id))
                 small_id = db.execute("INSERT INTO small(idea,slot,title,name,data,state,made) VALUES(?,?,?,?,?,'waiting',?)",
                                       (idea, slot, title, name, json.dumps(data or {}), now())).lastrowid
-                (self.folder / f"{small_id}.azw3").write_bytes(made.read_bytes())
+                for path in (made, made.with_suffix(".mobi")):
+                    (self.folder / f"{small_id}{path.suffix}").write_bytes(path.read_bytes())
         return self.get(small_id)
 
     def remember(self, small_id: int, data: dict) -> None:
@@ -128,6 +130,9 @@ class SmallBooks:
                 # The first of its name in this library. Highlights already filed under it answered some earlier library's book.
                 old = clippings.parse(call(device_id, lambda d: d.clippings(), transfer=True) or b"")
                 self.answered(s.id, [c for c in old if c.title == s.title and c.author == AUTHOR])
+            other = path.with_suffix(".mobi")
+            if other.is_file() and call(device_id, lambda d: d.takes, transfer=True) == "newer kindle":
+                path, s.name = other, s.name.removesuffix(".azw3").removesuffix(".mobi") + ".mobi"
             call(device_id, lambda d: d.send(path, s.name, progress), transfer=True)
             state = "sent"
         elif s.state == "leaving" and not self._rows("name=? COLLATE NOCASE AND id>? AND state='sent'", s.name, s.id):
@@ -137,11 +142,12 @@ class SmallBooks:
             for f in there:
                 call(device_id, lambda d, f=f: d.delete(f.id, f.name), transfer=True)
         with self.lib.tx() as db:
-            if not db.execute("UPDATE small SET state=?, device=?, sent=? WHERE id=? AND state=?",
-                              (state, device_id, now() if state == "sent" else s.sent, s.id, s.state)).rowcount and state == "sent":
+            if not db.execute("UPDATE small SET state=?, device=?, sent=?, name=? WHERE id=? AND state=?",
+                              (state, device_id, now() if state == "sent" else s.sent, s.name, s.id, s.state)).rowcount and state == "sent":
                 # Replaced or taken back while it was on its way.
-                db.execute("UPDATE small SET state='leaving', device=? WHERE id=?", (device_id, s.id))
-        path.unlink(missing_ok=True)
+                db.execute("UPDATE small SET state='leaving', device=?, name=? WHERE id=?", (device_id, s.name, s.id))
+        for end in (".azw3", ".mobi"):
+            path.with_suffix(end).unlink(missing_ok=True)
         return state == "sent"
 
     def send_now(self):

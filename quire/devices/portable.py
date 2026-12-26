@@ -64,6 +64,7 @@ class PortableKindle(Device):
         self.key, self.name, self.id = key, name, device_id(identity or key)
         # What each object is. Ids last as long as the session, so only new objects need asking about.
         self._seen: dict[str, Entry] = {}
+        self._newer: bool | None = None  # not known yet
 
     # -- each system ------------------------------------------------------------
     def close(self) -> None:
@@ -233,6 +234,15 @@ class PortableKindle(Device):
         if name.rpartition(".")[2].lower() in ("azw3", "azw", "mobi", "prc") and not self._covers():
             return io.BytesIO(as_document(source.read_bytes()))
         return open(source, "rb")
+
+    @property
+    def takes(self):
+        if self._newer is None:
+            try:
+                self._newer = self._covers() is None  # the models that hide it are the ones an AZW3 can stop on
+            except self.Failure as e:
+                raise self._explain(e) from e
+        return "newer kindle" if self._newer else "kindle"
 
     def _covers(self) -> Entry | None:
         """The folder for the covers in the Kindle's library. Models from 2024 on hide it."""

@@ -186,8 +186,9 @@ class SamePage(Idea):
     def routes(self):
         return [("GET", "/<device_id>", self.offer), ("POST", "/<device_id>", self.put_back), ("POST", "/<device_id>/hide", self.hide)]
 
-    def _kept(self, device: str, files: list) -> list[dict]:
-        """What another Kindle had and this one lacks, book or page. A Kindle that was reset is offered its own again."""
+    def _kept(self, device: str, files: list, takes: str) -> list[dict]:
+        """What another Kindle had and this one lacks, book or page. A Kindle that was reset is offered its own again.
+        An AZW3 isn't offered to a Kindle that gets MOBI, because it can stop on a white page there."""
         there = {f.tag: f for f in files if f.tag}
         books = {r["uuid"][:8]: r for r in self.lib.db.execute("SELECT id, uuid, title FROM books")}
         rows = self.lib.db.execute("SELECT * FROM samepage ORDER BY seen DESC").fetchall()
@@ -197,6 +198,8 @@ class SamePage(Idea):
         reset = self._was_reset(device, there)
         for r in rows:
             tag, f = r["tag"], there.get(r["tag"])
+            if takes == "newer kindle" and r["name"].lower().endswith((".azw3", ".azw")):
+                continue
             if tag in out or tag not in books or not self._file(r["sha256"]).is_file() or (r["device"] == device and not reset):
                 continue
             if f and (f.size != r["size"] or f.name != r["name"]):
@@ -215,7 +218,7 @@ class SamePage(Idea):
         def look(d):
             if d.profile != "kindle":
                 return None
-            return who(d), d.list_books()
+            return who(d), d.list_books(), d.takes
         found = self.service.devices.call(device_id, look)
         rows, hidden = self._kept(*found) if found else [], (self.lib.setting("samepage hidden") or {}).get(found and found[0], [])
         return {"books": [{"book": r["book"], "title": r["title"], "from": r["called"], "there": r["there"], "page": r["page"],
@@ -224,9 +227,9 @@ class SamePage(Idea):
 
     def hide(self, device_id):
         """Stop offering what is offered now. Two Kindles in one house don't have to hold the same books."""
-        device, files = self.service.devices.call(device_id, lambda d: (who(d), d.list_books()))
+        device, files, takes = self.service.devices.call(device_id, lambda d: (who(d), d.list_books(), d.takes))
         old = self.lib.setting("samepage hidden") or {}
-        self.lib.set_setting("samepage hidden", {**old, device: sorted({*old.get(device, []), *(r["tag"] for r in self._kept(device, files))})})
+        self.lib.set_setting("samepage hidden", {**old, device: sorted({*old.get(device, []), *(r["tag"] for r in self._kept(device, files, takes))})})
         return {"books": []}
 
     def put_back(self, device_id):
@@ -245,8 +248,8 @@ class SamePage(Idea):
             return next((f for f in call(device_id, lambda d: d.list_books(), transfer=True) if f.name == name), None)
 
         def work(job):
-            device, files = call(device_id, lambda d: (who(d), d.list_books()), transfer=True)
-            each(job, [r for r in self._kept(device, files) if r["book"] in ids], lambda r: r["title"], lambda r: one(job, device, r))
+            device, files, takes = call(device_id, lambda d: (who(d), d.list_books(), d.takes), transfer=True)
+            each(job, [r for r in self._kept(device, files, takes) if r["book"] in ids], lambda r: r["title"], lambda r: one(job, device, r))
 
         def one(job, device, r):
             book, path = self.lib.book(r["book"]), self._file(r["sha256"])

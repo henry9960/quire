@@ -229,8 +229,8 @@ class Service:
                 self.filled += 1
         self.filled += changed
 
-    def dressed(self, book_id: int, there: int | None, progress=None) -> Path | None:
-        """The book's AZW3 with what the ideas add to it, or None when it goes as it is.
+    def dressed(self, book_id: int, there: int | None, progress=None, fmt: str = "azw3") -> Path | None:
+        """The book's AZW3 or MOBI with what the ideas add to it, or None when it goes as it is.
         `there` is the size of the copy on the Kindle, or None without one. Only a first copy is added to. A copy with additions
         that is on the Kindle already goes again with the same text, so its place and highlights still fit."""
         book = self.lib.book(book_id)
@@ -239,13 +239,13 @@ class Service:
         source = [r[1] for r in rows if not r[2] and r[0] != "pdf"] or [r[1] for r in rows if r[0] in ("epub", "pdf")]
         stem = f"{book_id}-{hashlib.sha256('|'.join(['k2', *source]).encode()).hexdigest()[:16]}"
         details = hashlib.sha256(book["modified"].encode()).hexdigest()[:8]
-        fresh = self.kept / f"{stem}-{details}-{uuid.uuid4().hex[:8]}.azw3"
+        fresh = self.kept / f"{stem}-{details}-{uuid.uuid4().hex[:8]}.{fmt}"
         if there is not None:
-            copies = sorted(self.kept.glob(f"{stem}-*.azw3"), key=lambda p: p.stat().st_mtime, reverse=True)
+            copies = sorted(self.kept.glob(f"{stem}-*.{fmt}"), key=lambda p: p.stat().st_mtime, reverse=True)
             same = next((p for p in copies if there in (0, p.stat().st_size)), None)  # 0 when the Kindle doesn't say
             return same and self._with_new_details(same, f"{stem}-{details}-", book_id, fresh)
         ideas, have = self.ideas.dresses(), {f["format"]: f for f in book["formats"]}
-        if not ideas or not ("epub" in have and not have["epub"]["drm"] or self.source_for(book, "azw3") not in (None, "cbz")):
+        if not ideas or not ("epub" in have and not have["epub"]["drm"] or self.source_for(book, fmt) not in (None, "cbz")):
             return None
         tmp = self.kept / uuid.uuid4().hex
         try:
@@ -258,10 +258,10 @@ class Service:
                 return None
             meta = self.lib.meta(book_id)
             meta.uid = book["uuid"]
-            convert.convert(tmp.with_suffix(".epub"), "epub", tmp.with_suffix(".azw3"), "azw3", meta, progress)
-            os.replace(tmp.with_suffix(".azw3"), fresh)
+            convert.convert(tmp.with_suffix(".epub"), "epub", tmp.with_suffix(f".{fmt}"), fmt, meta, progress)
+            os.replace(tmp.with_suffix(f".{fmt}"), fresh)
             # Another Kindle may have an earlier one, which is needed to read the place there.
-            for old in sorted(self.kept.glob(f"{book_id}-*-*.azw3"), key=lambda p: p.stat().st_mtime)[:-4]:
+            for old in sorted(self.kept.glob(f"{book_id}-*-*.{fmt}"), key=lambda p: p.stat().st_mtime)[:-4]:
                 old.unlink(missing_ok=True)
             return fresh
         except Cancelled:
@@ -270,7 +270,7 @@ class Service:
             log.exception("book %s goes to the Kindle without additions", book_id)
             return None
         finally:
-            for end in (".epub", ".azw3"):
+            for end in (".epub", f".{fmt}"):
                 tmp.with_suffix(end).unlink(missing_ok=True)
 
     def _dress(self, ideas: list, book: dict, text, epub: Path, dest: Path) -> bool:
@@ -311,10 +311,11 @@ class Service:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def _size_there(self, device_id: str) -> dict[str, int]:
-        """{short id: size} of the books on a Kindle that Quire sent. Its Kindle file counts before any other."""
+    def _size_there(self, device_id: str, fmt: str) -> dict[str, int]:
+        """{short id: size} of the books on a Kindle that Quire sent. Its Kindle file counts before any other. An AZW3 on a Kindle
+        that gets MOBI now doesn't count: the MOBI takes its place, and is a first copy."""
         files = self.devices.call(device_id, lambda d: d.list_books())
-        return {f.tag: f.size for f in sorted(files, key=lambda f: f.format == "azw3") if f.tag}
+        return {f.tag: f.size for f in sorted(files, key=lambda f: f.format == fmt) if f.tag and (fmt == "azw3" or f.format != "azw3")}
 
     def close(self) -> bool:
         """False when some work wouldn't stop, in which case the program has to be ended outright."""
@@ -624,11 +625,13 @@ class Service:
         have = {f["format"]: f for f in book["formats"]}
         return next((s for s in SOURCES if s in have and s != target and not have[s]["drm"] and convert.can_convert(s, target)), None)
 
-    def produce(self, book_id: int, target: str, progress=None) -> Path:
+    def produce(self, book_id: int, target: str, progress=None, source: str | None = None) -> Path:
         """An up-to-date file in the target format, made from the library's best source and cached."""
         book = self.lib.book(book_id)
         have = {f["format"]: f for f in book["formats"]}
-        if target == "epub" and "epub" in have and not have["epub"]["drm"]:
+        if source:
+            pass
+        elif target == "epub" and "epub" in have and not have["epub"]["drm"]:
             source = "epub"
         else:
             source = self.source_for(book, target)
@@ -691,13 +694,15 @@ class Service:
         book = self.lib.book(book_id)
         have = {f["format"]: f for f in book["formats"]}
         first = PROFILES[profile][0]
-        if first in ("azw3", "epub"):
+        if first in ("azw3", "mobi", "epub"):
             # Prefer a fresh copy that carries the details as edited in Quire.
             if self.source_for(book, first) == "epub" or (first == "epub" and "epub" in have and not have["epub"]["drm"]):
                 return self.produce(book_id, first, progress), first, ""
         ready = [f for f in PROFILES[profile] if f in have]
         plain = [f for f in ready if not have[f]["drm"] and f != "txt"]
         if plain:
+            if first == "mobi" and plain[0] in ("mobi", "prc", "azw3", "azw") and MobiFile(self.lib.file(book_id, plain[0])).kf8:
+                return self.produce(book_id, first, progress, plain[0]), first, ""  # an AZW3, or a MOBI with one inside
             path, note = self.current(book, plain[0])
             return path, plain[0], note
         if self.source_for(book, first):
@@ -707,8 +712,8 @@ class Service:
         raise QuireError("This book has no format this device can open, and Quire can't convert it.")
 
     def convert_books(self, ids: list[int], target: str) -> Job:
-        if target not in ("epub", "azw3"):
-            raise QuireError("Quire converts to EPUB and AZW3.")
+        if target not in ("epub", "azw3", "mobi"):
+            raise QuireError("Quire converts to EPUB, AZW3 and MOBI.")
 
         def one(job, book_id):
             book = self.lib.book(book_id)
@@ -773,13 +778,14 @@ class Service:
                 now = next((d for d in self.devices.list() if d["id"] == device_id), {})
                 raise QuireError(now.get("problem") or f"{info['name']} was disconnected.")
             book = self.lib.book(book_id)
-            path = None
-            if info["profile"] == "kindle" and (self.ideas.dresses() or any(self.kept.glob(f"{book_id}-*.azw3"))):
+            path, takes = None, self.devices.call(device_id, lambda d: d.takes, transfer=True)
+            first = PROFILES[takes][0]
+            if info["profile"] == "kindle" and (self.ideas.dresses() or any(self.kept.glob(f"{book_id}-*.{first}"))):
                 if there is None:
-                    there = self._size_there(device_id)
+                    there = self._size_there(device_id, first)
                 size = there.get(book["uuid"][:8])
-                path = self.dressed(book_id, size, lambda f: job.progress(f * 0.5))
-            path, fmt, note = (path, "azw3", "") if path else self.best_for(book_id, info["profile"], lambda f: job.progress(f * 0.5))
+                path = self.dressed(book_id, size, lambda f: job.progress(f * 0.5), first)
+            path, fmt, note = (path, first, "") if path else self.best_for(book_id, takes, lambda f: job.progress(f * 0.5))
             name = self.device_name(book, fmt)
             self.devices.call(device_id, lambda d: d.send(path, name, lambda f: job.progress(0.5 + f * 0.5)), transfer=True)
             if info["profile"] == "kindle" and fmt in ("azw3", "mobi", "azw", "prc"):
@@ -963,7 +969,8 @@ class Service:
         """(where the text ends, the letters that begin the page, where notes added by an idea begin), from Quire's own copy
         of the file on the Kindle. The length a Kindle book states counts its styles too, so on its own it makes every place look too early."""
         own = [self.lib.folder(book_id) / f"*{e}" for e in (".azw3", ".azw", ".mobi", ".prc")]
-        for path in [p for g in own for p in g.parent.glob(g.name)] + [*self.kept.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.azw3"), *self.cache.glob(f"{book_id}-*.mobi")]:
+        made = [p for folder in (self.kept, self.cache) for e in (".azw3", ".mobi") for p in folder.glob(f"{book_id}-*{e}")]
+        for path in [p for g in own for p in g.parent.glob(g.name)] + made:
             try:
                 with open(path, "rb") as f:
                     if not length or sidecar.text_length(f.read(sidecar.HEAD)) != length:

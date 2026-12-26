@@ -18,6 +18,8 @@
 
 ### Kindle
 - Covers show in the library of newer Kindles, which hide the folder that covers go in. Books that are there already need sending once more.
+- Kindles from 2024 on get books as MOBI. On a 2026 Kindle, Quire's AZW3 books turned the screen white after about ten pages. Send a book again to replace its AZW3; your page in it starts afresh.
+- Quire can convert to MOBI.
 
 ### On a Mac
 - Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.

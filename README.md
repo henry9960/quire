@@ -45,12 +45,12 @@ sends by itself as soon as a Kindle is plugged in.
 | Way | How | Sends |
 |---|---|---|
 | USB, older Kindles | Plug in. It shows up as a drive and appears at the left | AZW3, converted on the way |
-| USB, 2024 models and Scribe | Plug in and **unlock**. Uses MTP | AZW3, converted on the way |
+| USB, 2024 models and Scribe | Plug in and **unlock**. Uses MTP | MOBI, converted on the way |
 | Email | Set up once in Settings | EPUB or PDF, to about 36 MB or your mail provider's limit, often less |
 | Amazon's page | *Send another way*, then *Open page* | EPUB or PDF, to 200 MB |
 
-The first time a book goes over USB, Quire adds its chapter times (see *Good places to stop*), so a MOBI arrives as AZW3. A
-book with nothing to add goes as the file you have. By email, a MOBI or AZW3 goes as an EPUB made from it, because Amazon's
+The first time a book goes over USB, Quire adds its chapter times (see *Good places to stop*), so an older Kindle gets
+a MOBI as AZW3. A book with nothing to add goes as the file you have. By email, a MOBI or AZW3 goes as an EPUB made from it, because Amazon's
 email service no longer takes MOBI.
 
 From a Kindle you can copy books into the library.
@@ -170,14 +170,15 @@ transport and bounded timeouts; see the setup guide.
 
 | | Add | Read here | Convert from |
 |---|---|---|---|
-| EPUB, AZW3, MOBI, AZW, PRC, FB2, DOCX, HTML, TXT, CBZ | yes | yes | yes, to EPUB or AZW3 |
+| EPUB, AZW3, MOBI, AZW, PRC, FB2, DOCX, HTML, TXT, CBZ | yes | yes | yes, to EPUB, AZW3 or MOBI |
 | PDF | yes | yes | with *Make a reflowing copy*, to one whose text fits the Kindle |
 | KFX | yes | no | no |
 
 ## Limits
 
 - Quire doesn't remove DRM. Most books bought from Amazon are locked: they can be stored, but not read or converted.
-- Quire can't write MOBI or KFX files. AZW3 is Amazon's successor to MOBI and opens on every Kindle since 2011.
+- Quire can't write KFX files.
+- Kindles from 2024 on get MOBI, because on a 2026 Kindle the AZW3 books that Quire made turned the screen white after about ten pages. MOBI has simpler pages: no fonts from the book, and only plain tables and margins. An AZW3 that is there already is replaced when you send the book again, and its page and highlights on the Kindle start afresh.
 - A Kindle shows the contents list of a converted book as one flat list, in reading order.
 - Kindles from 2024 on hide the folder that covers go in. Quire sends books to them as personal documents, so the Kindle shows the cover inside each book. It may list them under documents.
 - Text from a scanned PDF keeps some reading mistakes, mostly in names and words broken across lines.

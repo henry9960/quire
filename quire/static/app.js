@@ -597,7 +597,7 @@ async function trashDialog() {
 }
 
 function convertDialog(ids) {
-  const to = h('select', {}, h('option', { value: 'azw3' }, 'AZW3, for Kindle over USB'), h('option', { value: 'epub' }, 'EPUB, for most other readers and Send to Kindle'));
+  const to = h('select', {}, h('option', { value: 'azw3' }, 'AZW3, for Kindles before 2024'), h('option', { value: 'mobi' }, 'MOBI, for Kindles from 2024 on'), h('option', { value: 'epub' }, 'EPUB, for most other readers and Send to Kindle'));
   dialog(ids.length === 1 ? 'Convert book' : `Convert ${ids.length} books`, [field('New format', to), h('p', { class: 'hint' }, 'The new file is added beside the original. You don\u2019t need this before sending to a device: Quire converts on the way.')], { save: 'Convert', onsave: () => start('/api/convert', { ids, to: to.value }) });
 }
 
