@@ -4,6 +4,7 @@ import struct
 import time
 
 import pytest
+pytest.importorskip("comtypes")  # the stand-in Kindle is built from Windows objects
 from fake_mtp import Disk, connect
 from helpers import epub, png
 
