@@ -219,7 +219,6 @@ def start(argv) -> int:
                      quit_app=None if use_window else stop.set, agent_token=agent)
     if not lib.ids(""):
         classics.fetch()  # the guide opens in a moment
-    service.fetch_ahead()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.bind(("127.0.0.1", args.port))
@@ -228,6 +227,7 @@ def start(argv) -> int:
         lock.close()
         alert(f"Port {args.port} is in use by another program. Start Quire without --port and it finds a free one.\n\n{e}")
         return 1
+    service.fetch_ahead()
     server = create_server(app, sockets=[sock], threads=8, max_request_body_size=MAX_REQUEST, ident=None)
     address = f"http://{host}:{sock.getsockname()[1]}/?t={app.config['TOKEN']}"
     closed = threading.Event()
@@ -252,7 +252,8 @@ def start(argv) -> int:
         note.unlink(missing_ok=True)
         for_agents.unlink(missing_ok=True)
         server.close()
-        stopped = service.close()
+        server.task_dispatcher.shutdown(timeout=2)  # pages that are still being answered use the library
+        stopped = service.close(busy=bool(server.task_dispatcher.threads))
         lock.close()
         if not stopped:
             logging.warning("some work did not stop in time")

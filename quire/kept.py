@@ -96,7 +96,7 @@ class Errands:
 
     def __init__(self, hands: int = 4):
         self.hands, self.wanted, self.queue = hands, set(), queue.PriorityQueue()
-        self._lock, self._turn, self._started, self.over = threading.Lock(), itertools.count(), False, False
+        self._lock, self._turn, self.threads, self.over = threading.Lock(), itertools.count(), [], False
 
     def add(self, name, work, urgency: int = 5) -> None:
         with self._lock:
@@ -104,10 +104,10 @@ class Errands:
                 return
             self.wanted.add(name)
             self.queue.put((urgency, next(self._turn), name, work))
-            if not self._started:
-                self._started = True
-                for _ in range(self.hands):
-                    threading.Thread(target=self._run, daemon=True, name="errands").start()
+            if not self.threads:
+                self.threads = [threading.Thread(target=self._run, daemon=True, name="errands") for _ in range(self.hands)]
+                for t in self.threads:
+                    t.start()
 
     def _run(self) -> None:
         while not self.over:

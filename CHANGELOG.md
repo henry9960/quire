@@ -6,6 +6,8 @@
 - On a Mac, a Kindle that shows up as a disk is recognised by its name, also when its system folder is hidden or macOS is slow to describe the disk.
 - Also on a Mac, when a Kindle or Kobo is plugged in and Quire can't use it, Quire says why: macOS isn't letting it look at the disk, or the disk hasn't opened.
 - If nothing appears after a few seconds, the setup guide shows what to try, such as another port or cable.
+- Quitting while Quire looked things up in the background could end in a crash message. It no longer does.
+- The search box no longer shows at the top right for a moment when the page loads.
 
 ## 0.2.0
 

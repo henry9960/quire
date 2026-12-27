@@ -66,6 +66,7 @@ class Service:
         self.errands = Errands()
         self._looked = threading.Lock()
         self._ahead: threading.Event | None = None
+        self._looking: threading.Thread | None = None  # what looks things up ahead of time
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
         self.synced: dict | None = None  # what the latest sync found, for the interface
         self.jobs.after = lambda job: (job.kind in ("import", "fetch", "get", "links", "addsend", "convert") or job.results and job.results[0].get("copied")) and (self.study(), self.fetch_ahead(again=True))
@@ -326,13 +327,18 @@ class Service:
         files = self.devices.call(device_id, lambda d: d.list_books())
         return {f.tag: f.size for f in sorted(files, key=lambda f: f.format == fmt) if f.tag and (fmt == "azw3" or f.format != "azw3")}
 
-    def close(self) -> bool:
-        """False when some work wouldn't stop, in which case the program has to be ended outright."""
+    def close(self, busy: bool = False) -> bool:
+        """False when some work wouldn't stop, in which case the program has to be ended outright. busy: something else still uses the library."""
         self.errands.close()
         if self._ahead:
             self._ahead.set()
-        stopped = self.jobs.shutdown()
+        stopped = self.jobs.shutdown() and not busy
         self.devices.close()
+        # The library is closed under nobody: Python crashes when that happens in the middle of a question. One that waits for the internet may take too long.
+        end = time.monotonic() + 2
+        for t in filter(None, [*self.errands.threads, self._looking]):
+            t.join(max(0, end - time.monotonic()))
+            stopped = stopped and not t.is_alive()
         self.found.close()
         if stopped:
             self.lib.close()
@@ -555,7 +561,8 @@ class Service:
                         log.info("couldn't look things up ahead of time", exc_info=True)
                 self._ahead.wait(DAY / 4)
                 self._ahead.clear()
-        threading.Thread(target=work, daemon=True, name="ahead").start()
+        self._looking = threading.Thread(target=work, daemon=True, name="ahead")
+        self._looking.start()
 
     def _fetch_ahead(self) -> None:
         def breath() -> bool:

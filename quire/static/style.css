@@ -194,6 +194,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 #where .trail { font-size: 18px; font-weight: 500; } #where small { margin-left: 5px; padding: 0 8px; border-radius: 7px; background: color-mix(in srgb, var(--tone) 20%, transparent); color: color-mix(in srgb, var(--tone) 70%, #fff); font-size: 13px; font-weight: 600; letter-spacing: 0; line-height: 22px; font-variant-numeric: tabular-nums; }
 #menu { display: none; }
 #search { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--side); border: 1px solid var(--line-strong); border-radius: 7px; padding: 0 10px; min-width: 90px; max-width: 420px; margin-left: auto; color: var(--muted); }
+html:not([data-on]) #search, [data-on~=sidesearch] #bar > #search { visibility: hidden; }  /* until it is where it belongs */
 #search:focus-within { border-color: var(--accent); }
 #search input { border: 0; background: none; padding: 4px 0; width: 100%; color: var(--text); }
 #search svg { width: 15px; height: 15px; }

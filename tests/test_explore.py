@@ -1,5 +1,7 @@
 """Looking for a book in Open Library, and what is left out of descriptions."""
 import json
+import threading
+import time
 import urllib.parse
 
 import pytest
@@ -320,3 +322,29 @@ def test_an_authors_books_are_only_theirs(service, monkeypatch):
     assert online._by("J. R. R. Tolkien") == online._by("Tolkien, J.R.R.") == 'author:("J R R Tolkien" OR "J.R.R. Tolkien")'
     service.explore('nobody "x', by=True)
     assert asked[-2:] == ['author:("nobody x")', 'nobody "x']  # nothing under that name, so anything goes
+
+
+def test_closing_waits(tmp_path, monkeypatch):
+    """Closing a database while another thread reads it brings Python down."""
+    for long in (False, True):
+        lib = Library(tmp_path / f"{long:d}")
+        s = Service(lib, devices=DeviceManager(lambda: [], mtp=False, drives=False))
+        begun, over, wrong = threading.Event(), threading.Event(), []
+
+        def look(s=s, lib=lib, begun=begun, over=over, wrong=wrong):
+            begun.set()
+            over.wait(10) if long else time.sleep(.3)  # the internet is slow
+            try:
+                lib.setting("looked")
+            except Exception as e:
+                wrong.append(e)
+        monkeypatch.setattr(s, "_fetch_ahead", look)
+        s.fetch_ahead()
+        assert begun.wait(5)
+        began = time.monotonic()
+        assert s.close() is not long and time.monotonic() - began < 4
+        assert bool(lib._connections) is long  # still open for the one that didn't stop
+        over.set()
+        s._looking.join(5)
+        assert not wrong and not s._looking.is_alive()
+        lib.close()
