@@ -1,5 +1,6 @@
 """Looking for a book in Open Library, and what is left out of descriptions."""
 import json
+import urllib.parse
 
 import pytest
 from helpers import epub
@@ -299,3 +300,23 @@ def test_the_guide_has_its_covers_before_it_opens(service, monkeypatch):
     web.set_cookie("quire_session", "t")
     assert web.get(f"/covers/welcome/{classics.BOOKS[0][2]}.jpg").data[:2] == b"\xff\xd8" and web.get(f"/covers/welcome/{broken}.jpg").status_code == 404
     assert len(web.get("/api/welcome", headers={"X-Quire": "1"}).json["books"]) == len(classics.BOOKS)
+
+
+def test_an_authors_books_are_only_theirs(service, monkeypatch):
+    asked = []
+
+    def get(url, limit):
+        asked.append(urllib.parse.parse_qs(url.split("?")[1])["q"][0])
+        docs = [{"key": "/works/OL1W", "title": "Own Your Future", "author_name": ["Paul B. Brown"], "cover_i": 5},
+                {"key": "/works/OL2W", "title": "Paul Clifford", "author_name": ["Edward Bulwer Lytton"], "cover_i": 6, "subject": ["Brown, Paul B."]}]
+        return json.dumps({"docs": [] if "Nobody" in url or "nobody" in url and "author" in url else docs}).encode()
+    monkeypatch.setattr(online, "_get", get)
+    titles = lambda books: [b["title"] for b in books]  # noqa: E731
+    assert titles(service.explore("Paul B. Brown", by=True)) == ["Own Your Future"] and asked == ['author:("paul b brown" OR "paul b. brown")']
+    assert titles(service.browse("Brown, Paul B.", {"order": "read"}, by=True)) == ["Own Your Future"] and asked[1].startswith('author:("paul b brown" OR ')
+    assert titles(service.known("Paul B. Brown", {}, by=True)) == ["Own Your Future"]
+    assert len(service.explore("Paul B. Brown")) == 2  # an ordinary search is kept apart
+    assert online.wrote("J. K. Rowling", ["J.K. Rowling"]) and not online.wrote("Dan Brown", ["Dan Olsen", "Paul Brown"]) and not online.wrote("", ["A"])
+    assert online._by("J. R. R. Tolkien") == online._by("Tolkien, J.R.R.") == 'author:("J R R Tolkien" OR "J.R.R. Tolkien")'
+    service.explore('nobody "x', by=True)
+    assert asked[-2:] == ['author:("nobody x")', 'nobody "x']  # nothing under that name, so anything goes

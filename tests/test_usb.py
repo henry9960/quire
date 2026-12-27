@@ -280,8 +280,8 @@ class Port:
         self.plugged, self.held = [], {}
         self.claims = self.resets = 0
 
-    def device(self, disk, address=2, product=0x9981, name="Kindle Paperwhite", serial="G000X", interface=0xFF, events=True):
-        d = SimpleNamespace(disk=disk, address=address, product=product, name=name, serial=serial, interface=interface, events=events,
+    def device(self, disk, address=2, product=0x9981, name="Kindle Paperwhite", serial="G000X", interface=0xFF, events=True, vendor=0x1949):
+        d = SimpleNamespace(disk=disk, address=address, product=product, name=name, serial=serial, interface=interface, events=events, vendor=vendor,
                             pipe=FakePipe(disk))
         self.plugged.append(d)
         return d
@@ -307,7 +307,7 @@ class Port:
 
     def get_device_descriptor(self, d):
         return SimpleNamespace(bLength=18, bDescriptorType=1, bcdUSB=0x200, bDeviceClass=0, bDeviceSubClass=0, bDeviceProtocol=0,
-                               bMaxPacketSize0=64, idVendor=0x1949, idProduct=d.product, bcdDevice=0x223, iManufacturer=1, iProduct=2,
+                               bMaxPacketSize0=64, idVendor=d.vendor, idProduct=d.product, bcdDevice=0x223, iManufacturer=1, iProduct=2,
                                iSerialNumber=3, bNumConfigurations=1, address=d.address, bus=1, port_number=1, port_numbers=(1,), speed=3)
 
     def get_configuration_descriptor(self, d, n):
@@ -516,6 +516,33 @@ def test_a_kindle_through_the_manager(port, monkeypatch):
     finally:
         m.close()
     assert d.pipe.closed is False or not d.pipe.session
+
+
+def test_a_reader_whose_disk_does_not_open_is_mentioned(port, monkeypatch):
+    from quire.devices import manager
+    now = [100.0]
+    monkeypatch.setattr(manager, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    m = manager.DeviceManager(interval=0, mtp=False, drives=False)
+    m.close()
+    said = lambda *opened: [(t["name"], t["problem"]) for t in m._unopened(port.scanner.disks, set(opened))]  # noqa: E731
+    kindle = port.device(Disk(), product=0x0004, interface=8, events=False)
+    port.device(Disk(), address=3, product=0x4228, vendor=0x2237, interface=8, events=False)
+    port.device(Disk(), address=4, product=0x1234, vendor=0x0781, interface=8, events=False)  # somebody's memory stick
+    port.device(Disk(), address=5, name="Fire", events=False)
+    assert port.scanner.scan() == [] and sorted(port.scanner.disks.values()) == ["kindle", "kobo"] and not port.claims
+    assert said() == []  # the computer gets a moment
+    now[0] += 13
+    assert [n for n, _ in said("kobo")] == ["Kindle"] and "hasn't opened" in said("kobo")[0][1]
+    assert said("kindle") == [] and said() == []  # both have been open, so they were ejected since
+    port.plugged.remove(kindle)
+    port.scanner.scan()
+    said()
+    kindle.address = 9
+    port.plugged.append(kindle)
+    port.scanner.scan()
+    assert said() == []
+    now[0] += 13
+    assert [n for n, _ in said()] == ["Kindle"]
 
 
 # -- on a real Mac ------------------------------------------------------------------------------

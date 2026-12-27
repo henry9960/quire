@@ -497,27 +497,29 @@ class Service:
             self.found.save_cover(ident, size, data)
         return path
 
-    def explore(self, text: str, quick: bool = False) -> list[dict]:
-        """Search Open Library."""
-        text, language = " ".join(text.split()).lower(), self.language()
-        if quick and (full := self.found.get("search", text, False, language)):
+    def explore(self, text: str, quick: bool = False, by: bool = False) -> list[dict]:
+        """Search Open Library, for anything or for one author's books."""
+        text, language, kind = " ".join(text.split()).lower(), self.language(), "author" if by else "search"
+        if quick and (full := self.found.get(kind, text, False, language)):
             return self.owned(full[1])
-        return self.owned(self._ask(lambda: online.explore(text, language, quick), 3, "search", text, quick, language, books=True))
+        return self.owned(self._ask(lambda: online.explore(text, language, quick, by), 3, kind, text, quick, language, books=True))
 
-    def browse(self, text: str, sift: dict) -> list[dict]:
+    def browse(self, text: str, sift: dict, by: bool = False) -> list[dict]:
         """Books by what they are like: how long, how old, how well liked and on what theme."""
         text, language = " ".join(text.split()).lower(), self.language()
         sift = {k: v for k, v in sorted(sift.items()) if v}
-        found = self._ask(lambda: online.browse(text, sift, language), 7, "browse", text, sift, language, books=True)
+        found = self._ask(lambda: online.browse(text, sift, language, by), 7, "browse", text, sift, language, *["author"] * by, books=True)
+        if by:
+            return self.owned([b for b in found if online.wrote(text, b["authors"])])
         # Open Library also looks through a book's other editions and its text. Books that name what was asked for come first, and are enough if there are some.
         asked = fold(text).split()
         named = [b for b in found if all(f" {w}" in f" {fold(' '.join([b['title'], b['subtitle'], *b['authors'], *b['themes']]))}" for w in asked)]
         return self.owned(named if len(named) > 7 else named + [b for b in found if b not in named])
 
-    def known(self, text: str, sift: dict, most: int = 60) -> list[dict]:
+    def known(self, text: str, sift: dict, most: int = 60, by: bool = False) -> list[dict]:
         """The books that fit among those Quire has come across before, which takes no time. Every word has to begin one of the book's."""
         asked, order = fold(text).split(), online.ORDERS.get(sift.get("order"), online.ORDERS["read"] if text else online.ORDERS["rating"])
-        found = [b for words, b in self.found.books() if b["cover"] and all(f" {w}" in words for w in asked) and online.passes(b, sift)]
+        found = [b for words, b in self.found.books() if b["cover"] and (online.wrote(text, b["authors"]) if by else all(f" {w}" in words for w in asked)) and online.passes(b, sift)]
         begins = lambda b: bool(asked) and not fold(b["title"]).startswith(" ".join(asked))  # noqa: E731
         return self.owned([dict(b) for b in sorted(found, key=lambda b: (begins(b), order(b)))[:most]])
 

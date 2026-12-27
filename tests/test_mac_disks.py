@@ -167,6 +167,42 @@ def test_which_disks_count_as_readers(table, tmp_path, monkeypatch):
     assert sorted(looked) == ["KOBOeReader", "Kindle 1"]  # and a hard disk isn't woken again
 
 
+def test_a_kindle_is_known_by_the_name_of_its_disk(table, tmp_path):
+    facts, _ = table
+    usb = {"Internal": False, "RemovableMedia": True, "BusProtocol": "USB"}
+    facts[reader(tmp_path / "Kindle", "documents")] = usb | {"VolumeName": "Kindle"}  # its system folder doesn't show
+    facts[reader(tmp_path / "Kindle 1", "documents")] = subprocess.TimeoutExpired("diskutil", 5)
+    facts[reader(tmp_path / "Papers", "documents")] = usb | {"VolumeName": "Papers"}
+    assert sorted((d.name, d.root.name) for d in storage.scan()) == [("Kindle", "Kindle"), ("Kindle 1", "Kindle 1")]
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_reader_macos_keeps_shut_is_shown_with_the_reason(table, tmp_path, monkeypatch, hidden):
+    """macOS may refuse to list the disk, or may also say that nothing is on it."""
+    facts, _ = table
+    root = reader(tmp_path / "Kindle", *["x"] * hidden)
+    facts[root] = {"Internal": False, "RemovableMedia": True, "BusProtocol": "USB", "VolumeName": "Kindle"}
+    real, shut = os.scandir, [True]
+
+    def look(path="."):
+        if shut and str(path).startswith(str(root)):
+            raise PermissionError(1, "Operation not permitted")
+        return real(path)
+    monkeypatch.setattr(os, "scandir", look)
+    m = DeviceManager(interval=60, mtp=False, drives=True)
+    try:
+        m.rescan()
+        (d,) = m.list()
+        assert d["name"] == "Kindle" and "Removable Volumes" in d["problem"]
+        shut.clear()  # the person turned it on
+        if hidden:
+            (root / "documents").mkdir()
+        m.rescan()
+        assert not m.list()[0].get("problem") and m.list()[0]["id"] == d["id"]
+    finally:
+        m.close()
+
+
 def test_what_macos_leaves_behind_is_never_a_book_or_a_record(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "MAC", True)
     root = reader(tmp_path / "kindle")

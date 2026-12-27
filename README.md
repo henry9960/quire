@@ -78,6 +78,9 @@ sends by itself as soon as a Kindle is plugged in.
 | Email | Set up once in Settings | EPUB or PDF, to about 36 MB or your mail provider's limit, often less |
 | Amazon's page | *Send another way*, then *Open page* | EPUB or PDF, to 200 MB |
 
+If it doesn't appear, unlock it and leave its screen on, try another port on your computer, and try another cable, because some only charge. A Mac may also ask
+whether the accessory can connect: choose *Allow*.
+
 A book that is on your Kindle already says *On your Kindle*, as of the last time it was plugged in. To replace it with a newer copy, use *Send again* behind the
 three dots. Books that went by email don't show until the Kindle is plugged in.
 
@@ -151,6 +154,7 @@ such as Psychology, Product management and Sci-fi, after showing what each book 
 category can also fill itself: tick a tag under *Fill it by tag* in *Edit*, and every book with that tag goes in.
 
 Right-click a book, several books or a folder for a menu of what you can do with it. Categories, lists and tags open beside the menu, so you can tick several.
+*More by* shows what else the author wrote, in Discover or among your own books.
 
 **View**, above your books, sorts them either way round, switches between covers and a list, and narrows them by reading status, time to read,
 format or your rating. Pick several statuses or formats to see the books that have any of them.

@@ -101,7 +101,7 @@ The one-line install (`install.ps1`, `install.sh`) and the link in the README do
 folder called `quire`:
 
 ```
-git archive --format=zip --prefix=quire/ -o quire.zip v0.2.0
+git archive --format=zip --prefix=quire/ -o quire.zip v0.2.1
 ```
 
 Both scripts come from the `main` branch. For trying them, `QUIRE_ZIP` is a zip file to use in place of the download, `QUIRE_DIR` where Quire goes, and with

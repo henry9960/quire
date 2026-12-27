@@ -49,6 +49,14 @@ class StorageDevice(Device):
     def books_root(self) -> Path:
         return self.root / "documents" if self.profile == "kindle" else self.root
 
+    def describe(self):
+        if MAC and self.connection == "usb":  # macOS says how full a disk is even when it won't let Quire look inside
+            try:
+                os.scandir(self.root).close()
+            except OSError as e:
+                raise self._gone(e) from e
+        return super().describe()
+
     def space(self):
         try:
             u = shutil.disk_usage(self.root)
@@ -63,7 +71,7 @@ class StorageDevice(Device):
             return False
 
     def _gone(self, e: OSError) -> QuireError:
-        if not self._here():
+        if not self._here() and not (MAC and e.errno == EPERM):  # a disk that macOS keeps shut can look like one that isn't there
             return QuireError(f"{self.name} was disconnected.")
         if MAC and e.errno == EPERM:
             return QuireError(f"macOS isn't letting Quire use {self.name}. In System Settings, open Privacy & Security, then Files and "
@@ -286,10 +294,10 @@ def identify(root: Path, label: str = "") -> tuple[str, str] | None:
     try:
         if (root / ".kobo").is_dir():
             return label if label and label.lower() != "koboereader" else "Kobo", "kobo"
-        if (root / "documents").is_dir() and (root / "system").is_dir():
+        if (root / "documents").is_dir():
             version = root / "system" / "version.txt"
-            named = label.strip().lower().startswith("kindle")
-            if named or (version.is_file() and b"Kindle" in version.read_bytes()[:200]) or \
+            # The name is enough. Some Kindles keep their system folder out of sight.
+            if label.strip().lower().startswith("kindle") or (version.is_file() and b"Kindle" in version.read_bytes()[:200]) or \
                     (root / "system" / "thumbnails").is_dir():
                 return label if label else "Kindle", "kindle"
     except OSError:
@@ -350,17 +358,32 @@ def _disk_facts(m: Mount) -> dict | None:
     return facts if isinstance(facts, dict) else None
 
 
+def _shut(root: Path, label: str) -> tuple[str, str] | None:
+    """(name, profile) of a reader that macOS doesn't let Quire look into, going by the name of its disk."""
+    kind = next((k for k in ("kindle", "kobo") if label.strip().lower().startswith(k)), None)
+    if kind:
+        try:
+            os.scandir(root).close()
+        except OSError as e:
+            if e.errno == EPERM:
+                return label if kind == "kindle" else "Kobo", kind
+    return None
+
+
 def _scan_mac() -> list[StorageDevice]:
     out, here = [], mounts()
     for gone in set(_disks) - {m.session for m in here}:
         del _disks[gone]
     for m in here:
         facts = _disk_facts(m)
+        if facts is None and Path(m.path).name.lower().startswith(("kindle", "kobo")):
+            facts = {"RemovableMedia": True}  # diskutil didn't answer, but the disk's name does
         if not facts or facts.get("plain") or facts.get("Internal") and not facts.get("RemovableMedia"):
             continue
         if facts.get("BusProtocol") == "Disk Image" and not IMAGES:
             continue
-        found = identify(Path(m.path), _plain_name(facts.get("VolumeName") or Path(m.path).name))
+        label = _plain_name(facts.get("VolumeName") or Path(m.path).name)
+        found = identify(Path(m.path), label) or _shut(Path(m.path), label)
         if found:
             out.append(StorageDevice(m.path, *found))
         elif not facts.get("RemovableMedia"):

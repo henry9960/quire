@@ -47,7 +47,8 @@ function fits(b, f) {
 // opens the panel at the side and deeper(full) the book's page, and tag(theme) is a theme's colour.
 export function explorer(q) {
   // mix: the themes that were shuffled up, one: only a single theme is open, was: what to go back to from it, sift: the filters
-  const S = { text: '', results: null, busy: false, wrong: '', ideas: null, mix: null, one: false, was: null, sift: { order: '', theme: '', kind: '', length: '', age: '', stars: 0, new: false } };
+  // by: the author whose books alone are wanted, for as long as that name is what is searched for
+  const S = { text: '', by: '', results: null, busy: false, wrong: '', ideas: null, mix: null, one: false, was: null, sift: { order: '', theme: '', kind: '', length: '', age: '', stars: 0, new: false } };
   const known = new Map(), learning = new Set(), lost = new Set();  // what each book is about, and those being asked for
   const copies = new Map();  // what Z-Library has of each book that was asked for
   let asked = 0;
@@ -65,13 +66,14 @@ export function explorer(q) {
   let pause;
   function typing(text) { clearTimeout(pause); const say = text.trim(); if (say === S.text) return; if (!say) return void search(''); if (say.length > 2) pause = setTimeout(() => search(say, 300), 90); }
   async function search(text, rest = 0) {
-    const mine = ++asked, over = () => mine !== asked, by = sieve(), so = sifted(); clearTimeout(pause);
+    const mine = ++asked, over = () => mine !== asked, sieved = sieve(), so = sifted(); clearTimeout(pause);
     text = text.trim();
+    const who = text && S.by === text ? '&by=1' : '';
     const like = S.busy && S.results && rest ? S.results : null;  // while somebody types, the last books stay until there are others
     Object.assign(S, { text, results: like, busy: !!text || so, wrong: '', mix: null, one: false, was: null });
     if (!S.busy) return q.redraw();
     if (!like) q.redraw();
-    const ask = new URLSearchParams([['q', text], ...by]), key = String(ask), order = ORDERS[S.sift.order] || (!text && ORDERS.rating);
+    const ask = new URLSearchParams([['q', text], ...(who ? [['by', '1']] : []), ...sieved]), key = String(ask), order = ORDERS[S.sift.order] || (!text && ORDERS.rating);
     const found = {}, put = (kind, books) => {
       if (over()) return;
       found[kind] = books;
@@ -84,7 +86,7 @@ export function explorer(q) {
     const before = api(`/api/explore/known?${ask}`).then(({ books }) => { if (books.length || rest) put('known', books); }, () => {});
     if (rest) { await before; await new Promise(r => setTimeout(r, rest)); if (over()) return; }
     const kept = url => { if (!searches.has(url)) { const got = api(url).then(x => x.books); got.catch(() => searches.delete(url)); searches.set(url, got); if (searches.size > 60) searches.delete(searches.keys().next().value); } return searches.get(url); };
-    const parts = so ? [['full', kept(`/api/explore/browse?${key}`)]] : [['quick', kept(`/api/explore?q=${encodeURIComponent(text)}&quick=1`)], ['full', kept(`/api/explore?q=${encodeURIComponent(text)}`)]];
+    const parts = so ? [['full', kept(`/api/explore/browse?${key}`)]] : [['quick', kept(`/api/explore?q=${encodeURIComponent(text)}${who}&quick=1`)], ['full', kept(`/api/explore?q=${encodeURIComponent(text)}${who}`)]];
     const all = await Promise.allSettled(parts.map(([kind, got]) => got.then(books => { if (kind === 'full') S.busy = over() ? S.busy : false; put(kind, books); })));
     if (over()) return;
     S.busy = false;
@@ -288,5 +290,5 @@ export function explorer(q) {
         : !S.results ? front() : !S.results.length ? none()
           : [grid(S.results), S.busy ? h('div', { class: 'elsewhere', role: 'status' }, h('span', { class: 'more-coming' }, 'Looking for more')) : S.text && h('div', { class: 'elsewhere' }, h('span', {}, 'Not here?'), elsewhere())].filter(Boolean);
   const fold = () => unfolded.clear();  // a description that was opened is short again the next time
-  return { collect, S, fold, search, typing, sift, sifted, only, shuffle, back, view, draw, step, around, told, nothing, waiting, bookAt, goodreads, stars, cover: b => coverOf(b), want: async b => { await q.show(b); if (!b.owned) want(b); }, find: text => { q.close(); return q.visit().then(() => search(text)); } };
+  return { collect, S, fold, search, typing, sift, sifted, only, shuffle, back, view, draw, step, around, told, nothing, waiting, bookAt, goodreads, stars, cover: b => coverOf(b), want: async b => { await q.show(b); if (!b.owned) want(b); }, by: name => { q.close(); Object.assign(S, { by: name, text: name, results: null, busy: true, wrong: '', mix: null, one: false }); return q.visit().then(() => search(name)); } };
 }

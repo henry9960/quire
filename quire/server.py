@@ -561,9 +561,12 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
                 agent_may.add(endpoint)
 
     # -- looking for a book to read, without asking Z-Library --------------------------------------------------
+    def authors():  # only the books of the author that q names
+        return request.args.get("by") == "1" and bool(request.args.get("q", "").strip())
+
     @app.get("/api/explore")
     def explore():
-        return jsonify(books=service.explore(request.args.get("q", ""), request.args.get("quick") == "1"))
+        return jsonify(books=service.explore(request.args.get("q", ""), request.args.get("quick") == "1", authors()))
 
     @app.get("/api/explore/recommended")
     def recommended():
@@ -593,12 +596,12 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
 
     @app.get("/api/explore/browse")
     def explore_browse():
-        return jsonify(books=service.browse(request.args.get("q", ""), sifted()))
+        return jsonify(books=service.browse(request.args.get("q", ""), sifted(), authors()))
 
     @app.get("/api/explore/known")
     def explore_known():
         """The same, from what is on this computer already, so it asks nobody."""
-        return jsonify(books=service.known(request.args.get("q", ""), sifted()))
+        return jsonify(books=service.known(request.args.get("q", ""), sifted(), by=authors()))
 
     @app.get("/api/explore/cover/<int:i>")
     def explore_cover(i):

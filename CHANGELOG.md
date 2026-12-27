@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.1
+
+- *More by* in the right-click menu opens everything the author wrote in Discover. If you have more of their books, it opens to the side, and you choose between those and Discover.
+- On a Mac, a Kindle that shows up as a disk is recognised by its name, also when its system folder is hidden or macOS is slow to describe the disk.
+- Also on a Mac, when a Kindle or Kobo is plugged in and Quire can't use it, Quire says why: macOS isn't letting it look at the disk, or the disk hasn't opened.
+- If nothing appears after a few seconds, the setup guide shows what to try, such as another port or cable.
+
 ## 0.2.0
 
 ### Reading

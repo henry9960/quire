@@ -16,6 +16,9 @@ from .base import Device, NotReady
 log = logging.getLogger("quire")
 
 
+OPENING = 12  # seconds that a computer may take to open a reader's disk before something is said about it
+
+
 class DeviceManager:
     def __init__(self, folders=lambda: [], interval: float = 3.0, mtp: bool = True, drives: bool = True):
         self._folders, self._interval, self._want_mtp, self._want_drives = folders, interval, mtp, drives
@@ -25,6 +28,7 @@ class DeviceManager:
         self._stop = threading.Event()
         self.scanned = threading.Event()
         self.mtp_error = ""
+        self._since: dict[str, float] = {}  # when each reader's disk was first seen on USB, or 0 once it has opened
         self._busy_with = ""  # the device a transfer is running on
         self._on_ready = None
         self._ready: set[str] = set()  # Kindles that on_ready has been told about
@@ -118,9 +122,18 @@ class DeviceManager:
                               "problem": str(e) if isinstance(e, QuireError) else "The device isn't responding. Unlock it."})
         if self._mtp:
             views += [t for t in self._mtp.troubled.values() if t["id"] not in fresh]
+            views += self._unopened(getattr(self._mtp, "disks", {}), {d.profile for d in found if d.connection == "usb"})
         self._snapshot = views
         self.scanned.set()
         self._announce()
+
+    def _unopened(self, plugged: dict[str, str], opened: set[str]) -> list[dict]:
+        """Readers that are on USB as a disk, but whose disk the computer hasn't opened. One that was ejected is left in peace."""
+        now = time.monotonic()
+        self._since = {key: 0 if kind in opened else self._since.get(key, now) for key, kind in plugged.items()}
+        return [{"id": f"usb-{abs(hash(key)):x}", "name": plugged[key].title(), "profile": plugged[key], "connection": "usb", "free": 0, "total": 0,
+                 "can_eject": False, "problem": f"Your {plugged[key].title()} is plugged in, but its disk hasn't opened. Unlock it, then unplug the "
+                 "cable and plug it back in."} for key, since in self._since.items() if since and now - since > OPENING]
 
     def watch(self, on_ready) -> None:
         """Call on_ready(device id) each time a Kindle or Kobo is plugged in or unlocked, and for any that is here already."""

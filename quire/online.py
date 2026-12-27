@@ -208,11 +208,33 @@ def _found(query: str | dict, language: str, limit: int = 30, sort: str = "", qu
     return out
 
 
-def explore(text: str, language: str = "en", quick: bool = False) -> list[dict]:
-    """Books by title, author or subject, with what readers gave them."""
+def wrote(name: str, authors: list[str]) -> bool:
+    """Whether one of these people is who was asked for, whichever way round the name is written."""
+    parts = lambda s: set(re.sub(r"[.,]", " ", fold(s)).split())  # noqa: E731
+    asked = parts(name)
+    return bool(asked) and any(asked <= parts(a) for a in authors)
+
+
+def _by(name: str) -> str:
+    """The question for one author's books. A library may have the name as "Austen, Jane", and Open Library has both J. K. and J.R.R."""
+    last, _, first = name.partition(",")
+    name = " ".join(re.sub(r'["\\]', " ", f"{first} {last}").split())
+    apart = " ".join(name.replace(".", " ").split())
+    together = re.sub(r"\b(?:\w )+(?=\w\w)", lambda m: m[0].strip().replace(" ", ".") + ". ", apart)
+    ways = dict.fromkeys([apart, together])
+    return "author:({})".format(" OR ".join(f'"{w}"' for w in ways))
+
+
+def explore(text: str, language: str = "en", quick: bool = False, by: bool = False) -> list[dict]:
+    """Books by title, author or subject, with what readers gave them. by looks for this author's books alone."""
     text = " ".join(text.split())[:200]
     if not text:
         raise QuireError("Enter a title, an author or a topic.")
+    if by:
+        mine = [{k: v for k, v in b.items() if k != "words"} for b in _found(_by(text), language, 60, quick=quick) if wrote(text, b["authors"])]
+        if mine:
+            return sorted(mine, key=lambda b: not b["cover"] and not b["rated"])
+        # Open Library may spell the name another way, which the ordinary search gets over.
     asked, out = [w for w in fold(text).split() if len(w) > 2], []
     for b in _found(text, language, quick=quick):
         # It also finds words inside the books themselves, which are rarely what somebody meant.
@@ -242,10 +264,10 @@ def passes(b: dict, sift: dict) -> bool:
             and within(b["pages"], sift.get("shortest"), sift.get("longest")) and within(b["year"], sift.get("since"), sift.get("until")))
 
 
-def browse(text: str, sift: dict, language: str = "en") -> list[dict]:
+def browse(text: str, sift: dict, language: str = "en", by: bool = False) -> list[dict]:
     """Books by what they are like, with or without words to look for: {theme, kind, stars, shortest, longest, since, until, order}."""
     theme, order = sift.get("theme"), sift.get("order")
-    query = [" ".join(text.split())[:200]] if text.strip() else ["ratings_count:[5 TO *]"]
+    query = [_by(text[:200]) if by else " ".join(text.split())[:200]] if text.strip() else ["ratings_count:[5 TO *]"]
     if theme:
         query.append(f'subject:"{_SUBJECTS.get(theme, theme.lower())}"')
     if sift.get("kind") and theme not in STORIES:

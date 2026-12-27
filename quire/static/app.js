@@ -1028,7 +1028,7 @@ function folderDialog() {
 const explore = explorer({ redraw: top => { if (S.view === 'find' && !S.hunt.on) { drawFind(); if (top) content.scrollTop = 0; } }, themes: () => S.facets?.themes || [], speed: () => S.facets?.speed || 250, current: () => S.found, width: () => content.clientWidth - 64, drawn: b => { if (S.found === b) openFound(b).catch(fail); }, tint, deeper, close: () => closeDetail(), show: b => openFound(b).catch(fail),
   finder: () => S.finder || {}, prepare: () => openFind(), setUp: () => setUpFind(), login: () => loginDialog(),
   get: async (f, send, then) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key } }); S.after.set(j.id, ids => { then(ids[0]); if (send) deliver(ids); }); track(j); } catch (e) { fail(e); then(null); } },
-  visit: async () => { if (S.view !== 'find' || S.hunt.on) { S.hunt.on = false; go('find'); } },
+  visit: async () => { if (S.view !== 'find' || S.hunt.on) { S.hunt.on = false; go('find'); } else $('#tools .find input')?.blur(); },  // a box somebody is in keeps its own words
   own: async id => { if (S.view === 'find') { S.full = false; await home(); } openDetail(id).catch(fail); },
   hunt: b => { if (S.view === 'find') closeDetail(); else go('find'); S.hunt = { text: [b.title.split(':')[0], b.authors[0]].filter(Boolean).join(' '), results: null, problems: [], busy: false, on: true, want: true }; drawFind(); openFind().catch(fail); } });
 // Whatever waits for the search to be ready looks again: the page that searches Z-Library, and a book somebody wants.

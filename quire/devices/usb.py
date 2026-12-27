@@ -18,7 +18,7 @@ import usb.util
 from .mtp_usb import MtpError, Session, UsbKindle, friendly
 from .portable import Scanner
 
-AMAZON = 0x1949
+AMAZON, KOBO = 0x1949, 0x2237
 # The part of macOS that fetches photos. It runs as the person, comes back by itself, and takes whatever could be a camera.
 PHOTOS = {"ptpcamerad", "PTPCamera"}
 log = logging.getLogger("quire")
@@ -90,6 +90,11 @@ def mtp_interface(device):
     return None
 
 
+def is_disk(device) -> bool:
+    """Whether it shows itself as a disk, as older Kindles and every Kobo do. macOS opens those. Asks the device nothing."""
+    return any(i.bInterfaceClass == 8 for config in device for i in config)
+
+
 def holders(tree: list) -> list[tuple[int, int, str]]:
     """(the device's vendor, process, program) for everything on USB that a program has to itself, from ioreg's answer."""
     out = []
@@ -126,19 +131,22 @@ class UsbScanner(Scanner):
                 raise RuntimeError("its USB library didn't load")
         self.backend = backend
         self.plugged: dict[str, object] = {}
+        self.disks: dict[str, str] = {}  # readers that are plugged in as a disk, and whether each is a "kindle" or a "kobo"
         self.names: dict[str, tuple[str, str]] = {}
         self.asked: set[str] = set()  # Kindles that macOS's photo import has been asked to let go of
 
     def present(self):
-        found = {}
-        for d in usb.core.find(find_all=True, backend=self.backend, idVendor=AMAZON):
+        found, disks = {}, {}
+        for d in usb.core.find(find_all=True, backend=self.backend, custom_match=lambda d: d.idVendor in (AMAZON, KOBO)):
             key = f"usb#vid_{d.idVendor:04x}&pid_{d.idProduct:04x}#{d.bus}-{d.address}"
             try:
-                if key in self.plugged or mtp_interface(d):
+                if key in self.plugged or d.idVendor == AMAZON and mtp_interface(d):
                     found[key] = self.plugged.get(key, d)
+                elif key in self.disks or is_disk(d):
+                    disks[key] = "kindle" if d.idVendor == AMAZON else "kobo"
             except (usb.core.USBError, NotImplementedError):  # pulled out while it was being looked at
                 continue
-        self.plugged = found
+        self.plugged, self.disks = found, disks
         self.names = {k: v for k, v in self.names.items() if k in found}
         self.asked &= set(found)
         return set(found)

@@ -94,6 +94,7 @@ export function guide(q) {
     const { art, title, text, body, wide, back } = PAGES[step()](), last = at === STEPS.length - 1;
     const page = h('form', { class: `step${wide ? ' wide' : ''}`, onsubmit: e => { e.preventDefault(); forward(); } }, art && h('div', { class: 'scene', 'aria-hidden': 'true' }, art), h('h2', { tabindex: -1 }, title), text && h('p', { class: 'lead' }, text), h('div', { class: 'does' }, body), h('footer', {}));
     box.dataset.step = at;
+    if (step() === 'Your e-reader') wait(); else clearTimeout(slow);
     box.replaceChildren(h('header', {}, h('b', {}, h('img', { src: '/static/icon.svg', alt: '', width: 26, height: 26 }), 'Quire'),
       h('ol', { 'aria-label': `Step ${at + 1} of ${STEPS.length}` }, STEPS.map((name, i) => h('li', { 'aria-current': i === at && 'step', class: i < at && 'past' }, h('button', { type: 'button', disabled: i >= at, 'aria-label': name, title: name, onclick: () => go(i - at) })))),
       h('button', { type: 'button', class: 'plain skip', style: last && { visibility: 'hidden' }, onclick: finish }, 'Skip setup')), page, back || aura());
@@ -114,7 +115,7 @@ export function guide(q) {
   function changed() {
     if (!box) return;
     if (link.state === 'checking') check();
-    if (step() === 'Your e-reader') { box.querySelector('.plugs').replaceWith(plugs()); box.querySelector('.finds').replaceWith(finds()); }
+    if (step() === 'Your e-reader') { box.querySelector('.plugs').replaceWith(plugs()); box.querySelector('.finds').replaceWith(finds()); box.querySelector('.tips').replaceWith(tips()); }
     if (step() === 'First books' && box.querySelector('.own-files')) box.querySelector('.own-files').replaceWith(files());
     foot();
   }
@@ -124,8 +125,14 @@ export function guide(q) {
   const plugs = () => h('div', { class: `plugs${plugged() ? ' in' : ''}` }, h('div', { class: 'device' }, slate(), HITS[2] && jacket(HITS[2])), h('i', { class: 'lead-in' }, icon('plug')), h('span', { class: 'ok' }, icon('check')));
   function finds() {
     const d = plugged(), locked = q.devices().find(x => x.problem);
-    return h('p', { class: `finds${d ? ' ok' : ''}`, role: 'status' }, d ? [icon('check'), `${d.name} is connected`] : locked ? locked.problem : [h('i', { class: 'pulse' }), 'Waiting for a Kindle or Kobo']);
+    return h('p', { class: `finds${d ? ' ok' : locked ? ' wrong' : ''}`, role: 'status' }, d ? [icon('check'), `${d.name} is connected`] : locked ? locked.problem : [h('i', { class: 'pulse' }), 'Waiting for a Kindle or Kobo']);
   }
+
+  // What to try, for somebody whose e-reader still hasn't shown up after a while.
+  let late = false, slow;
+  function wait() { clearTimeout(slow); late = false; slow = setTimeout(() => { late = true; if (box && step() === 'Your e-reader') box.querySelector('.tips').replaceWith(tips()); }, 12000); }
+  const tips = () => h('div', { class: 'tips', hidden: !late || q.devices().length > 0 }, h('b', {}, 'Plugged in, but nothing here?'),
+    h('ul', {}, ['Unlock it, and leave its screen on.', mac && 'If your Mac asks whether an accessory can connect, choose Allow.', 'Try another port on your computer.', 'Try another cable. Some only charge.'].filter(Boolean).map(s => h('li', {}, s))));
 
   // -- Z-Library -----------------------------------------------------------------------------------
   // The login is tried with one search, so that somebody hears of a wrong password now and not when they want a book.
@@ -227,7 +234,7 @@ export function guide(q) {
   const PAGES = {
     'Welcome': () => ({ back: wall(), title: 'All your books in one place', text: 'Find them, read them here, or send them to your e-reader. Setting up takes about two minutes, and you can skip anything.' }),
     'Your e-reader': () => ({ art: plugs(), title: 'Plug in your Kindle or Kobo', text: 'Quire finds your books and brings them over.',
-      body: [finds(), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: copy, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/copy', { method: 'PUT', json: { on: c.checked } }); copy = c.checked; } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Copy the books on it into Quire'), h('button', { type: 'button', class: 'link', onclick: q.mail }, 'No cable? Send books by email')] }),
+      body: [finds(), tips(), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: copy, onchange: async e => { const c = e.currentTarget; try { await api('/api/settings/copy', { method: 'PUT', json: { on: c.checked } }); copy = c.checked; } catch (x) { c.checked = !c.checked; fail(x); } } }), 'Copy the books on it into Quire'), h('button', { type: 'button', class: 'link', onclick: q.mail }, 'No cable? Send books by email')] }),
     'Z-Library': () => ({ art: seeker(owing ? [...picks.values()].slice(0, 5) : [HITS[4], HITS[2], HITS[1], HITS[8], HITS[10]]), title: owing ? `Connect Z-Library to get your ${plural(picks.size, 'book')}` : 'Connect Z-Library', text: 'It\u2019s where Quire gets the books you find. Use the login you have there.', body: login() }),
     'First books': () => ({ wide: true, title: 'Find your first books', text: 'Search for any book or tap a few favourites, and Quire gets them for you.',
       body: [h('label', { class: 'wanted' }, icon('search'), h('input', { type: 'search', placeholder: 'Search by title, author or topic', 'aria-label': 'Search for books', autocomplete: 'off', spellcheck: 'false', 'data-first': true, oninput: e => { clearTimeout(pause); if (e.target.value.trim().length > 2) pause = setTimeout(look, 350); else if (!e.target.value.trim()) pick('Popular'); } })),

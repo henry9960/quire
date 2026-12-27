@@ -22,7 +22,7 @@ function open(e, held, kids) {
     if (step) { k.preventDefault(); const i = all.indexOf(document.activeElement); all[i < 0 ? (step > 0 ? 0 : all.length - 1) : (i + step + all.length) % all.length].focus(); }
   }, oncontextmenu: k => k.preventDefault(), onpointerover: p => {  // another row puts away what one has opened, unless somebody is typing in it
     const at = p.target.closest('button, .shelve'); clearTimeout(box.leaving);
-    if (at && !at.matches('.shelve, .further') && !box.querySelector('.shelve input:focus:not([type=checkbox], :placeholder-shown)')) box.leaving = setTimeout(() => box.unfold?.(), 180);
+    if (at && !at.closest('.shelve') && !at.matches('.further') && !box.querySelector('.shelve input:focus:not([type=checkbox], :placeholder-shown)')) box.leaving = setTimeout(() => box.unfold?.(), 180);
   } }, kids(close));
   document.body.append(box);
   box.showPopover();
@@ -43,7 +43,7 @@ const line = () => h('hr', {});
 function further(pic, label, fill) {
   let side = null, timer;
   const row = h('button', { role: 'menuitem', class: 'further', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => unfold(), onpointerenter: () => { clearTimeout(timer); timer = setTimeout(unfold, 110); }, onpointerleave: () => clearTimeout(timer),
-    onkeydown: k => { if (k.key !== 'ArrowRight') return; k.preventDefault(); k.stopPropagation(); unfold(); side?.querySelector('input')?.focus({ preventScroll: true }); } }, icon(pic), h('span', {}, label), icon('next'));
+    onkeydown: k => { if (k.key !== 'ArrowRight') return; k.preventDefault(); k.stopPropagation(); unfold(); side?.querySelector('input, button')?.focus({ preventScroll: true }); } }, icon(pic), h('span', {}, label), icon('next'));
   const fold = () => { clearTimeout(timer); side?.remove(); side = null; row.setAttribute('aria-expanded', 'false'); };
   function unfold() {
     const box = row.closest('.rightclick');
@@ -59,7 +59,7 @@ function further(pic, label, fill) {
   }
   function keys(k) {
     k.stopPropagation();
-    const words = k.target.matches('input:not([type=checkbox])'), all = [...side.querySelectorAll('input')], step = { ArrowDown: 1, ArrowUp: -1 }[k.key];
+    const words = k.target.matches('input:not([type=checkbox])'), all = [...side.querySelectorAll('input, button')], step = { ArrowDown: 1, ArrowUp: -1 }[k.key];
     if (k.key === 'Escape' || k.key === 'ArrowLeft' && !(words && k.target.value)) { k.preventDefault(); fold(); row.focus(); }
     if (step) { k.preventDefault(); all[(all.indexOf(k.target) + step + all.length) % all.length].focus(); }
   }
@@ -70,6 +70,14 @@ export function rightClicks(q) {
   const { S } = q; q.show = b => q.found(b);
   const statuses = (now, pick) => h('div', { class: 'choose', role: 'group', 'aria-label': 'Reading status' }, Object.entries(q.STATUS).map(([v, t]) => h('button', { 'aria-pressed': String(v === now), onclick: () => pick(v) }, t)));
   const row = close => (pic, label, run, kind) => !run ? h('p', { class: 'fact-of-it' }, icon(pic), h('span', {}, label)) : h('button', { role: 'menuitem', class: kind, onclick: () => { close(); run(); } }, icon(pic), h('span', {}, label));
+  // An author's other books: those in the library if there are any, and everything they wrote, in Discover.
+  const moreBy = (item, by, besides) => {
+    const mine = S.facets?.authors.find(a => a.name.toLowerCase() === by.toLowerCase()), all = () => q.explore.by(by);
+    if (!((mine?.count || 0) > besides)) return item('person', `More by ${by}`, all);
+    const here = item('books', 'In your library', () => q.filter('author', mine.name));
+    here.append(h('small', {}, String(mine.count)));
+    return further('person', `More by ${by}`, at => at.hold(`Books by ${by}`, [here, item('search', 'All books in Discover', all)]));
+  };
   const sending = (ids, books) => { const [first] = q.sendButtons(ids, books); return first.matches('button') ? ['send', first.textContent, () => first.click()] : ['check', first.textContent, null]; };
   // A book from the library shows there, also when it was found in Discover.
   const show = async id => { if (!['library', 'reading'].includes(S.view)) await q.home(); return q.openDetail(id); };
@@ -101,7 +109,7 @@ export function rightClicks(q) {
       !locked && item('reader', b.place?.percent > 0 && b.status !== 'read' ? 'Continue reading' : 'Read', () => q.read(b.id)),
       item('books', 'Open its page', () => show(b.id).then(() => q.deeper(true)).catch(fail)), item(...sends), line(),
       further('files', 'Put in a category', at => q.categoryMenu(at, [b.id], b.categories, b.tags)), further('list', 'Add to a list', at => q.listMenu(at, [b.id], b.lists)), further('tag', 'Change tags', at => q.tagMenu(at, b)), item('note', 'Write a note', () => note(b.id)), line(),
-      b.authors[0] && item('person', `More by ${b.authors[0]}`, () => q.filter('author', b.authors[0])), b.series && item('books', `More in ${b.series}`, () => q.filter('series', b.series)),
+      b.authors[0] && moreBy(item, b.authors[0], 1), b.series && item('books', `More in ${b.series}`, () => q.filter('series', b.series)),
       item('copy', 'Copy title and author', () => copy(b)), item('folder', 'Show the file', () => api(`/api/books/${b.id}/reveal`, { method: 'POST', json: {} }).catch(fail)), line(),
       item('pencil', 'Edit details', () => q.editDialog(b)), item('trash', 'Delete', () => q.remove([b.id]), 'danger')].filter(Boolean);
   });
@@ -110,7 +118,7 @@ export function rightClicks(q) {
     const item = row(close), by = b.authors[0], kind = b.themes[0];
     return [h('div', { class: 'about-it' }, h('span', { class: 'small' }, q.explore.cover(b)), h('div', {}, h('b', {}, b.title), h('small', {}, b.authors.join(', ') || 'Unknown author'), q.explore.stars(b))), line(),
       item('books', 'Open its page', () => q.show(b).then(() => q.deeper(true))), item('plus', 'Get this book', () => q.explore.want(b)), line(),
-      by && item('person', `More by ${by}`, () => q.explore.find(by)), kind && item('tag', `More in ${kind}`, () => q.explore.only(kind)),
+      by && moreBy(item, by, 0), kind && item('tag', `More in ${kind}`, () => q.explore.only(kind)),
       item('copy', 'Copy title and author', () => copy(b)), item('open', 'Read reviews on Goodreads', () => h('a', { href: q.explore.goodreads(b), target: '_blank', rel: 'noopener noreferrer' }).click())].filter(Boolean);
   });
   const discover = e => open(e, null, close => {
