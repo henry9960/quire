@@ -8,7 +8,7 @@ convert them, and move them to and from a Kindle or Kobo.
 | | |
 |---|---|
 | ![A book's own page, with its cover, rating, length and description](docs/book.webp) | ![Discover, with recommended books and their ratings](docs/discover.webp) |
-| ![The reader with two pages and two highlights](docs/reader.webp) | ![The reading list, with the reader's own lists](docs/reading-list.webp) |
+| ![The reader with two pages and two highlights](docs/reader.webp) | ![The reading list, with two lists beside Want to read, Blogs to read and Completed](docs/reading-list.webp) |
 
 ## Start
 
@@ -124,6 +124,19 @@ Press *Read* on a book. Turn pages with the arrow keys, the mouse wheel, or a cl
 Your place carries over from the Kindle. Highlights you make in Quire stay in Quire. *Look it up* sends the word to Wiktionary and Wikipedia; everything else
 stays on your computer.
 
+## Following blogs and saving pages
+
+![Following, with new posts from four made-up blogs](docs/following.webp)
+
+**Following**, in the sidebar, brings you the new posts of the blogs, newsletters and magazines you choose. Press *Follow* and paste the address of any page of
+the site. *New* shows what you haven't opened from the past month, and *All* everything from the past year. Older posts are on the site's own page. Click a post to read it, press *Read later* to keep it
+in *Blogs to read*, or send it to your Kindle. Quire looks for new posts while it is open.
+
+**Save to Quire** is a button for your browser. Open *Blogs to read* in the reading list, press *Save from your browser*, and drag the button onto your
+bookmarks bar. Press it on any page, and the page waits in *Blogs to read* with its reading time. Quire has to be open.
+
+As with links, this gets what a page gives to anyone. It doesn't sign in or get past a paywall.
+
 ## Essays and articles from links
 
 Copy a link and press **Ctrl+V** (**⌘V** on a Mac) in the library, or paste up to 30 into *Add books*. Quire fetches each page, leaves out the
@@ -178,7 +191,8 @@ These are part of Quire. Those marked with a star haven't been seen working on a
 - **Books with edges:** covers show how long a book is, your place and your highlights.
 - **Jackets:** a book without a cover gets one drawn from its own chapters.
 - **Good places to stop\*:** the Kindle's contents say how long each chapter takes, and long chapters gain places to pause.
-- **The way back in\*:** after two weeks away from a book, a two-page reminder appears on your Kindle.
+- **The way back in\*:** a two-page reminder on your Kindle for a book you left weeks ago. Make one from the book's details, or turn on
+  *Extras* > *The way back in* in Settings to get them by themselves.
 - **PDFs that reflow\*:** *Make a reflowing copy*, in a PDF's details, makes a book whose text fits the Kindle's screen.
 - **New Kindle, same page\*:** Quire keeps each book as it is on your Kindle, with your page, ready for a new one.
 - **Who's this again?\*:** in a book on your Kindle, the name of someone who comes back after a long time opens the sentences that
@@ -193,9 +207,12 @@ notes on names go into a book only the first time it's sent, and only over USB, 
 
 ## Reading list
 
-*Reading list* shows what you are reading and how much is left, lists of your own, what you want to read, and what you have completed.
-Every book you add starts as *Want to read*.
-Drag a book from one part to another, or right-click it to set its status or add it to a list. A book can be on several lists.
+*Reading list* shows what you are reading and how much is left, starting with the book you are furthest into, and your lists. Three of them are always there: *Want to read*, where every book you
+add starts, *Blogs to read* and *Completed*. Open *Want to read* to see it by folder.
+
+Press *New list* to make one of your own, and pick its books from your library or from *Discover*. Books from *Discover* go on the list when they have been downloaded. *Add books*, on
+a list, adds more in the same way. You can also drag a book onto a list, or right-click it. A book can be on several lists.
+Drag your lists into the order you like, or hold Alt and press an arrow key.
 
 ## Missing details
 

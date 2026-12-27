@@ -113,6 +113,23 @@ def window_place(width: int = 1280, height: int = 840) -> dict:
             "maximized": wide < width + 40 or high < height + 40}
 
 
+def listen(port: int = 0, usual: int | None = None) -> socket.socket:
+    """A place to listen on: the port that was asked for, or else the usual one, or else one that is free."""
+    tries = [port] if port else [*([usual] if usual else [secrets.choice(range(21000, 32000)) for _ in range(8)]), 0]
+    for n, one in enumerate(tries, 1):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name == "posix":  # what is left of the connections of a moment ago doesn't count. On Windows this would let two programs share a port
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", one))
+            return sock
+        except (OSError, OverflowError):
+            sock.close()
+            if n == len(tries):
+                raise
+    raise OSError("no port is free")
+
+
 def main(argv=None) -> int:
     handler = logging.NullHandler()
     try:
@@ -213,20 +230,24 @@ def start(argv) -> int:
             logging.exception("no window support; using the browser")
             use_window = False
     # Browsers share cookies between all servers on 127.0.0.1, so there Quire goes by a name of its own.
-    host = "127.0.0.1" if use_window else f"quire-{secrets.token_hex(4)}.localhost"
+    # The button that saves pages from a browser has this address in it, so it stays the same from one start to the next.
+    known = lib.setting("address", {})
+    name = known.get("name") or secrets.token_hex(4)
+    host = "127.0.0.1" if use_window else f"quire-{name}.localhost"
     agent = secrets.token_urlsafe(32)
     app = create_app(service, pick_folder=pick_folder if use_window else None, host=host,
                      quit_app=None if use_window else stop.set, agent_token=agent)
     if not lib.ids(""):
         classics.fetch()  # the guide opens in a moment
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        sock.bind(("127.0.0.1", args.port))
+        sock = listen(args.port, known.get("port"))
     except (OSError, OverflowError) as e:
         service.close()
         lock.close()
         alert(f"Port {args.port} is in use by another program. Start Quire without --port and it finds a free one.\n\n{e}")
         return 1
+    if not known.get("port") and not args.port:
+        lib.set_setting("address", {"port": sock.getsockname()[1], "name": name})
     service.fetch_ahead()
     server = create_server(app, sockets=[sock], threads=8, max_request_body_size=MAX_REQUEST, ident=None)
     address = f"http://{host}:{sock.getsockname()[1]}/?t={app.config['TOKEN']}"

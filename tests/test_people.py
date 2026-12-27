@@ -176,6 +176,7 @@ def test_books_with_nothing_to_note_go_as_they_are(bench, chapters):
 def away(bench, monkeypatch):
     """A book left at the key, with the days since then to choose."""
     bench.turn("wayback", True)
+    bench.lib.set_setting("wayback_auto", True)
     book = bench.add(story(bench.tmp / "a.epub", BOOK))
     bench.send(book)
     bench.read_to(book, "Mr Ferris laughed when he saw")
@@ -183,6 +184,16 @@ def away(bench, monkeypatch):
     bench.later = lambda days: monkeypatch.setattr(wayback, "today", lambda: at + timedelta(days=days))
     bench.later(1)
     return book
+
+
+def test_nothing_goes_onto_a_kindle_unasked(bench, away):
+    bench.lib.set_setting("wayback_auto", None)
+    bench.later(15)
+    assert not bench.sync()["said"] and not any(n.startswith("The way") for n in bench.files())
+    web = bench.client()
+    assert web.get("/api/ideas/wayback/setup") == {"days": 14, "auto": False}
+    web.put("/api/ideas/wayback/setup", json={"days": 14, "auto": True})
+    assert bench.sync()["said"] == ["The way back into The Lamp Room is on the way to your Kindle."]
 
 
 def test_a_way_back(bench, away):
@@ -217,8 +228,8 @@ def test_the_button_and_the_days(bench, away):
     assert web.post(f"/api/ideas/wayback/{away}", json={}, expect=202)["job"]
     bench.done()
     assert any(n.startswith("The way") for n in bench.files())
-    assert web.get("/api/ideas/wayback/setup") == {"days": 14}
-    assert web.put("/api/ideas/wayback/setup", json={"days": 3}) == {"days": 3}
+    assert web.get("/api/ideas/wayback/setup") == {"days": 14, "auto": True}
+    assert web.put("/api/ideas/wayback/setup", json={"days": 3, "auto": True}) == {"days": 3, "auto": True}
     for bad in (0, 1000, "soon", None):
         web.put("/api/ideas/wayback/setup", json={"days": bad}, expect=400)
 
@@ -243,6 +254,7 @@ def test_only_a_few_at_once(bench, away):
 
 def test_a_way_back_without_chapters_or_capitals(bench, monkeypatch):
     bench.turn("wayback", True)
+    bench.lib.set_setting("wayback_auto", True)
     book = bench.add(story(bench.tmp / "a.epub", [("一", ["".join(f"{n}番目の夜の{k}時にも灯は回り続けた。" for k in range(40)) for n in range(9)])], title="灯台",
             author="Mori", language="ja"))
     bench.send(book)

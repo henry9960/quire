@@ -27,7 +27,8 @@ from .devices.manager import DeviceManager
 from .dressing import Dressing
 from .epub import Epub
 from .ideas import Ideas, Sync
-from .images import to_jpeg
+from .images import height_of, to_jpeg
+from .inside import Inside
 from .jobs import Cancelled, Job, Jobs, each
 from .kept import DAY, Errands, Kept, cover_id
 from .library import Library
@@ -36,6 +37,7 @@ from .mobi_read import MobiFile
 from .small import SmallBooks
 from .sources import Finder
 from .util import BOOK_EXTS, QuireError, beside, fold, language_tag, match_key, safe_name, same_place, sha256_file, within
+from .webshelf import WebShelf
 
 log = logging.getLogger("quire")
 # What to start from when a book has to be converted, best first.
@@ -58,6 +60,7 @@ class Service:
         self._texts: OrderedDict = OrderedDict()
         self._texts_lock = threading.Lock()
         self._studying = None
+        self.inside = Inside(library.private / "inside.db")  # every passage of every book, to search
         self.ideas = Ideas(self)
         self.small = SmallBooks(self)
         self.finder = Finder()
@@ -65,6 +68,7 @@ class Service:
         self.found = Kept(self.cache)  # what Discover fetched before
         self.errands = Errands()
         self._looked = threading.Lock()
+        self.web = WebShelf(self)
         self._ahead: threading.Event | None = None
         self._looking: threading.Thread | None = None  # what looks things up ahead of time
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
@@ -194,7 +198,7 @@ class Service:
         return {"book": book, "percent": mark["near"] if mark else None}
 
     def study(self) -> None:
-        """Let the ideas that are on read any book they haven't, in the background."""
+        """Let the ideas that are on, and the search inside books, read any book they haven't, in the background."""
         with self._texts_lock:
             if self._studying and self._studying.state == "waiting":
                 return
@@ -202,7 +206,8 @@ class Service:
 
     def _study(self, job: Job) -> None:
         eager = [i for i in self.ideas.active() if i.studies]
-        books = [r[0] for r in self.lib.db.execute("SELECT id FROM books ORDER BY id")] if eager else []
+        books, indexed = [r[0] for r in self.lib.db.execute("SELECT id FROM books ORDER BY id")], self.inside.sources()
+        self.inside.drop(indexed.keys() - set(books))
         job.total, changed, shown = len(books), False, time.monotonic()
         for book_id in books:
             job.step(self._title(book_id))
@@ -210,7 +215,8 @@ class Service:
             source = self.lib.db.execute("SELECT group_concat(sha256) FROM (SELECT sha256 FROM files WHERE book=? ORDER BY format)", (book_id,)).fetchone()[0]
             done = dict(self.lib.db.execute("SELECT idea, source FROM studied WHERE book=?", (book_id,)).fetchall())
             left = [i for i in eager if done.get(i.key) != f"{i.version}|{source}"]
-            if not left:
+            fresh = indexed.get(book_id) == (source or "")
+            if not left and fresh:
                 continue
             try:
                 text = self.text(book_id)
@@ -222,6 +228,11 @@ class Service:
             except Exception:
                 log.exception("book %s couldn't be read", book_id)
                 text = None
+            if not fresh:
+                try:
+                    self.inside.put(book_id, source or "", text)
+                except sqlite3.Error:
+                    log.exception("book %s can't be searched inside", book_id)
             for idea in left:
                 try:
                     if text is not None:
@@ -233,8 +244,8 @@ class Service:
                         db.execute("INSERT OR REPLACE INTO studied VALUES(?,?,?)", (idea.key, book_id, f"{idea.version}|{source}"))
                 except sqlite3.IntegrityError:
                     break  # deleted meanwhile
-            changed = True
-            if time.monotonic() - shown > 20:  # the window redraws, but not for every book of a whole library
+            changed = changed or bool(left)
+            if changed and time.monotonic() - shown > 20:  # the window redraws, but not for every book of a whole library
                 changed, shown = False, time.monotonic()
                 self.filled += 1
         self.filled += changed
@@ -340,6 +351,7 @@ class Service:
             t.join(max(0, end - time.monotonic()))
             stopped = stopped and not t.is_alive()
         self.found.close()
+        self.inside.close()
         if stopped:
             self.lib.close()
         return stopped
@@ -648,8 +660,17 @@ class Service:
         books = self._ask(lambda: online.themed(theme, language), 7, "theme", theme, language, books=True)
         return [b for b in self.owned(books, urgency) if not b["owned"]]
 
-    def acquire(self, key: str, agent: bool = False) -> Job:
-        """Download a search result into the library."""
+    def _same_cover(self, book: int, ident: int) -> None:
+        """Give a book the cover it had in Discover, so that it looks the same once it is here. A small one isn't worth it when the file has its own."""
+        try:
+            data = self.cover_of(ident, "L").read_bytes()
+            if height_of(data) >= 350 or not self.lib.book(book)["cover"]:
+                self.lib.set_cover(book, data)
+        except Exception as e:  # noqa: BLE001 - the book itself has arrived, with whatever cover the file had
+            log.info("the cover from Discover wasn't used: %s", type(e).__name__)
+
+    def acquire(self, key: str, agent: bool = False, cover: int | None = None) -> Job:
+        """Download a search result into the library. cover: the number of the one it was shown with in Discover."""
         source, book = self.finder.result(key, agent)
 
         def one(job):
@@ -664,12 +685,14 @@ class Service:
             finally:
                 dest.unlink(missing_ok=True)
             if added["result"] == "added":
+                if cover:
+                    self._same_cover(added["book"], cover)
                 self.fill_blanks([added["book"]])
             return added
         return self.jobs.start("online", "get", f"Getting it from {source.name}", 1, lambda job: each(job, [book], lambda b: b.title, lambda b: one(job)))
 
-    def add_links(self, text: str, category: int | None = None) -> Job:
-        """Turn the web pages somebody pasted links to into books, in one of their categories, or in Essays."""
+    def add_links(self, text: str, category: int | None = None, later: bool = False) -> Job:
+        """Turn the web pages somebody pasted links to into books, in one of their categories, or in Essays. later: also on the list of blogs to read."""
         links = articles.links_in(text)
         if not links:
             raise QuireError("Paste a link to a page, such as https://example.com/essay.")
@@ -687,6 +710,11 @@ class Service:
                 if re.match(r"https?://", value) and articles.same_page(value) == page:
                     return {"result": "duplicate", "book": book, "title": self._title(book)}
             return None
+
+        def kept(done):
+            if later and done.get("book"):
+                self.lib.put_on_list(self.web.list_id(), [done["book"]])
+            return done
 
         def one(job, url):
             if found := known(url):
@@ -712,7 +740,7 @@ class Service:
             # A second page with the same title and author is quite usual on a website, so that isn't worth a word.
             added["message"] = said or ("" if article else added.get("message", ""))
             return added
-        return self.jobs.start("online", "links", "Getting pages", len(links), lambda job: each(job, links, lambda u: u, lambda u: one(job, u)))
+        return self.jobs.start("online", "links", "Getting pages", len(links), lambda job: each(job, links, lambda u: u, lambda u: kept(one(job, u))))
 
     def import_path(self, text: str) -> Job:
         path = _named_path(text)

@@ -21,7 +21,7 @@ def today() -> datetime:
 class WayBack(Idea):
     key = "wayback"
     label = "The way back in"
-    what = "After two weeks away from a book, a two-page reminder appears on your Kindle: where you stopped, what you marked and who comes next."
+    what = "A two-page reminder on your Kindle for a book you left weeks ago: where you stopped, what you marked and who comes next. You can have them made by themselves."
     schema = """CREATE TABLE IF NOT EXISTS wayback(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
         percent REAL NOT NULL, read_at TEXT NOT NULL)"""  # the place each book's last pause was dealt with
 
@@ -29,19 +29,27 @@ class WayBack(Idea):
     def days(self) -> int:
         return self.lib.setting("wayback_days") or DAYS
 
+    @property
+    def by_itself(self) -> bool:
+        """Nothing goes onto somebody's Kindle unasked. Whoever chose the days before there was a choice wanted them."""
+        chosen = self.lib.setting("wayback_auto")
+        return self.lib.setting("wayback_days") is not None if chosen is None else chosen
+
     def routes(self):
-        return [("GET", "/setup", lambda: {"days": self.days}), ("PUT", "/setup", self.set_up), ("POST", "/<int:book_id>", self.asked)]
+        return [("GET", "/setup", lambda: {"days": self.days, "auto": self.by_itself}), ("PUT", "/setup", self.set_up), ("POST", "/<int:book_id>", self.asked)]
 
     def set_up(self):
         from flask import request
+        asked = request.get_json(silent=True) or {}
         try:
-            days = int((request.get_json(silent=True) or {}).get("days"))
+            days = int(asked.get("days"))
         except (TypeError, ValueError):
             days = 0
         if not 1 <= days <= 365:
             raise QuireError("Choose between 1 and 365 days.")
         self.lib.set_setting("wayback_days", days)
-        return {"days": days}
+        self.lib.set_setting("wayback_auto", asked.get("auto") is True)
+        return {"days": days, "auto": self.by_itself}
 
     def asked(self, book_id: int):
         """The button in a book's details."""
@@ -53,6 +61,8 @@ class WayBack(Idea):
             place = self.lib.kindle(small.data["book"])
             if not place or self.lib.book(small.data["book"])["status"] == "read" or not self.still(small.data, place):
                 self.service.small.remove(small.id)
+        if not self.by_itself:
+            return
         before = (today() - timedelta(days=self.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         done, waiting = {r["book"]: dict(r) for r in self.lib.db.execute("SELECT * FROM wayback")}, []
         for book_id in {f.book for f in sync.files if f.book}:

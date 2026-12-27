@@ -1,18 +1,23 @@
 import { api, coverOf, dialog, face, fact, fail, field, h, icon, loadPrefs, mac, menu, plain, plural, prefs, savePrefs, sideways, size, toast } from './ui.js';
 import { searchRating } from './search-rating.js';
 import { keys as readerKeys, openReader, readerOpen } from './reader.js';
-import { app, first, gather, ideas, learn, on, partOf, view as ideaView } from './ideas.js';
+import { app, first, gather, ideas, learn, on, partOf, view as viewOf } from './ideas.js';
 import { folderRow, folderTile, newFolderTile, slate, unplugged } from './folders.js';
 import { closeup } from './closeup.js';
 import { explorer } from './explore.js';
 import { arrive, leaving, lively, packing } from './motion.js';
+import { moves } from './moves.js';
+import { picker } from './picker.js';
+import { BLOGS } from './lists.js';
 import { readingList } from './reading.js';
 import { rightClicks } from './rightclick.js';
 import { symbol, SYMBOLS, symbolFor } from './symbols.js';
 import { vitals } from './vitals.js';
 import { mailDialog as mailing } from './mailing.js';
 import { guide } from './welcome.js';
+import { insideBooks } from './inside.js';
 import { sortThemes } from './themes.js';
+import { webReads } from './webreads.js';
 
 const $ = s => document.querySelector(s);
 const content = $('#content');
@@ -40,7 +45,12 @@ const inSeries = () => S.filters.length === 1 && S.filters[0].field === 'series'
 // How long a book takes, by the speed in the settings.
 const LENGTHS = { short: ['Under 3 hr', 0, 3], medium: ['3 to 8 hr', 3, 8], long: ['Over 8 hr', 8, 0] };
 const lasting = v => { const [, from, to] = LENGTHS[v], words = hours => Math.round(hours * 60 * (S.facets?.speed || 240)); return [from && `words:>=${words(from)}`, to && `words:<${words(to)}`].filter(Boolean).join(' '); };
-const query = () => [S.text, ...S.filters.map(f => f.field === 'raw' ? f.value : f.field === 'length' ? lasting(f.value) : f.field === 'rating' ? `rating:${f.value}` : `${f.field}:${quoted(f.value)}`)].join(' ').trim();
+const among = () => S.filters.map(f => f.field === 'raw' ? f.value : f.field === 'length' ? lasting(f.value) : f.field === 'rating' ? `rating:${f.value}` : `${f.field}:${quoted(f.value)}`).join(' ');
+const query = () => `${S.text} ${among()}${without()}`.trim();
+// Saved pages wait in Blogs to read, so they aren't also among the books in Want to read. The ones that were read are in Completed.
+const waits = () => S.view === 'library' && !S.text && S.filters[0]?.field === 'status' && S.filters[0].value === 'want' && (S.filters.length === 1 || S.filters.length === 2 && S.filters[1].field === 'category');
+const readLater = () => S.facets?.lists.find(l => l.name === BLOGS), savedPages = f => f?.field === 'list' && readLater()?.id === +f.value;
+const without = () => waits() && readLater() ? ` -list:${readLater().id}` : savedPages(named()) ? ' -status:read' : '';
 // The whole library starts with what is being read, whatever the chosen sort, unless that is turned off.
 const everything = () => S.current && !S.text && !S.filters.length;
 const STATUS = { want: 'Want to read', reading: 'Reading', read: 'Finished' };
@@ -49,16 +59,16 @@ const STATUS = { want: 'Want to read', reading: 'Reading', read: 'Finished' };
 async function reload({ keep = false, panel = true } = {}) { // resolves when the page is drawn
   const mine = ++S.load, top = content.scrollTop;
   if (S.view === 'reading') {
-    const [list, facets] = await Promise.all([api('/api/reading'), api('/api/facets')]);
+    const [list, facets, later] = await Promise.all([api('/api/reading'), api('/api/facets'), web.later()]);
     if (mine !== S.load) return;
     S.books = list.books; S.total = list.books.length; S.facets = facets;
-    drawSections(); readings.draw(content, list); marks(); content.scrollTop = keep ? top : 0;
+    drawSections(); readings.draw(content, web.apart(list, later), { ...later, setUp: web.setUp }); marks(); content.scrollTop = keep ? top : 0;
     if (S.detail && panel) openDetail(S.detail).catch(() => closeDetail());
     return;
   }
   const page = (offset, limit) => api(`/api/books?${new URLSearchParams({ q: query(), sort: inSeries() ? 'series' : S.sort, desc: !inSeries() && S.desc ? 1 : 0, reading: everything() ? 1 : 0, offset, limit })}`);
   const want = keep ? Math.max(100, S.books.length) : 100;
-  const [data, facets] = await Promise.all([page(0, Math.min(500, want)), api('/api/facets')]);
+  const [data, facets, list, later] = await Promise.all([page(0, Math.min(500, want)), api('/api/facets'), ...waits() && S.filters.length === 1 ? [api('/api/reading'), web.later()] : []]);
   // Fetch as far as the person had scrolled, so that an edit doesn't lose their place.
   while (mine === S.load && data.books.length < Math.min(want, data.total)) {
     const { books } = await page(data.books.length, 500);
@@ -66,11 +76,12 @@ async function reload({ keep = false, panel = true } = {}) { // resolves when th
     data.books.push(...books);
   }
   if (mine !== S.load) return;
-  S.books = data.books; S.total = data.total; S.facets = facets;
+  S.books = data.books; S.total = data.total; S.facets = facets; S.toRead = list && web.apart(list, later);
   drawSections();
-  if (S.view === 'library') { drawLibrary(); content.scrollTop = keep ? top : 0; if (keep) refocus(); }
+  if (S.view === 'library') { drawLibrary(); content.scrollTop = keep ? top : 0; if (keep) refocus(); within.look(); }
   if (S.detail && panel) openDetail(S.detail).catch(() => closeDetail());
 }
+const ideaView = name => web.view(name) || viewOf(name);
 const ideaDraw = v => Promise.resolve(v.draw(content)).catch(fail);
 
 // Redrawing replaces the cards, so the keyboard's place is found again: the same book, or the one now in its place.
@@ -131,8 +142,9 @@ function drawSections() {
   $('#sections').replaceChildren(...[
     item('All books', f.total, S.view === 'library' && !S.filters.length, () => home(), 'books'),
     item('Discover', undefined, S.view === 'find', () => go('find'), 'search'),
-    item('Reading list', f.status.reading || 0, S.view === 'reading' || ['status', 'list'].includes(named()?.field), () => go('reading'), 'open'),
+    item('Reading list', f.status.reading || 0, S.view === 'reading' || waits() || ['status', 'list'].includes(named()?.field), () => go('reading'), 'open'),
     item('Highlights', f.clippings, S.view === 'highlights', () => go('highlights'), 'mark'),
+    ...web.nav().map(([label, name, pic]) => item(label, undefined, S.view === name, () => go(name), pic)),
     ...gather('nav').map(x => item(x.label, undefined, S.view === x.view, () => go(x.view), x.icon)),
     part('Categories', under(null), h('button', { class: 'icon', 'aria-label': 'New category', title: 'New category', onclick: e => { e.preventDefault(); categoryDialog(); } }, icon('plus'))),
     f.total > 0 && part('Tags', [tags.length > 0 && tree(tags, 'tags', tagNav), (!tags.length || tags.some(t => !f.themes.includes(t.name))) && h('button', { class: 'nav sorter', onclick: () => sortThemes(reload) }, icon('filter'), h('span', {}, 'Sort into themes'))].filter(Boolean)),
@@ -164,10 +176,10 @@ function pathTo(c) { const up = c.parent !== null && category(c.parent); return 
 const named = () => S.view === 'library' && S.filters.length === 1 && !S.text && S.filters[0];
 const TONES = { blue: '#4c9dff', purple: '#a78bfa', pink: '#ee7fb4', red: '#ef7565', orange: '#f0954a', yellow: '#e6bd45', green: '#5dbd7d', grey: '#9a9a9a' };
 function drawWhere() {
-  const d = S.devices.find(x => x.id === S.device), one = named(), c = one?.field === 'category' && category(one.value);
-  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'reading' ? 'Reading list' : S.view === 'find' ? 'Discover' : S.view === 'device' ? d?.name || 'Device' : one ? chipName(one) : S.text ? 'Results' : 'All books';
+  const d = S.devices.find(x => x.id === S.device), deep = waits() && S.filters[1], one = deep || named(), c = one?.field === 'category' && category(one.value);
+  const name = ideaView(S.view) ? ideaView(S.view).title : S.view === 'highlights' ? 'Highlights' : S.view === 'reading' ? 'Reading list' : S.view === 'find' ? 'Discover' : S.view === 'device' ? d?.name || 'Device' : one ? one.field === 'status' && one.value === 'read' ? 'Completed' : chipName(one) : S.text ? 'Results' : 'All books';
   const step = (text, run) => [h('button', { class: 'crumb', onclick: run }, text), icon('chevron')], n = S.view === 'library' ? S.facets && S.total : S.view === 'device' && S.files.length;
-  const trail = [one && (['status', 'list'].includes(one.field) ? step('Reading list', () => go('reading')) : step('All books', home)), c && pathTo(c).map(x => step(x.name, () => enter(x)))].flat(3).filter(Boolean);
+  const trail = [one && (['status', 'list'].includes(one.field) ? step('Reading list', () => go('reading')) : deep ? [step('Reading list', () => go('reading')), step(STATUS.want, () => filter('status', 'want'))] : step('All books', home)), c && !deep && pathTo(c).map(x => step(x.name, () => enter(x)))].flat(3).filter(Boolean);
   $('#where').replaceChildren(...[trail.length > 0 && h('span', { class: 'trail' }, trail), h('span', { class: 'name', title: name }, name), n > 0 && h('small', {}, n.toLocaleString())].filter(Boolean));
   $('#where').style.setProperty('--tone', c ? TONES[c.colour] : one?.field === 'tag' && tint(one.value)?.['--tint'] || { reading: TONES.orange, highlights: TONES.yellow, find: TONES.purple, device: TONES.green }[S.view] || TONES.blue);
   document.body.dataset.view = S.view;
@@ -323,7 +335,8 @@ function tagMenu(from, b) {
   draw();
   beside(from, 'Tags', '#detail', list, add);
 }
-const readings = readingList({ S, beside, card: b => card(b), common: b => common(b), filter, go, justShut: () => Date.now() - shutAt < 250, read: id => read(id), reload, takesBooks });
+const move = moves({ picked: () => S.picked, open: () => S.detail });
+const readings = readingList({ S, finishing: ids => move.finishing(ids), pick: (...a) => pick(...a), beside, common: b => common(b), filter, go, justShut: () => Date.now() - shutAt < 250, read: id => read(id), reload, takesBooks, marks: () => marks() });
 // Beside what was pressed, or in a place that is there for it already, as in the right-click menu.
 function beside(from, label, under, ...kids) {
   if (from.hold) return from.hold(label, kids);
@@ -344,10 +357,9 @@ function filter(fieldName, value) {
 }
 
 function go(view, device = null) {
-  S.view = view; S.device = device; S.quotes = null; S.files = []; S.picked.clear(); S.filesPicked.clear();
+  move.stop(); S.view = view; S.device = device; S.quotes = null; S.files = []; S.picked.clear(); S.filesPicked.clear();
   closeDetail(); drawActions(); drawSections(); drawDocks(); drawChips(); $('#tools').replaceChildren();
   for (const s of ['#search', '#filter']) $(s).hidden = view !== 'library' && !(s === '#search' && on('sidesearch')) && !(s === '#filter' && view === 'find');
-  $('#add').hidden = view === 'find';
   drawWhere();
   if (view === 'library' || view === 'reading') return reload().catch(fail);
   if (view === 'highlights') drawHighlights().catch(fail);
@@ -359,7 +371,8 @@ function go(view, device = null) {
 const chipName = f => f.field === 'list' ? S.facets?.lists.find(l => l.id === +f.value)?.name || 'List' : f.field === 'category' ? category(f.value)?.name || 'Category' : f.field === 'status' ? f.value.split(',').map(v => ({ ...STATUS, unread: STATUS[''] })[v]).join(' or ') : f.field === 'length' ? LENGTHS[f.value][0] : f.field === 'tag' ? `Tag: ${tagName(f.value)}` : f.field === 'format' ? f.value.toUpperCase().replaceAll(',', ' or ') : f.field === 'rating' ? f.value === '5' ? '5 stars' : `${plural(+f.value.slice(2), 'star')} and up` : f.value;
 function drawChips() {
   const label = chipName;
-  $('#chips').replaceChildren(...(S.view !== 'library' || named() ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
+  $('#add').hidden = S.view === 'find' || !!savedPages(named());  // posts come from Following or the browser
+  $('#chips').replaceChildren(...(S.view !== 'library' || named() || waits() ? [] : S.filters.map(f => h('button', { 'aria-label': `Remove filter ${label(f)}`, onclick: () => { S.filters = S.filters.filter(x => x !== f); drawChips(); reload().catch(fail); } }, label(f), icon('close')))));
 }
 
 // -- library --------------------------------------------------------------------------------
@@ -367,23 +380,43 @@ function drawChips() {
 const tile = c => { const el = folderTile(c, { inside: S.facets.categories.filter(x => x.parent === c.id).length, open: () => { leaving(el); enter(c); } }); return takesBooks(lively(el, c), () => shelve(c, [...S.picked])); };
 function folders() {
   const one = named(), c = one?.field === 'category' && category(one.value);
-  $('#tools').replaceChildren(...c ? [h('button', { class: 'plain', onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit')] : one?.field === 'list' ? readings.tools(S.facets.lists.find(l => l.id === +one.value) || {}) : []);
+  $('#tools').replaceChildren(...c ? [h('button', { class: 'plain', onclick: () => categoryDialog(c) }, icon('pencil'), 'Edit')] : one?.field === 'list' ? savedPages(one) ? [h('button', { class: 'plain', onclick: web.setUp }, 'Save from your browser')] : readings.tools(S.facets.lists.find(l => l.id === +one.value) || {}) : []);
+  const want = waits() && S.filters.length === 1 && S.toRead?.parts.find(p => p.key === 'want'), by = want && new Map(S.toRead.books.map(b => [b.id, b]));
+  const held = want ? S.facets.categories.filter(x => want.folders?.[x.id]).map(x => { const ids = want.folders[x.id], mine = ids.map(i => by.get(i)).filter(Boolean); return { ...x, count: ids.length, read: 0, best: null, books: mine.sort((a, b) => !a.cover - !b.cover).slice(0, 3) }; }) : [];
+  if (held.length) return [folderRow('want', held.map(x => folderTile(x, { open: () => { S.filters = [{ field: 'status', value: 'want' }, { field: 'category', value: String(x.id) }]; go('library'); } }))), h('hr', { class: 'divide' })];
   if (S.text || (S.filters.length && !c) || !S.facets.total || (!c && unfolded.has('folders') && S.facets.categories.length)) return [];
   const mine = S.facets.categories.filter(x => x.parent === (c ? c.id : null));
   return mine.length > 0 || !c ? [folderRow(c ? c.id : '', mine.length ? mine.map(tile) : newFolderTile(() => categoryDialog())), h('hr', { class: 'divide' })] : [];
 }
-function drawLibrary() {
+// What a search finds inside the books goes under the books it finds.
+const within = insideBooks({ text: () => S.text, among, here: () => S.view === 'library', show: id => openDetail(id).catch(fail), closed: () => reload({ keep: true }).catch(fail), drawn: () => drawInside() });
+function drawInside() {
+  if (S.view !== 'library' || !S.facets) return;
+  content.querySelectorAll(':scope > :is(.inside, .to-inside, .no-title)').forEach(el => el.remove());
+  const part = within.part(), empty = content.querySelector(':scope > .empty');
+  if (empty) empty.hidden = Boolean(within.waiting() || part && within.any());
+  if (part) content.append(part);
+  if (part && within.any() && empty) part.before(h('p', { class: 'hint no-title' }, 'No title, author or tag matches.'));
+  if (within.any() && S.total > 16) content.prepend(within.jump());
+}
+function drawLibrary() { drawBooks(); drawInside(); }
+let folderWas;
+function drawBooks() {
+  // Books move to their new places, but not in and out of folders, which have a way of their own.
+  const place = named()?.field === 'category' ? named().value : '', after = place === folderWas && move.glide(); folderWas = place;
+  if (after) queueMicrotask(after);  // once the page is scrolled to where it will stay
   packing(content);
   const inside = named()?.field === 'category', banner = folders();
   if (!S.books.length) {
     drawActions();
     const none = !S.facets.total;
     if (inside && !none) return content.replaceChildren(...banner, h('div', { class: 'empty' }, h('h2', {}, 'Nothing in here yet'), h('p', {}, 'Drag books onto this category in the sidebar.')));
+    if (openList() && !none) return content.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'Nothing here yet'), savedPages(named()) ? h('p', {}, 'Press Read later on a post in Following, or save a page from your browser.') : [h('p', {}, 'Pick books from your library, or find new ones in Discover.'), h('div', { class: 'row-of' }, h('button', { class: 'primary', onclick: addHere }, 'Add books'))]));
     content.replaceChildren(h('div', { class: 'empty' },
       h('h2', {}, none ? 'Your library is empty' : 'No books match'),
       h('p', {}, none ? 'Drag some books onto this window, or choose them. Quire makes copies, so your originals stay where they are.'
         : 'Try fewer words, or clear the search to see everything.'),
-      h('div', { class: 'row-of' }, none ? [h('button', { class: 'primary', onclick: addDialog }, 'Add books'), h('button', { onclick: () => welcome.start() }, 'Set up Quire')]
+      h('div', { class: 'row-of' }, none ? [h('button', { class: 'primary', onclick: () => addDialog() }, 'Add books'), h('button', { onclick: () => welcome.start() }, 'Set up Quire')]
         : h('button', { onclick: () => { S.text = ''; S.filters = []; $('#search input').value = ''; drawChips(); reload().catch(fail); } }, 'Clear search'))));
     return;
   }
@@ -417,7 +450,7 @@ function keptCard(b) {
 }
 function card(b) {
   return h('article', { class: 'card', role: 'option', 'aria-label': [b.title, b.authors.join(', ') || 'unknown author', b.status && STATUS[b.status]].filter(Boolean).join(', '), ...common(b) },
-    h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b), b.formats.length && b.formats.every(f => f.drm) ? h('span', { class: 'badge lock' }, 'Locked') : b.status && b.status !== 'want' && h('span', { class: `badge ${b.status}` }, b.status === 'reading' && b.place?.percent >= 1 ? `${STATUS.reading} ${whole(b.place.percent)}` : STATUS[b.status]), gather('card', b))),
+    h('div', { class: 'art' }, h('div', { class: 'frame' }, coverOf(b), b.formats.length && b.formats.every(f => f.drm) ? h('span', { class: 'badge lock' }, 'Locked') : b.status && b.status !== 'want' && h('span', { class: `badge ${b.status}` }, b.status === 'reading' && b.place?.percent >= 1 ? `${STATUS.reading} ${whole(b.place.percent)}` : STATUS[b.status]), b.new && h('span', { class: 'new-dot', title: 'New', role: 'img', 'aria-label': 'New' }), gather('card', b))),
     h('h3', { title: b.title }, b.title), h('p', {}, b.authors.join(', ') || 'Unknown author'));
 }
 function row(b) {
@@ -543,6 +576,12 @@ function starsOf(b) {
   show();
   return el;
 }
+// A book is new until somebody has opened it, or for a month.
+function seen(b) {
+  b.new = false; api(`/api/books/${b.id}/seen`, { method: 'POST', json: {} }).catch(() => {});
+  for (const x of S.books) if (x.id === b.id) x.new = false;
+  content.querySelectorAll(`.card[data-id="${b.id}"] .new-dot`).forEach(el => el.remove());
+}
 async function openDetail(id, ready) {
   const mine = ++detailLoad;
   await pad?.save();  // so that what comes back has it
@@ -551,6 +590,7 @@ async function openDetail(id, ready) {
   const again = S.detail === id, spots = () => [...box.querySelectorAll('button, select, textarea')], spot = again ? spots().indexOf(document.activeElement) : -1, top = again ? box.scrollTop : 0;
   if (!again) explore.fold();
   S.detail = id; S.found = null; S.opening = null;
+  if (b.new) seen(b);
   const locked = b.formats.length && b.formats.every(f => f.drm);
   const link = (text, k, v) => h('button', { class: 'link', onclick: () => filter(k, v ?? text) }, text);
   const [send, ...others] = sendButtons([id], [b]), inside = b.categories.map(category).filter(Boolean), tags = b.tags;
@@ -600,7 +640,7 @@ async function openFound(b) {
   await pad?.save();
   detailLoad++; S.detail = null; S.found = b;
   box.hidden = false; box.classList.toggle('full', S.full);
-  explore.draw(box, b, S.full);
+  if (b.post) web.draw(box, b); else explore.draw(box, b, S.full);
   box.scrollTop = top;
   for (const el of content.querySelectorAll('.pickable')) el.classList.toggle('on', el.dataset.key === b.key);
 }
@@ -650,8 +690,8 @@ function onKindle(k) {
   const text = `${[k.percent != null ? `${whole(k.percent)} read` : 'opened', day && `last opened ${day}`].filter(Boolean).join(', ')}${k.furthest > k.percent + 2 ? `. Furthest page: ${whole(k.furthest)}` : ''}`;
   return text[0].toUpperCase() + text.slice(1);
 }
-function closeDetail() { explore.fold(); pad?.save(); detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; S.found = null; S.full = false; content.querySelector('.pickable.on')?.classList.remove('on'); const box = $('#detail'); box.hidden = true; setTimeout(() => box.hidden && box.replaceChildren(), 340); }  // emptied once it has slid away
-async function patch(id, changes) { try { await api(`/api/books/${id}`, { method: 'PATCH', json: changes }); await reload({ keep: true }); } catch (e) { fail(e); } }
+function closeDetail() { explore.fold(); pad?.save(); detailLoad++; clearTimeout(opener); S.opening = null; S.detail = null; S.found = null; S.full = false; content.querySelector(':is(.pickable, .post).on')?.classList.remove('on'); const box = $('#detail'); box.hidden = true; setTimeout(() => box.hidden && box.replaceChildren(), 340); }  // emptied once it has slid away
+async function patch(id, changes) { const then = changes.status === 'read' ? move.finishing([id]) : () => {}; try { await api(`/api/books/${id}`, { method: 'PATCH', json: changes }); await reload({ keep: true }); then(); } catch (e) { fail(e); } }
 let looking = false;
 async function lookUp(c) {
   if (looking) return;
@@ -793,22 +833,32 @@ function exportDialog(ids) {
 }
 
 const BOOKS = '.epub,.azw3,.azw,.kfx,.mobi,.prc,.pdf,.cbz,.fb2,.docx,.txt,.html,.htm';
-function addDialog() {
+// What Add books adds to: the list that is open, or else the library.
+function openList() {
+  const f = waits() ? S.filters[0] : named(), l = f?.field === 'list' && S.facets?.lists.find(x => x.id === +f.value);
+  return l ? readings.onto(l) : f?.field === 'status' && ['want', 'read'].includes(f.value) ? readings.status(f.value, f.value === 'read' ? 'Completed' : STATUS.want) : null;
+}
+const pick = picker({ files: l => addDialog(l), posts: () => readLater() ? `-list:${readLater().id}` : '', gather: (books, then) => explore.gather(books, then, () => toast('Add your Z-Library login to get the books you picked.', { action: 'Add login', run: () => loginDialog(), sticky: true })),
+  // Whether books can be fetched, now or once the search has been set up. It asks for the login when that is missing.
+  ready: async () => { await openFind(); if (S.finder.needs_login) await new Promise(done => loginDialog().addEventListener('close', done)); return !S.finder.needs_login; } });
+const addHere = () => { const l = openList(); if (l) pick(l); else addDialog(); };
+// list: what is added goes on it too.
+function addDialog(list) {
   let send = false;
-  const files = h('input', { type: 'file', multiple: true, hidden: true, accept: BOOKS, onchange: () => { if (files.files.length) { (send ? uploadAndSend : upload)([...files.files]); el.close(); } } }), pick = then => { send = then; files.click(); };
+  const then = list && (ids => ids.length && list.put(ids).catch(fail)), files = h('input', { type: 'file', multiple: true, hidden: true, accept: BOOKS, onchange: () => { if (files.files.length) { (send ? uploadAndSend : upload)([...files.files], undefined, then); el.close(); } } }), choose = sends => { send = sends; files.click(); };
   const [input, folder] = folderField('Or add a whole folder', 'A calibre library keeps its details, tags and covers.');
   input.setAttribute('aria-label', 'Folder');
   const links = h('textarea', { rows: 3, placeholder: 'https://', 'aria-label': 'Links', spellcheck: 'false' });
-  const el = dialog('Add books', [h('div', { class: 'row-of' }, h('button', { type: 'button', class: 'primary', onclick: () => pick(false) }, 'Choose files'), h('button', { type: 'button', onclick: () => pick(true) }, `Choose and send to ${destination()?.name || 'Kindle'}`), files),
+  const el = dialog(list ? `Add to ${list.name}` : 'Add books', [h('div', { class: 'row-of' }, h('button', { type: 'button', class: 'primary', onclick: () => choose(false) }, 'Choose files'), h('button', { type: 'button', onclick: () => choose(true) }, `Choose and send to ${destination()?.name || 'Kindle'}`), files),
     h('div', { class: 'field' }, h('span', {}, 'Or paste links to essays and articles'), links, h('small', { class: 'hint' }, 'One on each line. You can also paste them anywhere in the library.'),
-      h('div', { class: 'row-of' }, h('button', { type: 'button', onclick: async () => { if (await addLinks(links.value)) el.close(); } }, 'Add links'))), folder],
-    { save: 'Add folder', quiet: true, onsave: () => start('/api/import/path', { path: input.value }) });
+      h('div', { class: 'row-of' }, h('button', { type: 'button', onclick: async () => { if (await addLinks(links.value, then)) el.close(); } }, 'Add links'))), folder],
+    { save: 'Add folder', quiet: true, onsave: () => start('/api/import/path', { path: input.value }, then) });
 }
 
 // Web pages become books, in the category on show or else in Essays.
-async function addLinks(text) {
+async function addLinks(text, then) {
   const only = S.view === 'library' && S.filters.length === 1 && S.filters[0].field === 'category' ? Number(S.filters[0].value) : null;
-  try { await start('/api/import/links', { text, category: only }); return true; } catch (e) { fail(e); return false; }
+  try { await start('/api/import/links', { text, category: only }, then); return true; } catch (e) { fail(e); return false; }
 }
 const allLinks = text => /^\s*https?:\/\/\S+(\s+https?:\/\/\S+)*\s*$/i.test(text);
 // A Mac only offers to paste outside a text field when the page says it wants that.
@@ -825,7 +875,7 @@ function destination() {
   const ready = S.devices.filter(d => !d.problem), kindle = ready.filter(d => d.profile === 'kindle');
   return kindle.find(d => d.connection !== 'folder') || kindle[0] || (S.email && { id: 'email', name: S.email }) || ready[0] || null;
 }
-const uploadAndSend = files => upload(files, destination()?.id || 'ask');
+const uploadAndSend = (files, _, then) => upload(files, destination()?.id || 'ask', then);
 // Books that were added while nothing was connected. A Kindle may have been plugged in since.
 function deliver(ids) {
   const to = destination();
@@ -833,13 +883,13 @@ function deliver(ids) {
   if (to) job(to.id === 'email' ? '/api/email' : `/api/devices/${to.id}/send`, { ids }); else sendWireless(ids);
 }
 
-async function upload(files, to) {
+async function upload(files, to, then) {
   const note = toast(`Copying ${plural(files.length, 'file')}`, { sticky: true });
   let all = false, left = 0;
   const got = [], done = () => { if (all && !left) deliver([...new Set(got)]); };
   try {
     let batch = [], weight = 0;  // batches keep any single request to a sensible size
-    const flush = async () => { if (!batch.length) return; const form = new FormData(); batch.forEach(f => form.append('files', f, f.name)); batch = []; weight = 0; if (to && to !== 'ask') form.append('send', to); const { job: j } = await api('/api/import', { method: 'POST', form }); if (to === 'ask') { left++; S.after.set(j.id, ids => { got.push(...ids); left--; done(); }); } track(j); };
+    const flush = async () => { if (!batch.length) return; const form = new FormData(); batch.forEach(f => form.append('files', f, f.name)); batch = []; weight = 0; if (to && to !== 'ask') form.append('send', to); const { job: j } = await api('/api/import', { method: 'POST', form }); if (to === 'ask') left++; if (then || to === 'ask') S.after.set(j.id, ids => { then?.(ids); if (to === 'ask') { got.push(...ids); left--; done(); } }); track(j); };
     if (files.some(f => f.size > 1e9)) throw new Error('One of those files is over 1 GB. Put it in a folder and use Add books, then Add folder.');
     for (const f of files) { if (weight + f.size > 5e8 || batch.length >= 100) await flush(); batch.push(f); weight += f.size; }
     await flush();
@@ -848,7 +898,7 @@ async function upload(files, to) {
 }
 
 // -- jobs -----------------------------------------------------------------------------------------------
-async function start(path, json) { track((await api(path, { method: 'POST', json })).job); }
+async function start(path, json, then) { const { job: j } = await api(path, { method: 'POST', json }); if (then) S.after.set(j.id, then); track(j); }
 const job = (path, json) => start(path, json).catch(fail);
 let polling = false;
 function track(j) {
@@ -1025,15 +1075,17 @@ function folderDialog() {
 
 // -- finding books ------------------------------------------------------------------------------------------
 // Books are found in Open Library, and got from Z-Library. Its search program is installed by itself the first time it is needed. A setup that failed waits for the button.
+const web = webReads({ S, read: id => read(id), patch: (...a) => patch(...a), tools: (...kids) => $('#tools').replaceChildren(...kids), send: ids => deliver(ids), show: p => openFound(p), common: b => common(b), redraw: () => ideaView(S.view) && ideaDraw(ideaView(S.view)),
+  again: () => { web.forget(); if (ideaView(S.view)) ideaDraw(ideaView(S.view)); else reload({ keep: true }).catch(fail); } });
 const explore = explorer({ redraw: top => { if (S.view === 'find' && !S.hunt.on) { drawFind(); if (top) content.scrollTop = 0; } }, themes: () => S.facets?.themes || [], speed: () => S.facets?.speed || 250, current: () => S.found, width: () => content.clientWidth - 64, drawn: b => { if (S.found === b) openFound(b).catch(fail); }, tint, deeper, close: () => closeDetail(), show: b => openFound(b).catch(fail),
   finder: () => S.finder || {}, prepare: () => openFind(), setUp: () => setUpFind(), login: () => loginDialog(),
-  get: async (f, send, then) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key } }); S.after.set(j.id, ids => { then(ids[0]); if (send) deliver(ids); }); track(j); } catch (e) { fail(e); then(null); } },
+  get: async (f, send, then, cover) => { try { const { job: j } = await api('/api/get', { method: 'POST', json: { key: f.key, cover } }); S.after.set(j.id, ids => { then(ids[0]); if (send) deliver(ids); }); track(j); } catch (e) { fail(e); then(null); } },
   visit: async () => { if (S.view !== 'find' || S.hunt.on) { S.hunt.on = false; go('find'); } else $('#tools .find input')?.blur(); },  // a box somebody is in keeps its own words
   own: async id => { if (S.view === 'find') { S.full = false; await home(); } openDetail(id).catch(fail); },
   hunt: b => { if (S.view === 'find') closeDetail(); else go('find'); S.hunt = { text: [b.title.split(':')[0], b.authors[0]].filter(Boolean).join(' '), results: null, problems: [], busy: false, on: true, want: true }; drawFind(); openFind().catch(fail); } });
 // Whatever waits for the search to be ready looks again: the page that searches Z-Library, and a book somebody wants.
 const findChanged = () => { if (S.view === 'find' && S.hunt.on) drawFind(); explore.step(); welcome.changed(); };
-const welcome = guide({ devices: () => S.devices, finder: () => S.finder ||= {}, themes: () => S.facets?.themes || [], total: () => S.facets?.total || 0, prepare: () => openFind(), collect: b => explore.collect(b), add: () => addDialog(), mail: () => mailDialog(), over: () => { drawDocks(); reload({ keep: true }).catch(fail); } });
+const welcome = guide({ devices: () => S.devices, finder: () => S.finder ||= {}, themes: () => S.facets?.themes || [], total: () => S.facets?.total || 0, prepare: () => openFind(), gather: books => explore.gather(books), add: () => addDialog(), mail: () => mailDialog(), over: () => { drawDocks(); reload({ keep: true }).catch(fail); } });
 async function openFind() {
   S.finder = { ...S.finder, ...await api('/api/find/status') };
   if (!S.finder.ready && !S.finder.job && !S.finder.failed) await setUpFind();
@@ -1055,6 +1107,7 @@ function loginDialog() {
     onsave: async () => { await keep('PUT', { email: email.value, password: password.value }); toast('Z-Library login saved'); },
   });
   (saved ? password : email).focus();
+  return el;
 }
 function drawFind() {
   const { hunt, finder = {} } = S;
@@ -1076,7 +1129,7 @@ function drawFind() {
     input.disabled = !!hunt.on && !!finder.needs_login;
     const leave = () => { closeDetail(); if (!hunt.on) { input.value = ''; return explore.back(); } S.hunt = { ...S.hunt, on: false, want: false }; drawFind(); };
     $('#tools').replaceChildren(h('form', { class: 'find', 'data-kind': kind, onsubmit: e => { e.preventDefault(); closeDetail(); (S.hunt.on ? search : explore.search)(input.value); } }, h('button', { type: 'button', class: 'goback', hidden: !back, onclick: leave }, icon('back'), 'Back'), h('span', { class: 'ask' }, icon('search'), input), h('button', { class: 'primary', disabled: hunt.on && (hunt.busy || !able) }, 'Search'),
-      !hunt.on && h('button', { type: 'button', class: 'shuffle', title: 'Show three other kinds of books', onclick: () => { closeDetail(); explore.shuffle(); content.scrollTop = 0; } }, icon('dice'), 'Shuffle')));
+      !hunt.on && h('button', { type: 'button', class: 'shuffle', title: 'Show three other kinds of books', onclick: () => { closeDetail(); content.scrollTop = 0; move.flip(() => explore.shuffle()); } }, icon('dice'), 'Shuffle')));
   }
   $('#filter').hidden = !!hunt.on; drawFilters();
   drawWhere();
@@ -1178,9 +1231,9 @@ const mailDialog = send => mailing(send ? { sent: () => job('/api/email', { ids:
 // -- wiring ----------------------------------------------------------------------------------------------------------------
 $('#search input').addEventListener('input', e => { clearTimeout(typing); typing = setTimeout(() => { S.text = e.target.value; S.picked.clear(); if (S.full) closeDetail(); if (S.view !== 'library') { S.filters = []; return go('library'); } drawActions(); drawChips(); reload().catch(fail); }, 180); });
 const drawCovers = () => content.style.setProperty('--cover', `${S.cover}px`);
-rightClicks({ S, explore, home, found: openFound, listMenu: (...a) => readings.listMenu(...a), STATUS, COLOURS, addDialog, bulkEdit, categoryDialog, categoryMenu, deeper, deleteCategory, editDialog, enter, exportDialog, filter, openDetail, patch, read, reload, remove, sendButtons, tagMenu });
+rightClicks({ S, finishing: ids => move.finishing(ids), shuffle: () => { content.scrollTop = 0; move.flip(() => explore.shuffle()); }, web, explore, home, found: openFound, listMenu: (...a) => readings.listMenu(...a), STATUS, COLOURS, addDialog: addHere, bulkEdit, categoryDialog, categoryMenu, deeper, deleteCategory, editDialog, enter, exportDialog, filter, openDetail, patch, read, reload, remove, sendButtons, tagMenu });
 S.cover = Math.min(216, Math.max(104, S.cover)); drawCovers();
-$('#add').addEventListener('click', addDialog);
+$('#add').addEventListener('click', addHere);
 $('#settings').addEventListener('click', () => settingsDialog());
 $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
 $('#main').addEventListener('click', e => { if (!e.target.closest('#menu')) $('#side').classList.remove('open');

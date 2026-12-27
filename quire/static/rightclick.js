@@ -123,12 +123,12 @@ export function rightClicks(q) {
   });
   const discover = e => open(e, null, close => {
     const item = row(close), at = q.explore.S;
-    return [item('dice', 'Shuffle', () => q.explore.shuffle()), (at.mix || at.results || at.text) && item('star', 'Recommended for you', () => q.explore.search('')), line(), item('plus', 'Add books', q.addDialog)].filter(Boolean);
+    return [item('dice', 'Shuffle', () => q.shuffle()), (at.mix || at.results || at.text) && item('star', 'Recommended for you', () => q.explore.search('')), line(), item('plus', 'Add books', q.addDialog)].filter(Boolean);
   });
   const several = (e, ids) => open(e, null, close => {
     const item = row(close), sends = sending(ids);
     return [h('div', { class: 'about-it' }, h('b', {}, `${ids.length} books`)),
-      statuses(null, async v => { close(); try { await api('/api/books/bulk', { method: 'POST', json: { ids, changes: { status: v } } }); await q.reload({ keep: true }); } catch (x) { fail(x); } }), line(),
+      statuses(null, async v => { close(); const then = v === 'read' ? q.finishing(ids) : () => {}; try { await api('/api/books/bulk', { method: 'POST', json: { ids, changes: { status: v } } }); await q.reload({ keep: true }); then(); } catch (x) { fail(x); } }), line(),
       item(...sends), further('files', 'Put in a category', at => q.categoryMenu(at, ids)), further('list', 'Add to a list', at => q.listMenu(at, ids)), item('pencil', 'Edit details', () => q.bulkEdit(ids)), item('copy', 'Save copies', () => q.exportDialog(ids)), line(),
       item('trash', `Delete ${ids.length} books`, () => q.remove(ids), 'danger')];
   });
@@ -147,6 +147,8 @@ export function rightClicks(q) {
   document.addEventListener('contextmenu', async e => {
     const on = s => e.target.closest?.(s);
     if (on('input, textarea, select, dialog, #reader, .rightclick, a[href]') || String(getSelection())) return;
+    const post = on('[data-post]');
+    if (post) { e.preventDefault(); return open(e, post, close => q.web.postMenu(post, row(close), line)); }
     const f = on('[data-category]'), row_ = on('#content [data-id], #content [data-book]'), found = q.explore.bookAt(e.target), front = on('#detail .front');
     if (f) { const c = S.facets?.categories.find(x => x.id === +f.dataset.category); if (c) { e.preventDefault(); folder(e, c, f); } return; }
     if (found?.b && !found.b.owned) { e.preventDefault(); return other(e, found.b, found.el); }

@@ -12,9 +12,10 @@ idea('wayback', {
   } }, 'Send a way back in'),
   setup: async () => {
     try {
-      const days = h('input', { type: 'number', min: 1, max: 365, required: true, value: (await api('/api/ideas/wayback/setup')).days });
-      dialog('The way back in', field('Days away before a reminder is made', days, 'Quire checks each time you plug in your Kindle. Any book\u2019s details have a button to make one sooner.'),
-        { onsave: () => api('/api/ideas/wayback/setup', { method: 'PUT', json: { days: Number(days.value) } }).then(() => true) });
+      const now = await api('/api/ideas/wayback/setup'), auto = h('input', { type: 'checkbox', checked: now.auto, onchange: () => { more.hidden = !auto.checked; } });
+      const days = h('input', { type: 'number', min: 1, max: 365, required: true, value: now.days }), more = h('div', { hidden: !now.auto }, field('Days away before a reminder is made', days, 'Quire checks each time you plug in your Kindle, and makes up to three at a time.'));
+      dialog('The way back in', [h('p', { class: 'hint' }, 'Any book you began on your Kindle has a button for a reminder in its details.'), h('label', { class: 'check' }, auto, 'Also put reminders on my Kindle by themselves'), more],
+        { onsave: () => api('/api/ideas/wayback/setup', { method: 'PUT', json: { days: Number(days.value), auto: auto.checked } }).then(() => true) });
     } catch (x) { fail(x); }
   },
 });

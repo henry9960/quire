@@ -68,6 +68,15 @@ def to_png(data: bytes) -> bytes | None:
         return None
 
 
+def height_of(data: bytes) -> int:
+    """How tall a picture is, or 0 for something that isn't one."""
+    try:
+        with Image.open(io.BytesIO(data), formats=KINDS) as im:
+            return im.height
+    except Exception:
+        return 0
+
+
 def normalise_cover(data: bytes) -> bytes | None:
     """Covers are stored as JPEG, at most 1600x2560."""
     if data[:3] == b"\xff\xd8\xff" and len(data) < 1_500_000:

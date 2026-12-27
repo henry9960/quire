@@ -30,7 +30,7 @@ const WORDS = PASSAGE.split(/\s+/).length;
 const time = minutes => { const m = Math.round(minutes / 5) * 5, hours = Math.floor(m / 60); return [hours && `${hours} hr`, m % 60 && `${m % 60} min`].filter(Boolean).join(' ') || 'a few minutes'; };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-// q is what app.js lends: devices(), finder(), themes() and total() are how things stand, prepare() gets the search ready, collect(book) finds a copy
+// q is what app.js lends: devices(), finder(), themes() and total() are how things stand, prepare() gets the search ready, gather(books) finds copies
 // of a book and gets it, add() is the window for adding files, mail() the one for sending by email, and over() draws the library again.
 export function guide(q) {
   let box = null, at = 0, owing = false, link, speed, was, copy, picks, kind, books, ask, timing;
@@ -190,15 +190,8 @@ export function guide(q) {
   const pick = name => { const i = box.querySelector('.wanted input'); if (i) i.value = ''; bring(name, () => name === 'Popular' ? api('/api/explore/recommended').then(popular, () => HITS) : api(`/api/explore/theme?name=${encodeURIComponent(name)}`).then(r => r.books)); };
   let pause;
   function look() { clearTimeout(pause); const text = box.querySelector('.wanted input')?.value.trim(); if (!text) return; bring('', () => api(`/api/explore?q=${encodeURIComponent(text)}&quick=1`).then(r => r.books)); }
-  // One after another, once the search is ready. It goes on after the guide is closed.
-  async function gather(chosen) {
-    const missed = []; picks = new Map(); sent = [...sent, ...chosen];
-    for (const b of chosen) {
-      for (let i = 0; i < 900 && !(q.finder().ready && !q.finder().needs_login) && !q.finder().failed; i++) await new Promise(r => setTimeout(r, 700));
-      try { await q.collect(b); } catch { missed.push(b.title); }
-    }
-    if (missed.length) toast(`${plural(missed.length, 'book')} couldn\u2019t be found or downloaded. You can try again in Discover.`, { list: missed, sticky: true });
-  }
+  // It goes on after the guide is closed.
+  function gather(chosen) { picks = new Map(); sent = [...sent, ...chosen]; return q.gather(chosen); }
   let sent = [];
 
   // -- how fast they read --------------------------------------------------------------------------
@@ -239,7 +232,7 @@ export function guide(q) {
     'First books': () => ({ wide: true, title: 'Find your first books', text: 'Search for any book or tap a few favourites, and Quire gets them for you.',
       body: [h('label', { class: 'wanted' }, icon('search'), h('input', { type: 'search', placeholder: 'Search by title, author or topic', 'aria-label': 'Search for books', autocomplete: 'off', spellcheck: 'false', 'data-first': true, oninput: e => { clearTimeout(pause); if (e.target.value.trim().length > 2) pause = setTimeout(look, 350); else if (!e.target.value.trim()) pick('Popular'); } })),
         h('div', { class: 'kinds', role: 'group', 'aria-label': 'Kinds of books' }, ['Popular', ...KINDS.filter(k => !q.themes().length || q.themes().includes(k))].map(k => h('button', { type: 'button', onclick: () => pick(k) }, k))), h('div', { class: 'offers' }), files()] }),
-    'Reading speed': () => ({ title: 'How fast do you read?', text: 'Quire uses this to tell you how long a book or a chapter will take. Most people read about 240 words a minute.', body: pace() }),
+    'Reading speed': () => ({ title: 'How fast do you read?', text: 'Quire uses this to tell you how long a book or a chapter will take.', body: pace() }),
     'Ready': () => { const d = plugged(), lines = [[d, d ? `${d.name} is connected` : 'Plug in your e-reader whenever you like'], [able(), able() ? 'Z-Library is connected' : 'Z-Library can be added in Settings'], [sent.length || q.total(), sent.length ? `${plural(sent.length, 'book')} on the way to your library` : q.total() ? `${plural(q.total(), 'book')} in your library` : 'Drop books on the window to add them'], [true, `Reading times use ${speed} words a minute`]];
       const shown = (sent.length > 2 ? sent : [HITS[3], HITS[7], HITS[0], HITS[11], HITS[6]]).filter(Boolean).slice(0, 5), art = fan(shown, tick());
       art.prepend(h('div', { class: 'halo' }, shown.map((b, i) => h('span', { style: { '--i': i - (shown.length - 1) / 2 } }, jacket(b)))));

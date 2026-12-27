@@ -25,5 +25,5 @@ export const SYMBOLS = {
   star: ['Star', /favou?rite|\bbest\b/i, 'M32 5 40 23.500 60 25.500 45 39 49.500 59 32 48.500 14.500 59 19 39 4 25.500 24 23.500Z'],
   book: ['Book', /./, 'M4 12c10-4 19-3 26 2v42c-7-5-16-6-26-2ZM60 12c-10-4-19-3-26 2v42c7-5 16-6 26-2Z'],
 };
-export const symbolFor = name => Object.keys(SYMBOLS).find(k => SYMBOLS[k][1].test(name));
+export const symbolFor = name => Object.keys(SYMBOLS).find(k => SYMBOLS[k][1].test(name)) || 'book';  // no name matches nothing
 export const symbol = key => drawing('0 0 64 64', [(SYMBOLS[key] || SYMBOLS.book)[2], '']);

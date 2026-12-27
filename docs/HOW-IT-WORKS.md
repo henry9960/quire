@@ -27,8 +27,10 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/kept.py` | What Discover has found, kept on disk in `.quire/cache`, and what is fetched ahead |
 | `quire/classics.py` | The books in the first-time guide. Setting Quire up fetches their covers into `~/.quire/welcome` |
 | `quire/marks.py` | Highlights, notes and bookmarks made in the reader, the search inside a book, and looking words up |
+| `quire/inside.py` | Searching inside the books of the library |
+| `quire/webshelf.py` | The sites you follow, their posts, and pages kept with *Save to Quire* |
 | `quire/ideas/` | Reading aids, looks and other extras |
-| `quire/static/` | The page: `app.js` the library, `explore.js` Discover, `reading.js` the reading list, `lists.js` your lists, `reader.js` the reader, `welcome.js` the first-time guide, `mailing.js` setting up email, `folders.js`, `motion.js` and `symbols.js` the category folders, `rightclick.js` the menus, `closeup.js` the cover you can bend, `vitals.js` the row of figures, `themes.js` sorting into themes, `ui.js` shared pieces |
+| `quire/static/` | The page: `app.js` the library, `explore.js` Discover, `reading.js` the reading list, `lists.js` your lists, `picker.js` choosing books for a list, `reorder.js` dragging lists into order, `webreads.js` and `postfronts.js` Following and its covers, `save.html` what *Save to Quire* opens, `inside.js` passages found in books, `reader.js` the reader, `welcome.js` the first-time guide, `mailing.js` setting up email, `folders.js`, `motion.js` and `symbols.js` the category folders, `moves.js` books moving from place to place, `rightclick.js` the menus, `closeup.js` the cover you can bend, `vitals.js` the row of figures, `themes.js` sorting into themes, `ui.js` shared pieces |
 
 ## Categories and tags
 
@@ -101,7 +103,7 @@ The one-line install (`install.ps1`, `install.sh`) and the link in the README do
 folder called `quire`:
 
 ```
-git archive --format=zip --prefix=quire/ -o quire.zip v0.2.1
+git archive --format=zip --prefix=quire/ -o quire.zip v0.3.0
 ```
 
 Both scripts come from the `main` branch. For trying them, `QUIRE_ZIP` is a zip file to use in place of the download, `QUIRE_DIR` where Quire goes, and with

@@ -1,5 +1,21 @@
 # Changes
 
+## 0.3.0
+
+- Searching the library also searches inside your books. The passages show under the books that match, with the words marked, and open in the reader at that place. Put words in quotation marks to find them in a row.
+- Quire no longer puts reminders called *The way back into…* on your Kindle unless you ask. Turn them on under *Extras* in Settings, or make one from a book's details. You can delete the ones that are there.
+- The reading list has *Want to read*, *Blogs to read* and *Completed* as lists that are always there, beside your own. *Reading now* is one row that you scroll or drag to the side, and starts with the book you are furthest into. Inside *Want to read* are your folders.
+- Drag your lists into the order you like. With the keyboard, hold Alt and press an arrow key.
+- A new list asks which books go on it. *Add books* on a list picks them from your library or Discover, and those from Discover go on the list once they are downloaded.
+- *Following*, in the sidebar, shows new posts from the blogs, newsletters and magazines you follow. Read them, keep them for later, or send them to your Kindle like a book.
+- *Save to Quire* is a button for your browser's bookmarks bar. It keeps the page you are on in *Blogs to read*.
+- Books move: they slide to their new places when you sort, search or filter, and come together when you drag several into a folder. A book you finish gets a green ribbon, or goes over to *Completed* in the reading list. *Shuffle* in Discover turns the covers over. With reduced motion on in Windows or macOS, they stay still.
+- A blue dot marks a book that is new in your library, until you open it or a month has passed.
+- A book you get from *Discover* keeps the cover it had there.
+- *New category* opens again. In 0.2.0 and 0.2.1 nothing happened when you pressed it.
+- In Discover, long titles under *other copies* stay inside their box.
+- Quire keeps the same address on your computer from one start to the next.
+
 ## 0.2.1
 
 - *More by* in the right-click menu opens everything the author wrote in Discover. If you have more of their books, it opens to the side, and you choose between those and Discover.

@@ -1,6 +1,6 @@
 // Discover: looking for a book to read, in Open Library. Z-Library is only asked once somebody wants a book they found here.
 import { closeup, fetchPicture } from './closeup.js';
-import { api, coverOf as bookCover, fail, h, icon, plain, sideways, size } from './ui.js';
+import { api, coverOf as bookCover, fail, h, icon, plain, plural, sideways, size, toast } from './ui.js';
 import { vitals } from './vitals.js';
 
 const LINK = { target: '_blank', rel: 'noopener noreferrer' };
@@ -174,14 +174,23 @@ export function explorer(q) {
     } catch (e) { c.problem = { message: e.message }; }
     c.busy = false; c.pick = c.found?.[0]; tell();
   }
-  // For the first-time guide: the best copy of a book, straight into the library.
+  // The best copy of a book, straight into the library.
   async function collect(b) {
     const c = { book: b, quiet: true }; copies.set(b.key, c); await look(c); copies.delete(b.key);
     if (!c.pick) throw new Error(c.problem?.message || 'No copy was found.');
-    const id = await new Promise(done => q.get(c.pick, false, done));
+    const id = await new Promise(done => q.get(c.pick, false, done, numbered(b)));
     if (!id) throw new Error('The download didn\u2019t work.');
     b.owned = id;
     return id;
+  }
+  // Several books, one after another, once the search is ready. It goes on while somebody does other things. login: asks for the login if that is what is missing.
+  async function gather(books, then = () => {}, login) {
+    const missed = [], waits = () => !(q.finder().ready && !q.finder().needs_login) && !q.finder().failed;
+    for (const b of books) {
+      for (let i = 0; i < 900 && waits(); i++) { if (login && q.finder().ready) { login(); login = null; } await new Promise(r => setTimeout(r, 700)); }
+      try { await then(await collect(b)); } catch { missed.push(b.title); }
+    }
+    if (missed.length) toast(`${plural(missed.length, 'book')} couldn\u2019t be found or downloaded. You can try again in Discover.`, { list: missed, sticky: true });
   }
   function getting(b) {
     const c = copies.get(b.key), f = q.finder(), again = () => want(b), say = (text, ...more) => h('div', { class: 'copies' }, h('p', {}, text), more);
@@ -193,7 +202,7 @@ export function explorer(q) {
     if (c.busy) return say('Looking for a copy\u2026');
     if (c.problem) return say(c.problem.message, c.problem.setup ? h('button', { onclick: () => { c.waiting = true; c.problem = null; q.setUp(); } }, 'Set it up again') : h('button', { class: 'primary', onclick: again }, 'Try again'), /sign in|login/.test(c.problem.message) && h('button', { onclick: q.login }, 'Change login'));
     if (!c.pick) return say('Z-Library has no copy of this book that fits.', h('button', { onclick: () => q.hunt(b) }, 'Search it yourself'));
-    const get = send => { c.getting = true; q.drawn(b); q.get(c.pick, send, id => { c.getting = false; if (id) { b.owned = id; copies.delete(b.key); q.redraw(); } q.drawn(b); }); };
+    const get = send => { c.getting = true; q.drawn(b); q.get(c.pick, send, id => { c.getting = false; if (id) { b.owned = id; copies.delete(b.key); q.redraw(); } q.drawn(b); }, numbered(b)); };
     const others = c.found.filter(x => x !== c.pick);
     return h('div', { class: 'copies' }, h('div', { class: 'copy' }, h('b', {}, kind(c.pick)), h('small', {}, [c.pick.title, c.pick.authors.join(', ')].filter(Boolean).join(', '))),
       h('div', { class: 'two' }, h('button', { disabled: c.getting, onclick: () => get(false) }, c.getting ? 'Getting it\u2026' : 'Get'), h('button', { class: 'primary', disabled: c.getting, onclick: () => get(true) }, 'Get and send')),
@@ -290,5 +299,5 @@ export function explorer(q) {
         : !S.results ? front() : !S.results.length ? none()
           : [grid(S.results), S.busy ? h('div', { class: 'elsewhere', role: 'status' }, h('span', { class: 'more-coming' }, 'Looking for more')) : S.text && h('div', { class: 'elsewhere' }, h('span', {}, 'Not here?'), elsewhere())].filter(Boolean);
   const fold = () => unfolded.clear();  // a description that was opened is short again the next time
-  return { collect, S, fold, search, typing, sift, sifted, only, shuffle, back, view, draw, step, around, told, nothing, waiting, bookAt, goodreads, stars, cover: b => coverOf(b), want: async b => { await q.show(b); if (!b.owned) want(b); }, by: name => { q.close(); Object.assign(S, { by: name, text: name, results: null, busy: true, wrong: '', mix: null, one: false }); return q.visit().then(() => search(name)); } };
+  return { gather, S, fold, search, typing, sift, sifted, only, shuffle, back, view, draw, step, around, told, nothing, waiting, bookAt, goodreads, stars, cover: b => coverOf(b), want: async b => { await q.show(b); if (!b.owned) want(b); }, by: name => { q.close(); Object.assign(S, { by: name, text: name, results: null, busy: true, wrong: '', mix: null, one: false }); return q.visit().then(() => search(name)); } };
 }

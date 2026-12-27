@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS edges(book INTEGER PRIMARY KEY REFERENCES books(id) O
 CREATE TABLE IF NOT EXISTS readers(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, title TEXT NOT NULL, checked TEXT NOT NULL, found TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS aboard(device TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   PRIMARY KEY(device, book));
+CREATE TABLE IF NOT EXISTS fresh(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);
 CREATE INDEX IF NOT EXISTS books_match ON books(match);
@@ -88,10 +89,12 @@ log = logging.getLogger("quire")
 MAX_ROOT = 100
 # Tables that _delete and _restore look after themselves. A restored book is studied again, which fills "studied".
 OWN = {"authors", "tags", "identifiers", "files", "positions", "kindle", "shelved", "listed", "once_called", "clippings", "studied"}
+LATER = "Blogs to read"  # the list that saved web pages go on
 STATUSES = ("want", "reading", "read")  # a book somebody adds is one they want to read
 MARKERS = ("yellow", "green", "blue", "pink")  # for highlights made in Quire
 COLOURS = ("blue", "purple", "pink", "red", "orange", "yellow", "green", "grey")
 MOST_NOTES = 200_000  # characters, about the length of a short book
+NEW_FOR = 31 * 86400  # seconds
 FINISHED = 98  # percent; few people page through the notices at the very end
 SORTS = {
     "added": "b.added {d}, b.id {d}", "title": "b.title_sort COLLATE NOCASE {d}, b.id",
@@ -200,6 +203,10 @@ class Library:
         row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
+    def seen(self, book_id: int) -> None:
+        with self.tx() as db:
+            db.execute("DELETE FROM fresh WHERE book=?", (book_id,))
+
     def set_setting(self, key: str, value) -> None:
         with self.tx() as db:
             db.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -237,6 +244,11 @@ class Library:
             books[r[0]]["place"] = {"percent": r[1], "kindle": False}
         for b in books.values():
             b["aboard"] = []
+            b["new"], b["lists"] = False, []
+        for r in self.db.execute(f"SELECT book FROM fresh WHERE since>? AND book IN ({marks})", (time.time() - NEW_FOR, *ids)):
+            books[r[0]]["new"] = True
+        for r in self.db.execute(f"SELECT book, list FROM listed WHERE book IN ({marks}) ORDER BY list", ids):
+            books[r["book"]]["lists"].append(r["list"])
         for r in self.db.execute(f"SELECT * FROM aboard WHERE book IN ({marks}) ORDER BY name", ids):
             books[r["book"]]["aboard"].append({"device": r["device"], "name": r["name"], "kind": r["kind"]})
         for i, percent in self._ahead_on_kindle(ids).items():
@@ -246,7 +258,6 @@ class Library:
                 books[r["book"]]["identifiers"][r["kind"]] = r["value"]
             for b in books.values():
                 b["categories"] = [r[0] for r in self.db.execute("SELECT category FROM shelved WHERE book=? ORDER BY category", (b["id"],))]
-                b["lists"] = [r[0] for r in self.db.execute("SELECT list FROM listed WHERE book=? ORDER BY list", (b["id"],))]
         for b in books.values():
             b["formats"].sort(key=lambda f: FORMAT_ORDER.index(f["format"]) if f["format"] in FORMAT_ORDER else 99)
         return [books[i] for i in ids]
@@ -300,24 +311,58 @@ class Library:
 
     # -- the reading list: what is being read, wanted and finished, and the person's own lists -------
     def lists(self) -> list[dict]:
-        return [dict(r) for r in self.db.execute("SELECT l.id, l.name, count(x.book) AS count FROM lists l LEFT JOIN listed x ON x.list=l.id GROUP BY l.id ORDER BY l.id")]
+        at = {k: n for n, k in enumerate(self.setting("order_lists", []))}
+        found = [dict(r) for r in self.db.execute("SELECT l.id, l.name, count(x.book) AS count FROM lists l LEFT JOIN listed x ON x.list=l.id GROUP BY l.id ORDER BY l.id")]
+        return sorted(found, key=lambda x: at.get(x["id"], len(at)))
+
+    @staticmethod
+    def _in_order(items: list, wanted: list, key=lambda x: x) -> list:
+        """The person's own order, after whatever came since, such as a book just begun."""
+        at = {k: n for n, k in enumerate(wanted)}
+        return sorted(items, key=lambda x: at.get(key(x), -1))
+
+    def order_lists(self, ids: list[int]) -> None:
+        there = [x["id"] for x in self.lists()]
+        self.set_setting("order_lists", [i for i in dict.fromkeys(ids) if i in there] + [i for i in there if i not in ids])
 
     def reading_list(self, most: int = 12) -> dict:
-        """The first books of each part, the latest first. A book can be in several parts, so each is given once, by itself."""
+        """The first books of each part, the latest first, but for what is being read. A book can be in several parts, so each is given once, by itself."""
         parts, books = [], {}
         for key in ("reading", "want", "read"):
-            found = self.search(f"status:{key}", "touched", limit=most)
+            found = self.search(f"status:{key}", "touched", limit=200 if key == "want" else most)
             books |= {b["id"]: b for b in found["books"]}
-            parts.append({"key": key, "total": found["total"], "ids": [b["id"] for b in found["books"]]})
+            ids = [b["id"] for b in found["books"]]
+            if key == "reading":
+                # The one nearest its end first, and the latest of those that are equally far.
+                every = self.rows(r[0] for r in self.db.execute(f"SELECT b.id FROM books b WHERE b.status='reading' ORDER BY {SORTS['touched'].format(d='DESC')}"))
+                every.sort(key=lambda b: -((b["place"] or {}).get("percent") or 0))
+                books, ids = {b["id"]: b for b in every[:most]}, [b["id"] for b in every[:most]]
+            parts.append({"key": key, "total": found["total"], "ids": ids})
+            if key == "want":
+                everything = [r[0] for r in self.db.execute(f"SELECT b.id FROM books b WHERE b.status='want' ORDER BY {SORTS['touched'].format(d='DESC')}")]
+                parts[-1]["folders"] = held = self._folders(everything)
+                books |= {b["id"]: b for b in self.rows({i for ids in held.values() for i in ids[:6]} - set(books))}  # what looks out of them
         for one in self.lists():
             ids = [r[0] for r in self.db.execute("SELECT book FROM listed WHERE list=? ORDER BY added DESC, book DESC LIMIT ?", (one["id"], most))]
             books |= {b["id"]: b for b in self.rows(i for i in ids if i not in books)}
             parts.append({"id": one["id"], "name": one["name"], "total": one["count"], "ids": ids})
         return {"books": list(books.values()), "parts": parts}
 
-    def _list(self, db, ident) -> None:
-        if db.execute("SELECT 1 FROM lists WHERE id=?", (ident,)).fetchone() is None:
+    def _folders(self, ids: list[int]) -> dict[int, list[int]]:
+        """{outermost category: those of these books that are in it or below it}, in the order of `ids`."""
+        up, inside = dict(self.db.execute("SELECT id, parent FROM categories").fetchall()), {}
+        for c, b in self.db.execute("SELECT category, book FROM filed"):
+            while up.get(c) is not None:
+                c = up[c]
+            inside.setdefault(c, set()).add(b)
+        return {c: held for c, books in inside.items() if (held := [i for i in ids if i in books])}
+
+    def _list(self, db, ident, change: bool = False) -> None:
+        found = db.execute("SELECT name FROM lists WHERE id=?", (ident,)).fetchone()
+        if found is None:
             raise QuireError("That list no longer exists.")
+        if change and found[0] == LATER:
+            raise QuireError(f"“{LATER}” is always there, so it can't be renamed or deleted.")
 
     def save_list(self, ident: int | None, name) -> int:
         name = " ".join(str(name or "").split())[:80]
@@ -328,13 +373,13 @@ class Library:
                 raise QuireError(f"There is already a list called “{name}”.")
             if ident is None:
                 return db.execute("INSERT INTO lists(name) VALUES(?)", (name,)).lastrowid
-            self._list(db, ident)
+            self._list(db, ident, change=True)
             db.execute("UPDATE lists SET name=? WHERE id=?", (name, ident))
             return ident
 
     def delete_list(self, ident: int) -> None:
         with self.tx() as db:
-            self._list(db, ident)
+            self._list(db, ident, change=True)
             db.execute("DELETE FROM lists WHERE id=?", (ident,))
 
     def put_on_list(self, ident: int, ids: list[int], into: bool = True) -> None:
@@ -559,6 +604,8 @@ class Library:
                         self._try_cover(target, m.cover)
                     return {"result": "format", "book": target, "title": title, "format": fmt}
                 book_id = self.create(m, [(tmp, fmt, digest, m.drm)])
+                with self.tx() as db:
+                    db.execute("INSERT OR IGNORE INTO fresh VALUES(?,?)", (book_id, time.time()))
                 note = ". ".join(filter(None, [like and "Added as a separate book. Another with this title and author was already here", m.problem]))
                 return {"result": "added", "book": book_id, "title": m.title, "message": note}
         finally:

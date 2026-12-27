@@ -25,7 +25,7 @@ from urllib.parse import quote, urlsplit
 from flask import Flask, Response, g, jsonify, redirect, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import __version__, classics, clippings, convert, mail, marks, online, setup_search, sidecar, zlibrary_source
+from . import __version__, classics, clippings, convert, inside, mail, marks, online, setup_search, sidecar, zlibrary_source
 from .epub import Epub, parse_html
 from .ideas.stops import set_speed, speed_of
 from .jobs import Job
@@ -88,6 +88,8 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
             # An assistant working through Quire's MCP can look, fetch books and send. It can't change or delete.
             g.agent = bool(agent_token) and hmac.compare_digest(agent.encode(), agent_token.encode())
             return None if g.agent and request.endpoint in agent_may else Response("Forbidden", 403)
+        if request.path == "/save":  # the button in the person's browser, which knows only this
+            return None if hmac.compare_digest(request.args.get("k", "").encode(), service.web.key().encode()) else Response("Set up the button again, from Quire.", 403)
         if request.path == "/" and request.args.get("t"):
             if not hmac.compare_digest(request.args["t"].encode(), token.encode()):
                 return Response("This link has expired. Start Quire again.", 403)
@@ -163,6 +165,16 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         service.ideas.extras(found["books"])
         return jsonify(found)
 
+    @app.get("/api/inside")
+    def look_inside():
+        a = request.args
+        return jsonify(inside.find(service, a.get("q", ""), a.get("among", ""), a.get("book", type=int)))
+
+    @app.get("/api/inside/place")
+    def place_inside():
+        a = request.args
+        return jsonify(inside.place(service, a.get("book", 0, int), a.get("n", 0, int), a.get("q", "")))
+
     @app.get("/api/ids")
     def list_ids():
         return jsonify(ids=lib.ids(request.args.get("q", "")))
@@ -232,6 +244,16 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         found = lib.reading_list()
         service.ideas.extras(found["books"])
         return jsonify(found)
+
+    @app.put("/api/lists/order")
+    def order_lists():
+        lib.order_lists(id_list(body()))
+        return jsonify(ok=True)
+
+    @app.post("/api/books/<int:i>/seen")
+    def seen_book(i):
+        lib.seen(i)
+        return jsonify(ok=True)
 
     @app.post("/api/lists")
     def add_list():
@@ -370,6 +392,62 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     def import_links():
         d = body()
         return started(service.add_links(str(d.get("text") or ""), d.get("category")))
+
+    # -- from the web: sites to follow, pages to read later ----------------------------
+    @app.get("/api/following")
+    def following():
+        return jsonify(service.web.following())
+
+    @app.post("/api/following")
+    def follow():
+        return jsonify(service.web.follow(str(body().get("url") or "")))
+
+    @app.delete("/api/following/<ident>")
+    def unfollow(ident):
+        service.web.unfollow(ident)
+        return jsonify(ok=True)
+
+    @app.post("/api/following/check")
+    def check_sites():
+        service.web.check()
+        return jsonify(service.web.following(look=False))
+
+    @app.post("/api/following/seen")
+    def seen_posts():
+        service.web.seen([str(u) for u in body().get("urls") or []][:5000])
+        return jsonify(ok=True)
+
+    @app.get("/api/later")
+    def later():
+        return jsonify(service.web.later() | {"save": f"{request.host_url}save?k={service.web.key()}"})
+
+    @app.post("/api/later")
+    def read_later():
+        d = body()
+        return started(service.add_links(str(d.get("url") or ""), later=d.get("keep") is not False))
+
+    @app.get("/save")
+    def save():
+        """What the button in the browser opens: a small window that says how it went. Without a page to save, how to set the button up."""
+        if job := request.args.get("job"):
+            j = next((x for x in service.jobs.views({int(job)} if job.isdigit() else set()) if x["kind"] == "links"), None)
+            done = j and j["results"][0] if j and j["results"] else None
+            book = lib.rows([done["book"]]) if done and done.get("book") else []
+            words = service.ideas.extras(book)[0]["x"].get("edges", {}).get("words", 0) if book else 0
+            return jsonify(state=j["state"] if j else "gone", title=done["title"] if done else "", ok=bool(done and done["ok"]), message=(done or {}).get("message") or (j or {}).get("error", ""),
+                           minutes=round(words / speed_of(lib)) if words else 0)
+        once, url, job = secrets.token_urlsafe(12), request.args.get("u"), None
+        problem = ""
+        if url is not None:
+            try:
+                job = service.add_links(url, later=True).view()["id"]
+            except QuireError as e:
+                problem = str(e)
+        page = (STATIC / "save.html").read_text(encoding="utf-8").replace("{{once}}", once).replace("{{facts}}", json.dumps(
+            {"key": service.web.key(), "at": request.host_url, "job": job, "problem": problem, "asked": url is not None}).replace("<", "\\u003c"))
+        r = Response(page, mimetype="text/html")
+        r.headers["Content-Security-Policy"] = f"default-src 'none'; script-src 'nonce-{once}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        return r
 
     @app.post("/api/pick-folder")
     def pick():
@@ -619,6 +697,11 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         classics.fetch(8 if request.args.get("wait") else 0)
         return jsonify(books=classics.books())
 
+    @app.get("/covers/post-<key>.jpg")
+    def post_cover(key):
+        path = service.web.art(key)
+        return send_file(path, mimetype="image/jpeg", max_age=86400) if path else Response("Not found", 404)
+
     @app.get("/covers/welcome/<int:i>.jpg")
     def welcome_cover(i):
         path = classics.cover(i)
@@ -668,7 +751,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.post("/api/get")
     def get_book():
         d = body()
-        return started(service.acquire(str(d.get("key") or ""), agent=g.get("agent", False)))
+        return started(service.acquire(str(d.get("key") or ""), agent=g.get("agent", False), cover=int(d["cover"]) if str(d.get("cover") or "").isdecimal() else None))
 
     @app.put("/api/settings/copy")
     def set_copy():

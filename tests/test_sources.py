@@ -9,7 +9,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import pytest
-from helpers import epub
+from helpers import epub, png
+from PIL import Image
 from quire import mcp, online, sources
 from quire.library import Library
 from quire.meta import Meta
@@ -305,3 +306,25 @@ def test_a_catalogue_whose_address_changes(shaky, monkeypatch):
     with pytest.raises(QuireError, match="private address"):
         w.read(f"{shaky.address.replace('127.0.0.1', 'localhost')}/fine")
     assert len(shaky.seen) == before
+
+
+@pytest.mark.parametrize("size, taken", [((330, 500), True), ((120, 180), False)])
+def test_a_book_keeps_the_cover_it_had_in_discover(service, monkeypatch, size, taken):
+    monkeypatch.setattr(online, "search", lambda *a: [])
+    asked = []
+    monkeypatch.setattr(online, "fetch_cover", lambda url: asked.append(url) or png("red", size, "JPEG"))
+    key = service.finder.search("test")["results"][0]["key"]
+    done = wait(service, service.acquire(key, cover=77))
+    book = done["results"][0]["book"]
+    with Image.open(service.lib.cover_path(book)) as im:
+        red = im.convert("RGB").getpixel((5, 5))[0] > 200
+    assert asked == ["https://covers.openlibrary.org/b/id/77-L.jpg"] and red is taken  # a tiny one isn't better than the file's own
+
+
+def test_a_book_arrives_also_when_its_cover_doesnt(service, monkeypatch):
+    def broken(url):
+        raise QuireError("no")
+    monkeypatch.setattr(online, "search", lambda *a: [])
+    monkeypatch.setattr(online, "fetch_cover", broken)
+    key = service.finder.search("test")["results"][0]["key"]
+    assert wait(service, service.acquire(key, cover=77))["results"][0]["ok"]
