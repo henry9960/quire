@@ -73,6 +73,34 @@ def test_a_site_without_a_feed(service, web):
         service.web.follow("https://none.example")
 
 
+def test_a_profile_on_substack_leads_to_its_newsletter(service, web):
+    who = "https://substack.com/api/v1/user/{}/public_profile"
+    web.pages |= {who.format("ada"): '{"name": "Ada", "primaryPublication": {"subdomain": "slow-notes"}}', who.format("reader"): '{"name": "R", "primaryPublication": null}', who.format("odd"): '{"primaryPublication": {"subdomain": "evil.example/x?"}}',
+                  "https://slow-notes.substack.com/feed": FEED, "https://slow-notes.substack.com/": "<html></html>", "https://substack.com/": CARDS}
+    assert service.web.follow("https://substack.com/@ada")["name"] == "Slow Notes"
+    assert service.web._sites()[0]["feed"] == "https://slow-notes.substack.com/feed"
+    for path in ("@reader", "@odd"):
+        with pytest.raises(QuireError, match="couldn't find a newsletter"):
+            service.web.follow(f"https://substack.com/{path}")
+    with pytest.raises(QuireError, match="Substack's own"):
+        service.web.follow("https://substack.com/")
+    assert len(service.web._sites()) == 1
+
+
+def test_a_site_can_be_called_something_else(service, web):
+    ident = service.web.follow("https://slow.example")["id"]
+    assert service.web.rename(ident, "  Ada's \n notes ")["name"] == "Ada's notes"
+    service.web.check()
+    site = service.web.following()["sites"][0]
+    assert (site["name"], site["own"]) == ("Ada's notes", "Slow Notes")  # looking for new posts leaves it alone
+    with pytest.raises(QuireError, match="already follow Ada's notes"):
+        service.web.follow("https://slow.example")
+    assert len(service.web.rename(ident, "x" * 200)["name"]) == 80
+    assert service.web.rename(ident, " ")["name"] == "Slow Notes"
+    with pytest.raises(QuireError, match="don't follow"):
+        service.web.rename("gone", "Name")
+
+
 def test_every_site_gets_colours_of_its_own(service, web):
     for n in range(3):
         web.pages[f"https://s{n}.example/feed"] = FEED

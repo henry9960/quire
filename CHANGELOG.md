@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.2
+
+- A site you follow can have a name of your own. Quire asks when you follow it, and *Rename* is beside its address, or in the menu when you right-click its name.
+- *Follow* takes the address of a writer's profile on Substack and finds their newsletter. It used to follow Substack's front page.
+
 ## 0.3.1
 
 - The reader can scroll. Press *Scroll* at the top, or S, and the whole book is one long page, with each chapter running on into the next. Your place, highlights, bookmarks, search and contents work as they do with pages, which stay the way books open until you change it.

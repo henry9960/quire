@@ -402,6 +402,10 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     def follow():
         return jsonify(service.web.follow(str(body().get("url") or "")))
 
+    @app.put("/api/following/<ident>")
+    def rename_site(ident):
+        return jsonify(service.web.rename(ident, str(body().get("name") or "")))
+
     @app.delete("/api/following/<ident>")
     def unfollow(ident):
         service.web.unfollow(ident)

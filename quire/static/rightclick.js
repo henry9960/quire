@@ -147,7 +147,8 @@ export function rightClicks(q) {
   document.addEventListener('contextmenu', async e => {
     const on = s => e.target.closest?.(s);
     if (on('input, textarea, select, dialog, #reader, .rightclick, a[href]') || String(getSelection())) return;
-    const post = on('[data-post]');
+    const post = on('[data-post]'), site = on('[data-site]');
+    if (site) { e.preventDefault(); return open(e, site, close => q.web.siteMenu(site, row(close), line)); }
     if (post) { e.preventDefault(); return open(e, post, close => q.web.postMenu(post, row(close), line)); }
     const f = on('[data-category]'), row_ = on('#content [data-id], #content [data-book]'), found = q.explore.bookAt(e.target), front = on('#detail .front');
     if (f) { const c = S.facets?.categories.find(x => x.id === +f.dataset.category); if (c) { e.preventDefault(); folder(e, c, f); } return; }

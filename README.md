@@ -129,7 +129,7 @@ stays on your computer.
 ![Following, with new posts from four made-up blogs](docs/following.webp)
 
 **Following**, in the sidebar, brings you the new posts of the blogs, newsletters and magazines you choose. Press *Follow* and paste the address of any page of
-the site. If the site has no feed, Quire reads the posts from the page that lists them. *New* shows what you haven't opened from the past month, and *All* everything from the past year. Older posts are on the site's own page. Click a post to read it, press *Read later* to keep it
+the site, or of a writer's profile on Substack. Then keep the site's name or give it one of your own, which you can change later with *Rename*. If the site has no feed, Quire reads the posts from the page that lists them. *New* shows what you haven't opened from the past month, and *All* everything from the past year. Older posts are on the site's own page. Click a post to read it, press *Read later* to keep it
 in *Blogs to read*, or send it to your Kindle. Quire looks for new posts while it is open.
 
 **Save to Quire** is a button for your browser. Open *Blogs to read* in the reading list, press *Save from your browser*, and drag the button onto your

@@ -61,8 +61,17 @@ export function webReads(q) {
   }
   function followDialog() {
     const input = h('input', { type: 'text', placeholder: 'https://', 'aria-label': 'Address of the site', spellcheck: 'false', autocomplete: 'off' });
-    dialog('Follow a site', [h('label', { class: 'field' }, h('span', {}, 'Address of a blog, newsletter or magazine'), input, h('small', { class: 'hint' }, 'Any page of it will do. New posts then arrive here by themselves. Sites that charge only give what\u2019s public.'))],
-      { save: 'Follow', onsave: async () => { const { name } = await api('/api/following', { method: 'POST', json: { url: input.value } }); at.site = null; toast(`You follow ${name}`); q.again(); } });
+    dialog('Follow a site', [h('label', { class: 'field' }, h('span', {}, 'Address of a blog, newsletter or magazine'), input, h('small', { class: 'hint' }, 'Any page of it will do, and so will a writer\u2019s profile on Substack. New posts then arrive here by themselves. Sites that charge only give what\u2019s public.'))],
+      { save: 'Follow', onsave: async () => { const { id } = await api('/api/following', { method: 'POST', json: { url: input.value } }); at.site = null; const d = await news(), s = d.sites.find(x => x.id === id); q.again(); if (s) setTimeout(() => nameDialog(d, s, true)); } });
+  }
+  // What a site is called here. The cover beside it shows the name as it is typed. fresh: it was followed a moment ago.
+  function nameDialog(d, s, fresh) {
+    const name = h('input', { value: s.name, maxlength: 80, spellcheck: 'false', autocomplete: 'off' }), p = d.posts.find(x => x.site === s.id), cover = p && h('div', { class: 'front-of', 'aria-hidden': 'true' });
+    const show = () => cover?.replaceChildren(postFront(p, { ...s, name: name.value.trim() || s.own }));
+    name.addEventListener('input', show); show();
+    dialog(fresh ? `You follow ${s.name}` : 'Rename site', h('div', { class: 'naming' }, cover, h('label', { class: 'field' }, h('span', {}, 'Name in Quire'), name, h('small', { class: 'hint' }, `Call it what you like. Leave it empty for its own name, ${s.own}.`))),
+      { save: 'Save name', cancel: fresh ? 'Keep this name' : 'Cancel', onsave: async () => { if (name.value.trim() !== s.name) { await api(`/api/following/${s.id}`, { method: 'PUT', json: { name: name.value } }); q.again(); } } });
+    name.select();
   }
   const unfollow = s => dialog(`Stop following \u201c${s.name}\u201d?`, h('p', {}, 'Posts you opened or saved stay in your library.'), { save: 'Stop following', onsave: async () => { await api(`/api/following/${s.id}`, { method: 'DELETE' }); at.site = null; q.again(); } });
   const named = (d, id) => d.sites.find(s => s.id === id)?.name || '';
@@ -94,8 +103,8 @@ export function webReads(q) {
     const grid = posts => h('div', { class: 'post-grid' }, posts.map(p => post(d, p)));
     const age = p => { if (!p.date) return 'Without a date'; const n = days(p); return n < 2 ? 'Today and yesterday' : n < 7 ? 'This week' : n <= MONTH ? 'The last month' : new Date(p.date).getFullYear() === new Date().getFullYear() ? 'Earlier this year' : 'Last year'; };
     const parts = at.site ? grid(shown) : [...new Set(shown.map(age))].map(k => h('section', { class: 'post-part' }, h('h2', {}, k), grid(shown.filter(p => age(p) === k))));
-    return [h('div', { class: 'sites' }, sideways(h('div', { class: 'strip' }, pick(null, 'All'), fresh.length > 0 && pick('new', 'New', h('i', {}, String(fresh.length))), d.sites.map(s => pick(s.id, dot(s), s.name)))),
-        one && h('div', { class: 'about-site' }, one.problem ? h('span', { title: one.problem }, one.problem) : h('button', { class: 'link', title: 'Open in your browser', onclick: () => openOutside(one.url) }, one.url.replace(/^https?:\/\//, '').replace(/\/$/, '')), h('button', { class: 'plain', onclick: () => unfollow(one) }, 'Stop following'))),
+    return [h('div', { class: 'sites' }, sideways(h('div', { class: 'strip' }, pick(null, 'All'), fresh.length > 0 && pick('new', 'New', h('i', {}, String(fresh.length))), d.sites.map(s => { const b = pick(s.id, dot(s), s.name); b.dataset.site = s.id; return b; }))),
+        one && h('div', { class: 'about-site' }, one.problem ? h('span', { title: one.problem }, one.problem) : h('button', { class: 'link', title: 'Open in your browser', onclick: () => openOutside(one.url) }, one.url.replace(/^https?:\/\//, '').replace(/\/$/, '')), h('button', { class: 'plain', onclick: () => nameDialog(d, one) }, icon('pencil'), 'Rename'), h('button', { class: 'plain', onclick: () => unfollow(one) }, 'Stop following'))),
       shown.length ? parts : h('p', { class: 'hint' }, at.site === 'new' ? 'You\u2019ve seen everything. New posts arrive here by themselves.' : at.site ? 'This site has no posts yet.' : 'Nothing was posted in the past year. Open a site to see its older posts.')];
   }
   // Pictures arrive in the background, and each is put in its place without drawing the rest again.
@@ -126,6 +135,11 @@ export function webReads(q) {
       item('open', 'Open in your browser', () => openOutside(p.url)), item('feed', `Only ${s.name}`, () => { at.site = s.id; q.redraw(); }), item('trash', 'Stop following', () => unfollow(s), 'danger')].filter(Boolean) : [];
   }
 
+  function siteMenu(el, item, line) {
+    const s = at.news?.sites.find(x => x.id === el.dataset.site);
+    return s ? [item('pencil', 'Rename', () => nameDialog(at.news, s)), item('open', 'Open in your browser', () => openOutside(s.url)), line(), item('trash', 'Stop following', () => unfollow(s), 'danger')] : [];
+  }
+
   // -- read later --------------------------------------------------------------------------
   // How saving from a browser works, shown rather than told: a small browser in which the button is pressed.
   function howTo(save) {
@@ -145,5 +159,5 @@ export function webReads(q) {
   const setUp = async () => { try { howTo((await later()).save); } catch (e) { fail(e); } };
   const nav = () => [['Following', 'following', 'feed']];
   const view = name => name === 'following' ? { title: 'Following', draw: drawFollowing } : null;
-  return { nav, view, draw, later, apart, setUp, postMenu, forget: () => { at.news = null; } };
+  return { nav, view, draw, later, apart, setUp, postMenu, siteMenu, forget: () => { at.news = null; } };
 }

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import secrets
 import threading
@@ -24,6 +25,7 @@ from .util import QuireError, local
 FEED_BYTES, SITES, POSTS, LOOKS, PICTURES = 6_000_000, 100, 40, 8, 60
 STALE = 3600  # seconds after which a site is looked at again
 NO_POSTS = "Quire couldn't find a feed or a list of posts on that site, so it can't follow it. You can still paste links to its pages."
+NO_LETTER = "Quire couldn't find a newsletter that belongs to that Substack profile. Open the newsletter itself and paste its address."
 _ICON = re.compile(r"favicon|(?:^|[/_-])(?:apple-touch-)?icon[^/]*$", re.I)
 _FEED = re.compile(r"application/(?:rss|atom)\+xml", re.I)
 
@@ -108,13 +110,36 @@ def _first_feed(links: list[str]) -> tuple[str, str, list[dict]] | None:
     return None
 
 
+def _on_substack(url: str) -> str:
+    """The address of the newsletter when this is its writer's profile on Substack, and otherwise the address as it is.
+
+    substack.com itself lists what strangers wrote today, which looks like the posts of a site."""
+    p = urllib.parse.urlsplit(url)
+    if (p.hostname or "").removeprefix("www.") != "substack.com":
+        return url
+    if not (who := re.match(r"/@([\w.-]+)", p.path)):
+        raise QuireError("That page is Substack's own. Paste the address of a newsletter on it, or of its writer's profile.")
+    data = articles.Page(url).get(f"https://substack.com/api/v1/user/{who[1]}/public_profile", FEED_BYTES, 15)[0]
+    try:
+        name = json.loads(data)["primaryPublication"]["subdomain"]
+    except (ValueError, KeyError, TypeError):
+        name = ""
+    if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
+        raise QuireError(NO_LETTER)
+    return f"https://{name}.substack.com/"
+
+
 def feed_of(url: str) -> tuple[str, str, list[dict]]:
     """(the address to look at from now on, the site's name, its posts), from the address of the feed or of any page of the site.
 
     The address is that of the feed, or of the page that lists the posts when there is no feed."""
+    if re.match(r"/@", urllib.parse.urlsplit(url).path):
+        url = _on_substack(url)
     data, _, charset, at = articles.Page(url).get(url, FEED_BYTES, 15)
     if found := parse(data, at):
         return at, *found
+    if (there := _on_substack(at)) != at:  # some links to a post or a person only lead to the profile
+        return feed_of(there)
     page = postlist.page_of(data, charset) if data.strip() else None
     guesses = [urllib.parse.urljoin(at, u) for u in [*_feeds_in(page), "/feed", "/rss.xml", "/atom.xml", "/index.xml", "/feed.xml"]]
     if found := _first_feed(list(dict.fromkeys(guesses))[:7]):
@@ -202,7 +227,7 @@ class WebShelf:
             if n < PICTURES and not file.exists() and p["key"] not in self._failed:
                 due += 1
                 self.service.errands.add(f"post {p['key']}", lambda p=p: self._fetch(p), 6)
-        return {"sites": [{"id": s["id"], "name": s["name"], "url": s["url"], "problem": s.get("problem", ""), "look": s.get("look", 0), "new": sum(p["new"] for p in s["posts"])} for s in sites],
+        return {"sites": [{"id": s["id"], "name": s["name"], "own": s.get("own", s["name"]), "url": s["url"], "problem": s.get("problem", ""), "look": s.get("look", 0), "new": sum(p["new"] for p in s["posts"])} for s in sites],
                 "posts": posts, "checking": bool(old), "pictures": due}
 
     def _file(self, key: str):
@@ -253,13 +278,24 @@ class WebShelf:
         feed, name, posts = feed_of(links[0])
         with self._lock:
             sites = self._sites()
-            if any(articles.same_page(s["feed"]) == articles.same_page(feed) for s in sites):
-                raise QuireError(f"You already follow {name}.")
+            if had := next((s for s in sites if articles.same_page(s["feed"]) == articles.same_page(feed)), None):
+                raise QuireError(f"You already follow {had['name']}.")
             # Everything a site ever wrote isn't news. The latest few are.
             used = [s.get("look", 0) for s in sites]
             one = {"id": secrets.token_hex(4), "look": min(range(LOOKS), key=lambda n: (used.count(n), n)), "name": name, "url": links[0], "feed": feed, "checked": time.time(), "posts": [{**p, "new": i < 3} for i, p in enumerate(posts)]}
             self.lib.set_setting("sites", [*sites, one])
         return {"id": one["id"], "name": name}
+
+    def rename(self, ident: str, name: str) -> dict:
+        """Call a site something else in Quire. Without a name it gets its own back."""
+        with self._lock:
+            sites = self._sites()
+            if (one := next((s for s in sites if s["id"] == ident), None)) is None:
+                raise QuireError("You don't follow that site any more.")
+            one.setdefault("own", one["name"])
+            one["name"] = " ".join(name.split())[:80] or one["own"]
+            self.lib.set_setting("sites", sites)
+        return {"id": ident, "name": one["name"]}
 
     def unfollow(self, ident: str) -> None:
         with self._lock:

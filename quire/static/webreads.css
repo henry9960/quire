@@ -3,6 +3,8 @@
 .sites { display: flex; align-items: center; gap: 18px; margin: 2px 0 26px; } .sites > :first-child { flex: 1; min-width: 0; } .sites .strip { display: flex; gap: 6px; } .sites .strip button { flex: none; padding: 6px 13px; border-radius: 10px; background: none; color: var(--text-2); } .sites .strip button:hover { background: var(--lit); } .sites .strip button[aria-pressed=true] { background: var(--btn); color: var(--text); }
 .sites i { font-style: normal; font-size: 12px; color: var(--blue-fg); font-variant-numeric: tabular-nums; } .site-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: oklch(.72 .11 var(--h)); }
 .about-site { flex: none; display: flex; align-items: center; gap: 6px; max-width: 60%; font-size: 13px; color: var(--muted); } .about-site > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); } .about-site > .link:hover { color: var(--text); } .about-site .plain { flex: none; }
+/* giving a site a name */
+.naming { display: flex; align-items: center; gap: 24px; } .naming .front-of { flex: none; width: 150px; } .naming .field { flex: 1; min-width: 0; } @media (max-width: 480px) { .naming .front-of { width: 104px; } }
 .post-part + .post-part { margin-top: 46px; } .post-part h2 { margin-bottom: 16px; font-size: 19px; font-weight: 650; }
 /* as large and as far apart as the books in All books */
 .post-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cover, 136px), 1fr)); gap: 34px 26px; }
