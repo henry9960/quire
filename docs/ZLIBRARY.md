@@ -77,8 +77,8 @@ your user folder and its password in Windows Credential Manager or the Mac's Key
 or the `.env` beside that JSON file: copy `.env.example` to `.env` and fill it in. Git ignores only `.env`, so keep logins out of the JSON file. Credentials are passed
 in the child environment, not command-line arguments. Upstream error bodies and stderr are not
 displayed because they can contain credentials. Restart Quire after changing its sources file.
-Do not map an old website's URL to `ZLIBRARY_EAPI_DOMAIN` automatically: by default the MCP
-package probes its supported API hosts. An explicit host override is supported in `env`.
+Do not map an old website's URL to `ZLIBRARY_EAPI_DOMAIN` automatically: by default Quire
+tries the addresses in `session.py` (`ADDRESSES`), the usual one first and then the others all at once. An explicit host override is supported in `env`.
 
 Only Z-Library is loaded. Entries for other sources, old saved catalogues and
 `QUIRE_CATALOGUES` are ignored. There is no catalogue picker or catalogue-add/remove API.

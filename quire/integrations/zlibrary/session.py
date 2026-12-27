@@ -13,6 +13,8 @@ import threading
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent / "node_modules" / "zlibrary-mcp"
+# Z-Library's addresses that answer programs, the usual one first. Checked on 27 December 2026. Its others (z-lib.sk, 1lib.sk and so on) only let browsers in.
+ADDRESSES = ("z-library.ec", "z-lib.gd", "z-lib.gl", "z-lib.by", "zlib.bz", "z-library.qa", "z-library.website")
 CODES = (("blocked", r"diamwall|cloudflare|anti.bot|browser check"),
          ("unreachable", r"^Connect(?:Error|Timeout)|getaddrinfo|nodename nor servname|name resolution|connection attempts failed|certificate_verify"),
          ("html", r"expected json|non-json|jsondecodeerror|unexpected token.*<|html instead"),
@@ -34,6 +36,51 @@ def kind_of(error: BaseException) -> str:
     return f"{type(error).__name__} {number}" if isinstance(number, int) else type(error).__name__
 
 
+async def address(answers) -> str:
+    """The first address that answers. When the usual one doesn't, the others are asked all at once, so that a network that blocks them costs one wait."""
+    if pinned := os.environ.get("ZLIBRARY_EAPI_DOMAIN", "").strip():
+        return pinned
+    first, *others = ADDRESSES
+    if await answers(first):
+        return first
+    asked = [asyncio.create_task(answers(a)) for a in others]
+    try:
+        for a, task in zip(others, asked, strict=True):
+            if await task:
+                return a
+    finally:
+        for task in asked:
+            task.cancel()
+    return first  # signing in there says what is wrong
+
+
+async def better(answers, advertised, current: str) -> str:
+    """The address to go on with after signing in: the first of those Z-Library advertises to answer, or the one that already works."""
+    names = [d if isinstance(d, str) else str(d.get("domain") or "") for d in advertised or []]
+    names = [n for n in names if re.fullmatch(r"[a-z0-9.-]+", n)]
+    if not names or current in names:
+        return current
+
+    async def yes(name):
+        if not await answers(name):
+            raise LookupError
+        return name
+    asked = [asyncio.create_task(yes(n)) for n in names]
+    try:
+        for one in asyncio.as_completed(asked, timeout=3):
+            try:
+                return await one
+            except LookupError:
+                pass
+    except asyncio.TimeoutError:  # a name of its own until Python 3.11
+        pass
+    finally:
+        for task in asked:
+            task.cancel()
+        await asyncio.gather(*asked, return_exceptions=True)
+    return current
+
+
 def main() -> None:
     out, sys.stdout = sys.stdout, sys.stderr  # whatever the search program prints stays out of the answers
 
@@ -45,6 +92,9 @@ def main() -> None:
         return say({"ready": False, "code": "version"})
     sys.path[:0] = [str(SERVER), str(SERVER / "lib")]
     import python_bridge as bridge
+    from zlibrary.eapi import probe_eapi_domain
+    bridge.resolve_eapi_domain = lambda: address(probe_eapi_domain)
+    bridge.select_advertised_domain = lambda advertised, current, **_: better(probe_eapi_domain, advertised, current)
     # Quire names the books itself. The website's names can be so long that Windows can't save the file.
     bridge.create_unified_filename = lambda book, **_: f"named.{re.sub('[^a-z0-9]', '', str(book.get('extension')).lower()) or 'bin'}"
     say({"ready": True})

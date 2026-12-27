@@ -1,4 +1,5 @@
 """MCP integration without live credentials or internet access."""
+import asyncio
 import io
 import json
 import os
@@ -278,3 +279,37 @@ def test_what_went_wrong_is_told_apart(said, code):
     assert session.code_of(error) == code and session.kind_of(error) == name
     error.errno = 2
     assert session.kind_of(error) == f'{name} 2'
+
+
+def test_another_address_is_used_when_the_usual_one_is_blocked(monkeypatch):
+    from quire.integrations.zlibrary import session
+    monkeypatch.delenv('ZLIBRARY_EAPI_DOMAIN', raising=False)
+    first, second, third, *_ = session.ADDRESSES
+
+    def found(working, wait=0):
+        asked = []
+
+        async def answers(a):
+            asked.append(a)
+            await asyncio.sleep(wait)
+            return a in working
+        return asyncio.run(session.address(answers)), asked
+    assert found(session.ADDRESSES) == (first, [first])  # nobody else is asked
+    assert found({third})[0] == third and found({second, third})[0] == second
+    began = time.monotonic()
+    assert found((), .2)[0] == first and time.monotonic() - began < 1  # all blocked: two waits, not seven
+    monkeypatch.setenv('ZLIBRARY_EAPI_DOMAIN', ' my.example ')
+    assert found(session.ADDRESSES) == ('my.example', [])
+
+
+def test_the_advertised_address_that_answers_first_is_used():
+    from quire.integrations.zlibrary import session
+
+    def chosen(speeds, current='works.example'):
+        async def answers(a):
+            await asyncio.sleep(speeds[a])
+            return speeds[a] > 0
+        return asyncio.run(session.better(answers, [{'domain': a} for a in speeds], current))
+    assert chosen({'slow.example': 30, 'closed.example': 0, 'quick.example': .05}) == 'quick.example'
+    assert chosen({'closed.example': 0}) == chosen({}) == 'works.example'
+    assert chosen({'quick.example': .05, 'works.example': 30}) == 'works.example'

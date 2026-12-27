@@ -37,7 +37,7 @@ MESSAGES = {
     "unavailable": "is temporarily unavailable (HTTP 503). Try again later.",
     "auth": "could not sign in. Check your email and password.",
     "timeout": "did not answer in time. Try again later.",
-    "unreachable": "can't be reached from this computer. Your network may be blocking it. Quire uses z-library.ec, so see whether that address opens in your browser. If not, try another network.",
+    "unreachable": "can't be reached from this computer. Your network may be blocking it. Quire tried all seven of its addresses, z-library.ec first. See whether that one opens in your browser. If not, try another network.",
     "link": "gave no download for this copy. It may be gone, or you may have used up today's downloads. Try another copy.",
     "protocol": "returned an unexpected MCP response.",
     "upstream": "could not complete the request. Its server did not provide a usable response.",

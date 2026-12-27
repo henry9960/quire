@@ -129,7 +129,7 @@ def website(tmp_path, monkeypatch):
 
 
 def test_a_refused_login_is_called_that(website, monkeypatch):
-    monkeypatch.setenv("ZLIBRARY_PASSWORD", "wrong")
+    monkeypatch.setenv("ZLIB_PASSWORD", "wrong")  # comes before the one in the file
     problem, = Finder().search("Emma")["problems"]
     zlibrary_source.shut_session()
     assert "Check your email and password" in problem["message"]
