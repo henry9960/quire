@@ -1,6 +1,8 @@
 // Keep upstream errors out of the UI: they can contain credentials or response bodies.
 export function failure(text) {
   if (/diamwall|cloudflare|anti.bot|browser check/i.test(text)) return 'blocked';
+  if (/no download link|empty file|(?:404|410) (?:not found|gone)/i.test(text)) return 'link';
+  if (/ConnectError|ConnectTimeout|getaddrinfo|nodename nor servname|name resolution|connection attempts failed|certificate_verify/i.test(text)) return 'unreachable';
   if (/expected json|non-json|jsondecodeerror|unexpected token.*<|html instead/i.test(text)) return 'html';
   if (/HTTP\D{0,15}429|status(?: code)?\D{0,15}429|429 Too Many|rate.limit/i.test(text)) return 'rate';
   if (/HTTP\D{0,15}503|status(?: code)?\D{0,15}503|503 Service/i.test(text)) return 'unavailable';

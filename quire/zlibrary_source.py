@@ -37,6 +37,8 @@ MESSAGES = {
     "unavailable": "is temporarily unavailable (HTTP 503). Try again later.",
     "auth": "could not sign in. Check your email and password.",
     "timeout": "did not answer in time. Try again later.",
+    "unreachable": "can't be reached from this computer. Your network may be blocking it. See whether Z-Library opens in your browser, or try another network.",
+    "link": "gave no download for this copy. It may be gone, or you may have used up today's downloads. Try another copy.",
     "protocol": "returned an unexpected MCP response.",
     "upstream": "could not complete the request. Its server did not provide a usable response.",
 }
@@ -284,6 +286,7 @@ class ZLibraryMCP(BookSource):
                 raise ValueError
             if response.get("ok") is not True:
                 code = response.get("code")
+                logging.getLogger("quire").info("Z-Library %s: %s, %s", operation, code, response.get("kind", "no more is known"))
                 raise (NeedsSetup if code in ("setup", "node") else QuireError)(f"{self.name} {MESSAGES.get(code, MESSAGES['upstream'])}")
             data = response["data"]
             if not isinstance(data, dict):

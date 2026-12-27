@@ -37,7 +37,7 @@ try {
   })]);
   answer = { ok: true, version, data };
 } catch (error) {
-  answer = { ok: false, code: ['version', 'protocol', 'timeout', 'blocked', 'html', 'rate', 'unavailable', 'setup', 'auth', 'upstream'].includes(error.code)
+  answer = { ok: false, code: ['version', 'protocol', 'timeout', 'blocked', 'html', 'rate', 'unavailable', 'setup', 'auth', 'link', 'unreachable', 'upstream'].includes(error.code)
     ? error.code : failure(String(error)) };
   if (['setup', 'upstream'].includes(answer.code) && parseInt(process.versions.node) < 22) answer.code = 'node';
 } finally {

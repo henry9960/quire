@@ -8,6 +8,8 @@
 - If nothing appears after a few seconds, the setup guide shows what to try, such as another port or cable.
 - Quitting while Quire looked things up in the background could end in a crash message. It no longer does.
 - The search box no longer shows at the top right for a moment when the page loads.
+- On Windows, a book with a very long title could fail to download. Quire now saves it under a short name first.
+- When Z-Library can't be reached, or has no download for a copy, Quire says so. Before, both gave the same unclear message.
 
 ## 0.2.0
 

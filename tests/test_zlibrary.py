@@ -81,7 +81,7 @@ def test_mcp_cannot_copy_arbitrary_local_file(monkeypatch, tmp_path):
     assert not (tmp_path / 'result').exists()
 
 
-@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check'), ('setup','sets itself up'), ('node','newer Node.js'), ('auth','email and password')])
+@pytest.mark.parametrize('code, message', [('html','HTML instead'), ('rate','429'), ('unavailable','503'), ('version','1.4.0'), ('blocked','browser check'), ('setup','sets itself up'), ('node','newer Node.js'), ('auth','email and password'), ('unreachable','blocking it'), ('link','another copy')])
 def test_bridge_error_codes_do_not_expose_upstream_body(monkeypatch, code, message):
     monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: 'node')
     def run(cmd, given, timeout, env):
@@ -264,3 +264,16 @@ for line in sys.stdin:
     finally:
         zlibrary_source.shut_session()
     assert zlibrary_source._session is None
+
+
+@pytest.mark.parametrize('said, code', [('ConnectError: [Errno 8] nodename nor servname provided, or not known', 'unreachable'), ('ConnectError: All connection attempts failed', 'unreachable'),
+    ('ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed', 'unreachable'), ('ConnectTimeout: ', 'unreachable'), ('ReadTimeout: timed out', 'timeout'),
+    ('RuntimeError: EAPI returned no download link for book 14031. Response: {}', 'link'), ("HTTPStatusError: Client error '404 Not Found' for url", 'link'),
+    ('RuntimeError: EAPI login failed: {}', 'auth'), ('RuntimeError: DiamWall block page', 'blocked'), ('OSError: No such file', 'upstream')])
+def test_what_went_wrong_is_told_apart(said, code):
+    from quire.integrations.zlibrary import session
+    name, _, words = said.partition(': ')
+    error = type(name, (Exception,), {})(words)
+    assert session.code_of(error) == code and session.kind_of(error) == name
+    error.errno = 2
+    assert session.kind_of(error) == f'{name} 2'
