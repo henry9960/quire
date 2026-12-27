@@ -52,7 +52,8 @@ def test_upload_and_read(web, tmp_path):
     assert "script-src" not in page.headers["Content-Security-Policy"] and "sandbox" in page.headers["Content-Security-Policy"]
     assert b"Chapter 0" in page.data
     seen = {"If-None-Match": page.headers["ETag"]}
-    assert web.get(info["spine"][0], headers=seen).status_code == 304
+    kept = web.get(info["spine"][0], headers=seen)
+    assert kept.status_code == 304 and kept.headers["Content-Security-Policy"] == page.headers["Content-Security-Policy"]
     file = next((tmp_path / "lib").rglob("*.epub"))
     os.utime(file, (1, 1))  # another file for the same book
     assert web.get(info["spine"][0], headers=seen).status_code == 200

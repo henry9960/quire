@@ -192,6 +192,50 @@ def checks():
         js("window.copied = 0; navigator.clipboard.writeText('by script').then(() => { copied = 'yes'; }, e => { copied = String(e); }); 1")
         assert until(lambda: js("copied")) == "yes", js("copied")
 
+    def reading():
+        """A book on one long page: the wheel moves it, its place is kept, and a page seen before shows again."""
+        js("""window.reader = 0; import('/static/reader.js').then(m => { const all = [...document.querySelectorAll('#content [data-id]')];
+            return m.openReader(+(all[0]).dataset.id, () => {}).then(() => { reader = m; }); }).catch(e => { reader = String(e); }); 1""")
+        assert until(lambda: js("reader && typeof reader"), 15) == "object", js("reader")
+        shown = "(f => !!f && f.contentDocument?.readyState === 'complete' && !!f.contentDocument.getElementById('quire-style'))(document.querySelector('#reader iframe'))"
+        until(lambda: js(shown))
+        for by in (1, 1, 1, -1, -1, -1):
+            js(f"reader.turn({by}); 1")
+            time.sleep(0.6)
+            assert js(shown), "a page is empty"
+        js("document.querySelector('#reader .roller').click(); 1")
+        until(lambda: js("!!document.querySelector('#reader .roll') && document.querySelector('#reader .roll').style.visibility !== 'hidden' && document.querySelectorAll('#reader .part:not(.waiting)').length"))
+        time.sleep(1)
+        sizes = "JSON.stringify([...document.querySelectorAll('#reader .part')].map(p => [p.offsetHeight, p.firstChild.contentDocument.body.innerText.length]).concat([[document.querySelector('#reader .roll').scrollHeight, document.querySelector('#reader .roll').clientHeight]]))"
+        say(f"  parts: {js(sizes)}")
+        picture("scroll")
+        import Quartz
+        view = BrowserView.instances[window.uid].webview
+        top = "document.querySelector('#reader .roll').scrollTop"
+
+        def wheel(by):
+            frame = window.native.frame()
+            e = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitPixel, 1, by)
+            Quartz.CGEventSetLocation(e, (frame.origin.x + frame.size.width / 2, NSScreen.screens()[0].frame().size.height - frame.origin.y - frame.size.height / 2))
+            view.scrollWheel_(NSEvent.eventWithCGEvent_(e))
+        before = js(top)
+        for _ in range(4):
+            on_main(lambda: wheel(-120))
+            time.sleep(0.1)
+        time.sleep(1)
+        say(f"  the wheel took it from {before} to {js(top)}")
+        assert js(top) > before + 100
+        js("reader.turn(1); 1")
+        time.sleep(1.5)
+        says = js("document.querySelector('#reader .says').innerText")
+        say(f"  a screen further, {js(top)}, {says!r}")
+        picture("scrolled")
+        js("document.querySelector('#reader .roller').click(); 1")
+        time.sleep(1.5)
+        assert js(shown), "no page after scrolling"
+        key("\x1b", 53)
+        until(lambda: js("document.querySelector('#reader').hidden"), 5)
+
     def second_start():
         key("m", 46, CMD)
         until(lambda: on_main(lambda: window.native.isMiniaturized()))
@@ -199,7 +243,7 @@ def checks():
         until(lambda: on_main(lambda: not window.native.isMiniaturized() and app.isActive() and window.native.isKeyWindow()))
 
     picture("library")
-    for check in (names, place, search, edit, paste_links, pick_all, settings, folder, files, saving, outside, clipboard, second_start):
+    for check in (names, place, search, edit, paste_links, pick_all, settings, folder, files, saving, outside, clipboard, reading, second_start):
         try:
             check()
             say(f"ok    {check.__name__}")

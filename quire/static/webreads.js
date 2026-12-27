@@ -92,7 +92,7 @@ export function webReads(q) {
     const fresh = d.posts.filter(p => p.new && days(p) <= MONTH), shown = (at.site === 'new' ? fresh : d.posts.filter(p => at.site ? p.site === at.site : days(p) <= YEAR)).slice(0, 120), one = d.sites.find(s => s.id === at.site);
     const to = id => { at.site = id; q.redraw(); }, pick = (id, ...kids) => h('button', { 'aria-pressed': String(at.site === id), onclick: () => to(id) }, kids);
     const grid = posts => h('div', { class: 'post-grid' }, posts.map(p => post(d, p)));
-    const age = p => { const n = days(p) ?? 999; return n < 2 ? 'Today and yesterday' : n < 7 ? 'This week' : n <= MONTH ? 'The last month' : new Date(p.date).getFullYear() === new Date().getFullYear() ? 'Earlier this year' : 'Last year'; };
+    const age = p => { if (!p.date) return 'Without a date'; const n = days(p); return n < 2 ? 'Today and yesterday' : n < 7 ? 'This week' : n <= MONTH ? 'The last month' : new Date(p.date).getFullYear() === new Date().getFullYear() ? 'Earlier this year' : 'Last year'; };
     const parts = at.site ? grid(shown) : [...new Set(shown.map(age))].map(k => h('section', { class: 'post-part' }, h('h2', {}, k), grid(shown.filter(p => age(p) === k))));
     return [h('div', { class: 'sites' }, sideways(h('div', { class: 'strip' }, pick(null, 'All'), fresh.length > 0 && pick('new', 'New', h('i', {}, String(fresh.length))), d.sites.map(s => pick(s.id, dot(s), s.name)))),
         one && h('div', { class: 'about-site' }, one.problem ? h('span', { title: one.problem }, one.problem) : h('button', { class: 'link', title: 'Open in your browser', onclick: () => openOutside(one.url) }, one.url.replace(/^https?:\/\//, '').replace(/\/$/, '')), h('button', { class: 'plain', onclick: () => unfollow(one) }, 'Stop following'))),

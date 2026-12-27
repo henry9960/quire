@@ -1,6 +1,7 @@
 """What a person keeps from the web: the sites they follow, and the pages they saved to read later.
 
-A site is followed through the feed it publishes (RSS or Atom), so only what it gives everyone arrives. A post becomes a book when it is opened or kept."""
+A site is followed through the feed it publishes (RSS or Atom). One without a feed is followed by the page that lists its posts; see postlist.py.
+Either way, only what it gives everyone arrives. A post becomes a book when it is opened or kept."""
 from __future__ import annotations
 
 import hashlib
@@ -15,13 +16,15 @@ from email.utils import parsedate_to_datetime
 
 from lxml import etree
 
-from . import articles
-from .images import to_jpeg
+from . import articles, postlist
+from .images import on_a_card, to_jpeg
 from .library import LATER
 from .util import QuireError, local
 
 FEED_BYTES, SITES, POSTS, LOOKS, PICTURES = 6_000_000, 100, 40, 8, 60
 STALE = 3600  # seconds after which a site is looked at again
+NO_POSTS = "Quire couldn't find a feed or a list of posts on that site, so it can't follow it. You can still paste links to its pages."
+_ICON = re.compile(r"favicon|(?:^|[/_-])(?:apple-touch-)?icon[^/]*$", re.I)
 _FEED = re.compile(r"application/(?:rss|atom)\+xml", re.I)
 
 
@@ -89,23 +92,86 @@ def parse(data: bytes, at: str) -> tuple[str, list[dict]] | None:
     return _plain(say(head, "title"))[:80] or urllib.parse.urlsplit(at).hostname, posts[:POSTS]
 
 
-def feed_of(url: str) -> tuple[str, str, list[dict]]:
-    """(the feed's address, the site's name, its posts), from the address of the feed or of any page of the site."""
-    page = articles.Page(url)
-    data, _, _, at = page.get(url, FEED_BYTES, 15)
-    if found := parse(data, at):
-        return at, *found
-    tree = etree.fromstring(data, etree.HTMLParser(recover=True)) if data.strip() else None
+def _feeds_in(tree) -> list[str]:
     named = [] if tree is None else [e.get("href") for e in tree.iter("link") if _FEED.search(e.get("type") or "") and e.get("href")]
-    named.sort(key=lambda u: "comment" in u.lower())
-    for link in list(dict.fromkeys(urllib.parse.urljoin(at, u) for u in [*named, "/feed", "/rss.xml", "/atom.xml", "/index.xml"]))[:6]:
+    return sorted(named, key=lambda u: "comment" in u.lower())
+
+
+def _first_feed(links: list[str]) -> tuple[str, str, list[dict]] | None:
+    for link in links:
         try:
             data, _, _, there = articles.Page(link).get(link, FEED_BYTES, 10)
         except QuireError:
             continue
         if found := parse(data, there):
             return there, *found
-    raise QuireError("That site doesn't publish a feed, so Quire can't follow it. You can still paste links to its pages.")
+    return None
+
+
+def feed_of(url: str) -> tuple[str, str, list[dict]]:
+    """(the address to look at from now on, the site's name, its posts), from the address of the feed or of any page of the site.
+
+    The address is that of the feed, or of the page that lists the posts when there is no feed."""
+    data, _, charset, at = articles.Page(url).get(url, FEED_BYTES, 15)
+    if found := parse(data, at):
+        return at, *found
+    page = postlist.page_of(data, charset) if data.strip() else None
+    guesses = [urllib.parse.urljoin(at, u) for u in [*_feeds_in(page), "/feed", "/rss.xml", "/atom.xml", "/index.xml", "/feed.xml"]]
+    if found := _first_feed(list(dict.fromkeys(guesses))[:7]):
+        return found
+    if page is None:
+        raise QuireError(NO_POSTS)
+    # The first page often has only the latest posts, and any other page may have none.
+    best, names = (at, postlist.posts_in(page, at)), {at: postlist.name_of(page, at)}
+    front = urllib.parse.urlsplit(at).path in ("", "/")
+    more = postlist.lists_in(page, at) if front or not best[1] else []
+    if not front and not best[1]:
+        more.insert(0, urllib.parse.urljoin(at, "/"))
+    for link in more:
+        try:
+            data, _, charset, there = articles.Page(link).get(link, FEED_BYTES, 10)
+        except QuireError:
+            continue
+        if (other := postlist.page_of(data, charset)) is None:
+            continue
+        if found := _first_feed([u for f in _feeds_in(other)[:2] if (u := urllib.parse.urljoin(there, f)) not in guesses]):
+            return found
+        posts, names[there] = postlist.posts_in(other, there), postlist.name_of(other, there)
+        if posts and len(posts) >= len(best[1]):  # as many now, but the first page will let go of the older ones
+            best = there, posts
+    if not best[1] or not postlist.certain(best[1], best[0]) and not _written(best[1][:3]):
+        raise QuireError(NO_POSTS)
+    return best[0], names[at if front else best[0]], best[1]
+
+
+def _written(posts: list[dict]) -> bool:
+    """Whether most of these pages say when they were written, as posts do."""
+    dates = []
+    for p in posts:
+        try:
+            data, _, charset, at = articles.Page(p["url"]).get(p["url"], 3_000_000, 10)
+            dates.append(articles.read(articles.decoded(data, charset), at).date)
+        except QuireError:
+            continue
+    return sum(map(bool, dates)) >= 2
+
+
+def posts_at(data: bytes, charset: str, at: str) -> list[dict] | None:
+    """The posts at an address that is followed, whether that is a feed or a page. None if it has neither."""
+    if found := parse(data, at):
+        return found[1]
+    page = postlist.page_of(data, charset) if data.strip() else None
+    return (postlist.posts_in(page, at) if page is not None else None) or None
+
+
+def _shared(page, at: str) -> tuple[str, bool]:
+    """(the picture a page shows when somebody shares it, whether that is only the site's icon). Without one, the icon."""
+    said = {(m.get("property") or m.get("name") or "").lower(): (m.get("content") or "").strip() for m in page.iter("meta")}
+    if url := said.get("og:image") or said.get("og:image:url") or said.get("twitter:image"):
+        return urllib.parse.urljoin(at, url), bool(_ICON.search(urllib.parse.urlsplit(url).path))
+    icons = [(e.get("rel") or "", e.get("sizes") or "", e.get("href")) for e in page.iter("link") if re.search(r"\bicon\b|apple-touch-icon", e.get("rel") or "", re.I) and "mask" not in (e.get("rel") or "") and e.get("href") and not re.search(r"\.svg\b|^data:", e.get("href"), re.I)]
+    size = lambda i: int(m[0]) if (m := re.search(r"\d+", i[1])) else 180 if "apple" in i[0].lower() else 32  # noqa: E731
+    return urllib.parse.urljoin(at, max(icons, key=size)[2] if icons else "/favicon.ico"), True
 
 
 class WebShelf:
@@ -149,13 +215,15 @@ class WebShelf:
 
     def _fetch(self, post: dict) -> None:
         try:
-            url = post.get("picture")
-            if not url:  # what the page itself shows when somebody shares it
-                data, _, _, at = articles.Page(post["url"]).get(post["url"], 3_000_000, 12)
-                head = data[:300_000].decode("utf-8", "replace")
-                found = next((m for t in re.findall(r"<meta\b[^>]*>", head, re.I) if re.search(r"og:image[\"']|twitter:image[\"']", t, re.I) and (m := re.search(r"""\bcontent=["']([^"']+)""", t))), None)
-                url = found and urllib.parse.urljoin(at, html.unescape(found[1]))
-            jpeg = to_jpeg(articles.Page(url).get(url, 15_000_000, 12)[0], (900, 900), 84) if url else None
+            url, icon, page = post.get("picture"), False, None
+            if not url or not post["date"]:
+                data, _, charset, at = articles.Page(post["url"]).get(post["url"], 3_000_000, 12)
+                if (page := postlist.page_of(data, charset)) is not None and not post["date"]:
+                    self._dated(post["url"], articles.read(articles.decoded(data, charset), at).date)
+                if not url and page is not None:
+                    url, icon = _shared(page, at)
+            data = articles.Page(url).get(url, 15_000_000, 12)[0] if url else b""
+            jpeg = on_a_card(data) if icon else to_jpeg(data, (900, 900), 84)
         except QuireError:
             self._failed.add(post["key"])  # not again until Quire is opened the next time
             return
@@ -163,6 +231,15 @@ class WebShelf:
         part = file.with_suffix(f".{secrets.token_hex(4)}.part")
         part.write_bytes(jpeg or b"")
         part.replace(file)
+
+    def _dated(self, url: str, day: str) -> None:
+        """A list may leave out when a post was written. The post itself often says."""
+        if day:
+            with self._lock:
+                sites = self._sites()
+                for p in (p for s in sites for p in s["posts"] if p["url"] == url and not p["date"]):
+                    p["date"] = postlist.noon(day)
+                self.lib.set_setting("sites", sites)
 
     def _books_by_page(self) -> dict[str, int]:
         return {articles.same_page(u): b for b, u in self.lib.db.execute("SELECT book, value FROM identifiers WHERE kind='url'") if u.startswith("http")}
@@ -176,7 +253,7 @@ class WebShelf:
         feed, name, posts = feed_of(links[0])
         with self._lock:
             sites = self._sites()
-            if any(s["feed"] == feed for s in sites):
+            if any(articles.same_page(s["feed"]) == articles.same_page(feed) for s in sites):
                 raise QuireError(f"You already follow {name}.")
             # Everything a site ever wrote isn't news. The latest few are.
             used = [s.get("look", 0) for s in sites]
@@ -194,18 +271,19 @@ class WebShelf:
             if only is not None and s["id"] not in only:
                 continue
             try:
-                data, _, _, at = articles.Page(s["feed"]).get(s["feed"], FEED_BYTES, 15)
-                found, problem = parse(data, at), ""
+                data, _, charset, at = articles.Page(s["feed"]).get(s["feed"], FEED_BYTES, 15)
+                found, problem = posts_at(data, charset, at), ""
             except QuireError as e:
                 found, problem = None, str(e)
             with self._lock:
                 sites = self._sites()
                 for x in sites:
                     if x["id"] == s["id"]:
-                        x["checked"], x["problem"] = time.time(), problem or ("" if found else "Its feed couldn't be read.")
+                        x["checked"], x["problem"] = time.time(), problem or ("" if found else "Its posts couldn't be read.")
                         if found:
-                            seen = {p["url"]: p["new"] for p in x["posts"]}
-                            x["posts"] = [{**p, "new": seen.get(p["url"], True)} for p in found[1]]
+                            seen = {p["url"]: p for p in x["posts"]}
+                            # One that arrives without a date is from about now.
+                            x["posts"] = [{**p, "date": p["date"] or (seen[p["url"]]["date"] if p["url"] in seen else datetime.now(UTC).isoformat(timespec="seconds")), "new": seen[p["url"]]["new"] if p["url"] in seen else True} for p in found]
                 self.lib.set_setting("sites", sites)
 
     def seen(self, urls: list[str]) -> None:

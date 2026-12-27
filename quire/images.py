@@ -58,6 +58,36 @@ def to_jpeg(data: bytes, max_size: tuple[int, int] | None = None, quality: int =
         return None
 
 
+def on_a_card(data: bytes, size: tuple[int, int] = (900, 720)) -> bytes | None:
+    """A website's icon in the middle of a picture in its own colour. Filling the picture with it would cut it off and blur it."""
+    try:
+        with Image.open(io.BytesIO(data), formats=(*KINDS, "ICO")) as im:
+            if im.width * im.height > 40_000_000 or min(im.size) < 16:
+                return None
+            im = im.convert("RGBA")
+            edge = [im.getpixel(p) for p in ((0, 0), (im.width - 1, 0), (0, im.height - 1), (im.width - 1, im.height - 1))]
+            solid = all(e[3] > 250 for e in edge) and max(max(e[n] for e in edge) - min(e[n] for e in edge) for n in range(3)) < 24
+            if solid:
+                back = tuple(sum(e[n] for e in edge) // 4 for n in range(3))
+            else:  # a pale tint of what is drawn on it
+                n, small = [0, 0, 0, 0], im.resize((24, 24), Image.BOX)
+                for r, g, b, a in small.getdata():
+                    n = [n[0] + r * a, n[1] + g * a, n[2] + b * a, n[3] + a]
+                mean = [c / n[3] for c in n[:3]] if n[3] else [200, 200, 200]
+                light = sum(mean) / 3 > 170
+                back = tuple(int(c * .22 + 14) if light else int(c * .16 + 255 * .84) for c in mean)
+            side = int(size[1] * .5) if min(im.size) >= 100 else min(int(size[1] * .3), min(im.size) * 5)
+            scale = side / max(im.size)
+            im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+            card = Image.new("RGB", size, back)
+            card.paste(im, ((size[0] - im.width) // 2, (size[1] - im.height) // 2), im)
+            out = io.BytesIO()
+            card.save(out, "JPEG", quality=88, optimize=True)
+            return out.getvalue()
+    except Exception:  # Pillow raises many unrelated types for damaged input
+        return None
+
+
 def to_png(data: bytes) -> bytes | None:
     try:
         with Image.open(io.BytesIO(data), formats=KINDS) as im:

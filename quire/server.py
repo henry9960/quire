@@ -856,7 +856,8 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         at = path.stat()
         tag = f"{at.st_mtime_ns:x}-{at.st_size:x}"  # another file for this book is another page, at the same address
         if request.if_none_match.contains(tag):
-            return Response(status=304, headers={"ETag": f'"{tag}"', "Cache-Control": "private, no-cache"})
+            # What is said here takes the place of what the kept page came with, so it has to be the book's rules and not the app's.
+            return Response(status=304, headers={"ETag": f'"{tag}"', "Cache-Control": "private, no-cache", "Content-Security-Policy": BOOK_CSP})
 
         def get(book: Epub):
             real = book.real_name(name)

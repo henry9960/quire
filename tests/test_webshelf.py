@@ -5,7 +5,8 @@ import time
 import pytest
 from PIL import Image
 
-from quire import articles, webshelf
+from quire import articles, postlist, webshelf
+from quire.images import on_a_card
 from quire.library import Library
 from quire.service import Service
 from quire.util import QuireError
@@ -68,7 +69,7 @@ def test_a_site_is_followed_by_the_address_of_any_page(service, web):
 
 def test_a_site_without_a_feed(service, web):
     web.pages["https://none.example"] = "<html></html>"
-    with pytest.raises(QuireError, match="doesn't publish a feed"):
+    with pytest.raises(QuireError, match="couldn't find a feed or a list of posts"):
         service.web.follow("https://none.example")
 
 
@@ -129,3 +130,60 @@ def test_the_list_for_saved_pages_stays(service):
     service.lib.save_list(mine, "Winter")
     service.lib.delete_list(mine)
     assert [x["name"] for x in service.lib.lists()] == [webshelf.LATER]
+
+
+CARDS = """<html><head><title>Home</title><link rel="icon" href="/favicon.png"></head><body><nav><a href="/posts">Posts</a><a href="/about">About</a></nav><main><h2>Latest posts</h2>
+<article><h3><a href="/posts/two/">The second &amp; longer one</a></h3><p>March 31, 2026 \u00b7 by Ada Quill</p><p>What the second one is about, in a sentence of some length.</p><a href="/tags/c">c</a><a href="/tags/d">d</a></article>
+<article><h3><a href="/posts/one/">The first one</a></h3><p>December 10, 2025</p><a href="/tags/c">c</a></article></main><footer><a href="/imprint-of-this">Imprint</a></footer></body></html>"""
+
+
+def test_a_site_without_a_feed_is_followed_by_its_page(service, web):
+    web.pages |= {"https://plain.example": CARDS, "https://plain.example/posts/two/": "<html><head><link rel='icon' href='/favicon.png'></head><body><p>Hello</p></body></html>", "https://plain.example/favicon.png": picture()}
+    assert service.web.follow("https://plain.example")["name"] == "plain.example"
+    posts = until(lambda: (d := service.web.following())["pictures"] == 0 and d["posts"])
+    assert [(p["title"], p["date"][:10], p["url"]) for p in posts] == [("The second & longer one", "2026-03-31", "https://plain.example/posts/two/"), ("The first one", "2025-12-10", "https://plain.example/posts/one/")]
+    assert posts[0]["about"].startswith("What the second") and posts[0]["art"]  # the site's icon, as it has no picture
+    service.web.seen([p["url"] for p in posts])
+    web.pages["https://plain.example"] = CARDS.replace("<article>", '<article><h3><a href="/posts/three/">A third</a></h3><p>April 2, 2026</p></article><article>', 1)
+    service.web.check()
+    assert [(p["title"], p["new"]) for p in service.web.following()["posts"]] == [("A third", True), ("The second & longer one", False), ("The first one", False)]
+    web.pages["https://plain.example"] = "<html><body>Back soon</body></html>"
+    service.web.check()
+    d = service.web.following()
+    assert len(d["posts"]) == 3 and "couldn't be read" in d["sites"][0]["problem"]
+
+
+def test_the_page_with_all_posts_is_followed_rather_than_the_first_page(service, web):
+    web.pages |= {"https://plain.example": CARDS, "https://plain.example/posts": CARDS.replace("<h2>Latest posts</h2>", ""), "https://plain.example/posts/two/": "<html><body><a href='/posts'>All</a></body></html>", "https://plain.example/": CARDS}
+    service.web.follow("https://plain.example/posts/two/")
+    assert service.web._sites()[0]["feed"] == "https://plain.example/posts" and service.web._sites()[0]["name"] == "plain.example"
+    with pytest.raises(QuireError, match="already follow"):
+        service.web.follow("https://plain.example")
+
+
+def listed(body, at="https://x.example/"):
+    return [(p["title"], p["date"][:10]) for p in postlist.posts_in(postlist.page_of(f"<html><body>{body}</body></html>".encode()), at)]
+
+
+def test_ways_to_list_posts():
+    assert listed("<h2>2026</h2><ul><li>Mar 3 <a href='/a'>Alpha</a></li><li>Feb 1 <a href='/b'>Beta</a></li></ul><h2>2025</h2><ul><li>9 Dec <a href='/c'>Gamma</a></li></ul>") == [("Alpha", "2026-03-03"), ("Beta", "2026-02-01"), ("Gamma", "2025-12-09")]
+    assert listed("<p><a href='/2026/02/12/alpha/'>Alpha</a></p><p><a href='/2024/01/05/beta/'>Beta</a></p>") == [("Alpha", "2026-02-12"), ("Beta", "2024-01-05")]
+    assert listed("<table><tr><td><time datetime='2026-01-02'>2 Jan</time></td><td><a href='/a'>Alpha</a></td></tr><tr><td><time datetime='2026-01-01'>1 Jan</time></td><td><a href='/b'>Beta</a></td></tr></table>") == [("Alpha", "2026-01-02"), ("Beta", "2026-01-01")]
+    assert listed("<ul>" + "".join(f"<li><a href='/essays/{n}'>Essay {n}</a></li>" for n in "abc") + "</ul>") == [("Essay a", ""), ("Essay b", ""), ("Essay c", "")]
+    assert listed("<p>Words about <a href='/a'>one thing</a> and, at rather greater length than that, about <a href='/b'>another thing</a> and <a href='/c'>a third</a>, which is how a text goes on.</p>") == []
+    assert listed("<a href='https://elsewhere.example/a'>A</a><a href='/tags/b'>B</a><a href='javascript:x()'>C</a>") == []
+
+
+def test_a_shop_is_not_a_blog(service, web):
+    web.pages["https://shop.example"] = "<html><body>" + "".join(f"<div><h2><a href='/thing-{n}'>Thing {n}</a></h2></div>" for n in range(8)) + "</body></html>"
+    with pytest.raises(QuireError, match="couldn't find a feed"):
+        service.web.follow("https://shop.example")
+
+
+def test_an_icon_becomes_a_picture():
+    for size, colour in ((16, "#000"), (32, "#884422"), (512, "#ffffff")):
+        out = io.BytesIO()
+        Image.new("RGBA", (size, size), colour).save(out, "PNG")
+        with Image.open(io.BytesIO(on_a_card(out.getvalue()))) as im:
+            assert im.size == (900, 720)
+    assert on_a_card(b"<svg/>") is None

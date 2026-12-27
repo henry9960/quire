@@ -35,7 +35,7 @@
 
 
 /* the lists: the person's own, and beside them the three that are always there, each with a ribbon in a colour of its own */
-.own { container-type: inline-size; } .own-and-fixed { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 16px; align-items: start; } .own .lits { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } .perms { display: grid; gap: 16px; }
+.own { container-type: inline-size; } .perms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); } .own .lits { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .perm { transition: box-shadow .5s; --tone: #f0954a; container-type: inline-size; position: relative; display: flex; min-width: 0; height: 176px; border-radius: 18px; background: var(--surface); overflow: hidden; isolation: isolate; } .perm.later { --tone: #4c9dff; } .perm.read { --tone: #5dbd7d; }
 .perm > .open { position: absolute; inset: 0; width: 100%; border: 0; background: none; } .perm.over { outline: 2px dashed var(--fill); outline-offset: 4px; }
 .perm.glows { box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 60%, transparent), 0 0 34px -4px color-mix(in srgb, var(--tone) 55%, transparent); }
@@ -45,4 +45,5 @@
 .perm .next { display: flex; align-items: center; gap: 11px; margin-top: auto; font-size: 13px; line-height: 1.35; color: rgba(255, 255, 255, .85); } .perm .next button { flex: none; pointer-events: auto; background: #fff; color: #161616; font-weight: 550; } .perm .next span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .perm > .pile { position: relative; flex: none; display: flex; align-items: center; padding: 0 22px 0 58px; pointer-events: none; } .perm .pile span { flex: none; margin-left: -44px; transition: transform .45s var(--spring); } .perm .pile :is(.cover, .cloth) { display: block; width: 72px; height: 108px; max-width: none; max-height: none; object-fit: cover; border-radius: 5px; font-size: 8px; box-shadow: -6px 6px 18px -6px rgba(0, 0, 0, .75); } .perm .pile .cloth { padding: 7px; } .perm:hover .pile span:nth-last-child(2) { transform: translateX(-8px); } .perm:hover .pile span:nth-last-child(3) { transform: translateX(-16px); }
 @container (max-width: 380px) { .perm .pile :is(.cover, .cloth) { width: 58px; height: 87px; } .perm .pile span { margin-left: -40px; } }
-@container (max-width: 760px) { .own-and-fixed { grid-template-columns: minmax(0, 1fr); } .perms { order: -1; } }
+@container (max-width: 290px) { .perm .pile { display: none; } .perm > .says { padding-right: 18px; } }
+@container (max-width: 900px) { .own .lits { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); } } @container (max-width: 640px) { .perms { grid-template-columns: minmax(0, 1fr); } }

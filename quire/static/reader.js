@@ -15,6 +15,7 @@ const FACES = Object.fromEntries([['', 'Book\u2019s own', ['Sitka Text', 'Iowan 
 const WIDTHS = { narrow: ['Narrow', 28], '': ['Medium', 34], wide: ['Wide', 44] }, SPACES = { tight: ['Tight', 1.35], '': ['Normal', 0], loose: ['Loose', 1.85] };
 const MARKERS = { yellow: ['255, 207, 92', 'Yellow'], green: ['110, 205, 140', 'Green'], blue: ['110, 170, 255', 'Blue'], pink: ['255, 130, 175', 'Pink'] };
 const TURNS = { '': 'Instant', slide: 'Slide', over: 'Over', fade: 'Fade', drift: 'Drift' };
+// frame is the part of the book that is being read, and at is its number. Page by page there is only that one; when the book scrolls, view.parts are the ones that are laid out.
 let book, id, at, frame, view, onclose, back, visiting, timer, loading = 0;
 
 export const readerOpen = () => !box.hidden;
@@ -74,23 +75,36 @@ function drawPdf(to) {
 }
 
 function draw(to) {
-  frame = h('iframe', { title: book.title, sandbox: `allow-same-origin${mac ? ' allow-scripts' : ''}` });
   const tool = (pic, label, run, key) => h('button', { class: 'icon', title: key ? `${label} (${key})` : label, 'aria-label': label, onclick: run }, icon(pic));
   const slider = h('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Position in the book', oninput: e => hint(e.target.value / 1000, true), onchange: e => { remember(); hint(null); goTo(e.target.value / 1000); } });
   const bar = h('div', { class: 'bar', onpointermove: e => { if (e.pointerType === 'mouse' && !e.buttons) { const r = slider.getBoundingClientRect(); hint(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); } }, onpointerleave: () => hint(null) }, h('div', { class: 'ticks', 'aria-hidden': 'true' }), slider, h('output', { hidden: true }));
   view = { slider, bar, page: 0, pages: 1, trail: [], heads: [], mark: null, from: to?.from, nodes: [], tab: 'contents',
     top: h('header', { class: 'top' }, h('button', { onclick: leave }, icon('back'), to?.from || 'Library'), tool('contents', 'Contents, highlights and search', () => toggleSide(view.tab), 'T'),
       h('button', { class: 'return', hidden: true, onclick: goBack }, 'Go back'), h('div', { class: 'names' }, h('b', { title: book.title }, book.title), h('small', {})),
-      tool('search', 'Search this book', () => toggleSide('search'), mac ? '\u2318F' : 'Ctrl F'), tool('ribbon', 'Bookmark this page', ribbon, 'B'), h('button', { class: 'icon leaves', onclick: () => tune('columns', view.two ? 'one' : 'two') }), h('button', { class: 'aa', title: 'Text and page', 'aria-label': 'Text and page', onclick: () => looks() }, 'Aa')),
+      tool('search', 'Search this book', () => toggleSide('search'), mac ? '\u2318F' : 'Ctrl F'), tool('ribbon', 'Bookmark this page', ribbon, 'B'), h('button', { class: 'icon leaves', onclick: () => tune('columns', view.two ? 'one' : 'two') }), h('button', { class: 'icon roller', onclick: () => tune('columns', view.scrolls ? prefs.paged || '' : 'scroll') }), h('button', { class: 'aa', title: 'Text and page', 'aria-label': 'Text and page', onclick: () => looks() }, 'Aa')),
     side: h('aside', { class: 'side', hidden: true, 'aria-label': 'Contents, highlights and search' }), paper: h('div', { class: 'paper' }), foot: h('footer', { class: 'foot' }, h('span', { class: 'where' }), bar, h('span', { class: 'far-in' })),
     says: h('div', { class: 'says', 'aria-hidden': 'true' }, h('span', {}), h('span', {})), aa: h('div', { class: 'looks', hidden: true, role: 'dialog', 'aria-label': 'Text and page' }), card: h('div', { class: 'pop', hidden: true }) };
-  view.paper.append(h('i', { class: 'ribbon', hidden: true }), frame, h('i', { class: 'fold', 'aria-hidden': 'true' }), view.says);
+  view.paper.append(h('i', { class: 'ribbon', hidden: true }), h('i', { class: 'fold', 'aria-hidden': 'true' }), view.says); set();
   const edge = (by, label, pic) => h('button', { class: `edge ${by < 0 ? 'left' : 'right'}`, 'aria-label': label, tabindex: -1, onclick: () => turn(book.rtl ? -by : by) }, icon(pic));
   box.replaceChildren(h('div', { class: 'desk' }, edge(-1, book.rtl ? 'Next page' : 'Previous page', 'back'), view.paper, edge(1, book.rtl ? 'Previous page' : 'Next page', 'next')), view.top, view.foot, view.side, view.aa, view.card);
   let last = -1;
   bar.querySelector('.ticks').append(...book.toc.filter(t => t.depth === 0).map(t => book.starts[t.spine] / book.total).filter(x => x > last + .004 && (last = x, x > .002)).slice(0, 120).map(x => h('i', { style: { left: `${100 * x}%` } })));
   dress(); wake(4000);
 }
+
+const newFrame = () => h('iframe', { title: book.title, sandbox: `allow-same-origin${mac ? ' allow-scripts' : ''}` });
+// Lays the paper out for turning pages or for scrolling.
+function set() {
+  view.scrolls = prefs.columns === 'scroll'; view.roll?.remove(); view.parts = []; view.found = null; if (frame?.isConnected) frame.remove();
+  box.classList.toggle('scrolls', view.scrolls);
+  const b = view.top.querySelector('.roller'); b.replaceChildren(icon(view.scrolls ? 'one-page' : 'scroll'), view.scrolls ? 'Pages' : 'Scroll'); b.title = view.scrolls ? 'Turn pages (S)' : 'Scroll through the book (S)'; b.setAttribute('aria-label', b.title);
+  if (!view.scrolls) { frame = newFrame(); view.parts = [{ spine: at, frame, nodes: [] }]; view.paper.querySelector('.fold').before(frame); return; }
+  view.end = h('div', { class: 'the-end', hidden: true }, h('button', { type: 'button', onclick: ending }, 'You\u2019ve reached the end'));
+  view.roll = h('div', { class: 'roll', tabindex: -1, onscroll: scrolled, onwheel: () => { visiting = false; }, onclick: e => { if (!e.target.closest('button')) bars(); } }, view.end);
+  view.paper.querySelector('.fold').before(view.roll);
+}
+const focusPage = () => frame.focus({ preventScroll: true });
+const bars = () => { if (box.classList.contains('awake')) box.classList.remove('awake'); else wake(5000); };
 
 // -- the bars come when the mouse goes near them, and go while somebody reads ------------------------
 function wake(rest = 2200) {
@@ -113,17 +127,20 @@ function setFace(k) { const others = Object.entries(prefs.faces || {}).filter(([
 // -- how the page looks -----------------------------------------------------------------------------
 function styles() {
   const [, page, ink, link, dark] = PAPERS[prefs.theme], size = prefs.size, column = size * WIDTHS[prefs.width || ''][1], edge = 28;
-  const desk = view.paper.parentElement, room = desk.clientWidth - parseFloat(getComputedStyle(desk).paddingLeft) - 2 * 44, least = size * 20 + edge;
-  const two = prefs.columns === 'one' ? false : prefs.columns === 'two' ? room > 2 * least : room > 2 * (size * 21 + edge) && room > size * 40 + 112;
-  view.paper.style.width = `${Math.min(room, two ? 2 * (column + 2 * edge) : column + 2 * edge)}px`;
+  const scrolls = view.scrolls, desk = view.paper.parentElement, room = desk.clientWidth - parseFloat(getComputedStyle(desk).paddingLeft) - 2 * 44, least = size * 20 + edge;
+  const two = scrolls || prefs.columns === 'one' ? false : prefs.columns === 'two' ? room > 2 * least : room > 2 * (size * 21 + edge) && room > size * 40 + 112;
+  const wide = Math.min(room, two ? 2 * (column + 2 * edge) : column + 2 * edge);
+  view.paper.style.width = scrolls ? '100%' : `${wide}px`; view.paper.style.setProperty('--column', `${wide}px`);
   view.paper.classList.toggle('two', two); view.two = two;
   const leaves = view.top.querySelector('.leaves'), says = two ? 'Show one page' : 'Show two pages';
-  leaves.hidden = !two && room <= 2 * least;  // there is only room for one
+  leaves.hidden = scrolls || !two && room <= 2 * least;  // there is only room for one
   leaves.replaceChildren(icon(two ? 'one-page' : 'two-pages'), two ? 'One page' : 'Two pages'); leaves.title = `${says} (P)`; leaves.setAttribute('aria-label', says);
-  const w = frame.clientWidth, gap = 2 * edge, col = two ? (w - gap * 2) / 2 : w - gap, top = 30, space = SPACES[prefs.space || ''][1], own = faceOf(), face = FACES[own][1];
-  return `html{font-family:${face};height:100%!important;overflow:hidden!important;background:${page}!important;margin:0!important;padding:0!important}
-    body{box-sizing:border-box!important;height:100%!important;width:auto!important;max-width:none!important;min-height:0!important;margin:0!important;padding:${top}px ${gap / 2}px 52px!important;
-      column-width:${col}px!important;column-gap:${gap}px!important;column-fill:auto!important;background:${page}!important;color:${ink}!important;
+  const w = scrolls ? wide : frame.clientWidth, gap = 2 * edge, col = two ? (w - gap * 2) / 2 : w - gap, top = 30, space = SPACES[prefs.space || ''][1], own = faceOf(), face = FACES[own][1];
+  // A part that scrolls is as tall as what is in it, so nothing in it may go by the height of the window.
+  const tall = scrolls ? 'auto' : '100%', runs = scrolls ? 'columns:auto!important;display:flow-root!important;position:static!important;' : `column-width:${col}px!important;column-gap:${gap}px!important;column-fill:auto!important;`;
+  return `html{font-family:${face};height:${tall}!important;overflow:hidden!important;background:${page}!important;margin:0!important;padding:0!important}${scrolls ? 'html,body{writing-mode:horizontal-tb!important;min-height:0!important}' : ''}
+    body{box-sizing:border-box!important;height:${tall}!important;width:auto!important;max-width:none!important;min-height:0!important;margin:0!important;padding:${top}px ${gap / 2}px ${scrolls ? 34 : 52}px!important;
+      ${runs}background:${page}!important;color:${ink}!important;
       font-size:${size}px!important;line-height:${space || 1.55};overflow-wrap:break-word;font-kerning:normal;text-rendering:optimizeLegibility}
     ${own ? `body,body *:not(pre,code,kbd,samp,pre *,code *){font-family:${face}!important}` : ''}
     ${space ? `p,li,dd,blockquote,div{line-height:${space}!important}` : ''}
@@ -131,7 +148,7 @@ function styles() {
     p{orphans:2;widows:2} h1,h2,h3,h4{break-after:avoid;break-inside:avoid;text-wrap:balance}
     #quire-room{position:absolute!important;top:0;width:1px;height:1px;visibility:hidden}
     img{height:auto!important} img:not(a img){cursor:zoom-in}
-    img,svg,video{max-width:100%!important;max-height:calc(100vh - ${top + 60}px)!important;object-fit:contain;break-inside:avoid}
+    img,svg,video{max-width:100%!important;max-height:${scrolls ? `${Math.max(200, desk.clientHeight - top - 60)}px` : `calc(100vh - ${top + 60}px)`}!important;object-fit:contain;break-inside:avoid}
     blockquote blockquote blockquote blockquote{margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:0!important}
     img.quire-drawn{mix-blend-mode:${dark ? 'screen;filter:invert(1) brightness(.85)' : 'multiply'}}
     ::selection{background:rgba(70,140,255,${dark ? .42 : .3})}
@@ -141,36 +158,159 @@ function styles() {
     ${dark ? `*{color:inherit!important;background-color:transparent!important;border-color:#555!important}` : ''} a,a *{color:${link}!important}`;
 }
 
-async function show(spine, where = {}) {
-  const mine = ++loading;
-  at = Math.max(0, Math.min(book.spine.length - 1, spine)); shut();
-  const loaded = new Promise(done => frame.addEventListener('load', done, { once: true }));
-  if (!where.kept) frame.style.visibility = 'hidden';
-  frame.contentWindow.location.replace(book.spine[at]);  // leaves nothing behind for the Back button
+// Opens a part of the book in its frame. `wanted` says whether anybody is still waiting for it.
+async function fill(p, wanted) {
+  const loaded = new Promise(done => p.frame.addEventListener('load', done, { once: true }));
+  p.frame.contentWindow.location.replace(book.spine[p.spine]);  // leaves nothing behind for the Back button
   await loaded;
-  if (mine !== loading || !view) return;
-  const doc = frame.contentDocument;
-  if (!doc?.body) { frame.style.visibility = ''; return; }
+  if (!wanted()) return false;
+  const doc = p.frame.contentDocument;
+  if (!doc?.body) return false;
   const style = doc.createElementNS(NS, 'style');
   style.id = 'quire-style'; style.textContent = styles();
   (doc.head || doc.documentElement).append(style);
-  listen(doc);
+  listen(doc, p);
   await doc.fonts?.ready;
   await Promise.all([...doc.images].filter(i => !i.complete).map(i => new Promise(r => { i.onload = i.onerror = r; setTimeout(r, 3000); })));
-  if (mine !== loading || !view) return;
+  if (!wanted()) return false;
   for (const pic of doc.images) if (drawn(pic)) pic.classList.add('quire-drawn');
-  view.nodes = ruler(doc); measure();
+  p.nodes = ruler(doc);
+  return true;
+}
+async function show(spine, where = {}) {
+  const mine = ++loading;
+  at = Math.max(0, Math.min(book.spine.length - 1, spine)); shut(); view.found = null;
+  if (view.scrolls) return roll(where, () => mine === loading && !!view);
+  const p = view.parts[0]; p.spine = at;
+  if (!where.kept) frame.style.visibility = 'hidden';
+  if (!await fill(p, () => mine === loading && !!view)) { if (mine === loading && view) frame.style.visibility = ''; return; }
+  const doc = frame.contentDocument;
+  view.nodes = p.nodes; measure();
   const target = where.fragment && (doc.getElementById(where.fragment) || doc.getElementsByName(where.fragment)[0]);
-  view.found = null;
   if (target) view.page = pageOf(target);
   else if (where.letters != null) {
     const spot = stretch(where.letters, 1);
     view.page = spot ? pageOf(spot) : 0;
-    if (where.length) view.found = stretch(where.letters, where.length);
+    if (where.length) view.found = { spine: at, range: stretch(where.letters, where.length) };
   } else view.page = where.end ? view.pages - 1 : Math.floor((where.fraction || 0) * view.pages + 1e-6);
   paint(); settle();
   frame.style.visibility = '';
   if (at + 1 < book.spine.length) fetch(book.spine[at + 1]).then(r => r.blob()).catch(() => {});  // so that the next part is there at once
+}
+
+// -- scrolling ------------------------------------------------------------------------------------
+// The parts of the book stand under each other, each in a frame as tall as its text. The ones before and after are fetched
+// before they come into sight, and those far away are let go. view.page and view.pages count in heights of the window here, and needn't be whole.
+const newPart = spine => { const p = { spine, frame: newFrame(), nodes: [], height: 0 }; p.box = h('div', { class: 'part waiting' }, p.frame); return p; };
+const topOf = p => p.box.offsetTop;
+function fit(p) {
+  const doc = p.frame.contentDocument;
+  p.frame.style.height = `${view.roll.clientHeight}px`;  // what goes by the height of the window gets the real one
+  p.height = Math.max(1, Math.ceil(doc.body.getBoundingClientRect().height));
+  p.frame.style.height = p.box.style.height = `${p.height}px`; p.box.classList.remove('waiting');
+  p.heads = book.toc.map(t => { if (t.spine !== p.spine) return t.spine < p.spine ? -1 : Infinity; const el = t.fragment && doc.getElementById(t.fragment); return el ? el.getBoundingClientRect().top / step() : 0; });
+}
+// Does something to the parts while what is on the screen stays where it is.
+function keeping(p, change) {
+  const was = topOf(p) - view.roll.scrollTop; change();
+  const by = topOf(p) - view.roll.scrollTop - was; if (by) view.roll.scrollTop += by;
+}
+function enter(p) { at = p.spine; frame = p.frame; view.nodes = p.nodes; view.heads = p.heads; view.rtl = false; }
+// The next part, or the one before. One at a time, whoever asks.
+function extend(parts, before) {
+  return parts.busy = (parts.busy || Promise.resolve()).then(async () => {
+    const side = parts.at(before ? 0 : -1), n = side && side.spine + (before ? -1 : 1), wanted = () => view?.parts === parts;
+    if (!side || !wanted() || n < 0 || n >= book.spine.length) return;
+    const p = newPart(n);
+    if (before) side.box.before(p.box); else side.box.after(p.box);
+    if (!await fill(p, wanted)) { if (!wanted()) return p.box.remove(); }
+    if (before) { keeping(side, () => fit(p)); parts.unshift(p); } else { fit(p); parts.push(p); }
+    watch(p); paint(p); view.end.hidden = parts.at(-1).spine < book.spine.length - 1;
+  }).catch(() => {});
+}
+// Pictures and typefaces that come late make a part taller.
+function watch(p) {
+  p.watch = new ResizeObserver(() => { if (view?.parts.includes(p) && Math.abs(p.frame.contentDocument.body.getBoundingClientRect().height - p.height) > 1) { const here = view.parts.find(x => x.frame === frame) || p; keeping(topOf(p) < topOf(here) ? here : p, () => fit(p)); if (p === here) view.heads = p.heads; } });
+  p.watch.observe(p.frame.contentDocument.body);
+}
+async function roll(where, wanted) {
+  const r = view.roll, screen = r.clientHeight;
+  let p = view.parts.find(x => x.spine === at), parts = view.parts;
+  push = 0;
+  if (!p) {
+    view.parts = parts = []; r.replaceChildren(view.end); view.end.hidden = true; r.style.visibility = 'hidden';
+    p = newPart(at); view.end.before(p.box);
+    if (!await fill(p, wanted) && !wanted()) return;
+    fit(p); parts.push(p); watch(p); view.end.hidden = at < book.spine.length - 1;
+  }
+  enter(p);
+  const doc = frame.contentDocument, target = where.fragment && (doc.getElementById(where.fragment) || doc.getElementsByName(where.fragment)[0]), words = where.letters != null && stretch(where.letters, 1);
+  const y = target ? target.getBoundingClientRect().top - 40 : words ? words.getBoundingClientRect().top - (where.length ? screen * .3 : 64) : where.end ? p.height - screen : (where.fraction || 0) * p.height;
+  if (where.length && words) view.found = { spine: at, range: stretch(where.letters, where.length) };
+  // Near the end of a part, there has to be something under it.
+  while (parts.at(-1).spine < book.spine.length - 1 && r.scrollHeight - topOf(p) - y < screen) { const n = parts.length; await extend(parts); if (!wanted()) return; if (parts.length === n) break; }
+  while (topOf(p) + y < 0 && parts[0].spine > 0) { const n = parts.length; await extend(parts, true); if (!wanted()) return; if (parts.length === n) break; }
+  r.scrollTop = topOf(p) + y; r.style.visibility = '';
+  paint(); placeNow(p); rested();
+}
+// Where in the book the window is: at what stands a little below its top.
+function placeNow(sure) {
+  const r = view.roll, line = r.scrollTop + r.clientHeight * .2, p = sure || view.parts.findLast(x => topOf(x) <= line) || view.parts[0];
+  if (!p) return;
+  if (p.frame !== frame) enter(p);
+  view.pages = p.height / step(); view.page = Math.max(0, Math.min(view.pages, (r.scrollTop - topOf(p)) / step()));
+}
+const atEnd = () => { const r = view.roll; return view.parts.at(-1)?.spine === book.spine.length - 1 && r.scrollHeight - r.scrollTop - r.clientHeight < 3; };
+let toldAt = 0, resting, lastTop = 0;
+function scrolled() {
+  if (!view?.scrolls || view.roll.style.visibility === 'hidden' || !view.parts.length) return;
+  const top = view.roll.scrollTop, moved = Math.abs(top - lastTop); lastTop = top;
+  placeNow();
+  if (moved > 2 && moved < 400) { if (!view.card.classList.contains('writing')) shut(); if (view.side.hidden && view.aa.hidden && !box.querySelector('.top:hover, .foot:hover')) box.classList.remove('awake'); }
+  if (performance.now() - toldAt > 120) { toldAt = performance.now(); told(); }
+  grow(); clearTimeout(resting); resting = setTimeout(rested, 140);
+}
+function rested() {
+  if (!view?.scrolls || !view.parts.length) return;
+  view.mark = firstLetter(); told(); prune(); grow(true);
+  clearTimeout(timer); timer = setTimeout(save, 700);
+}
+// What comes above moves everything, so that is left until the hand rests, unless there is no time.
+async function grow(calm) {
+  const parts = view.parts, r = view.roll;
+  if (parts.growing) { parts.again ||= calm; return; }
+  parts.growing = true;
+  for (let n = 0; n < 40 && view?.parts === parts; n++) {
+    const s = r.clientHeight, more = parts.length;
+    if (parts.at(-1).spine < book.spine.length - 1 && r.scrollHeight - r.scrollTop - s < 3 * s) await extend(parts);
+    else if (parts[0].spine > 0 && r.scrollTop < (calm || parts.again ? 2.5 : .6) * s) await extend(parts, true);
+    else break;
+    if (parts.length === more) break;
+  }
+  parts.growing = parts.again = false;
+}
+function prune() {
+  const r = view.roll, parts = view.parts, far = 8 * r.clientHeight, here = parts.find(p => p.frame === frame);
+  if (parts.growing || !here) return;
+  const gone = parts.filter(p => p !== here && (topOf(p) + p.height < r.scrollTop - far || topOf(p) > r.scrollTop + r.clientHeight + far));
+  if (!gone.length) return;
+  keeping(here, () => { for (const p of gone) { p.watch?.disconnect(); p.box.remove(); parts.splice(parts.indexOf(p), 1); } view.end.hidden = parts.at(-1).spine < book.spine.length - 1; });
+}
+// The keyboard moves the text along, and more so when a key is held.
+let push = 0, pushing = false;
+function glide(by) {
+  const r = view.roll; visiting = false;
+  if (still.matches) { r.scrollTop += by; return; }
+  push = Math.max(-3 * r.clientHeight, Math.min(3 * r.clientHeight, push * by < 0 ? by : push + by));
+  if (pushing) return;
+  pushing = true; let before = performance.now();
+  const go = now => {
+    if (!view?.scrolls || view.roll !== r) { pushing = false; push = 0; return; }
+    const d = Math.sign(push) * Math.min(Math.abs(push), Math.max(1, Math.round(Math.abs(push) * (1 - Math.exp(-Math.min(50, now - before) / 80))))), was = r.scrollTop; before = now;
+    r.scrollTop += d; push -= d;
+    if (Math.abs(push) < 1 || r.scrollTop === was) { pushing = false; push = 0; } else requestAnimationFrame(go);
+  };
+  requestAnimationFrame(go);
 }
 
 // Whether a picture is ink on white paper, such as an ornament or a drawing. The page's own colours show through those.
@@ -187,16 +327,16 @@ function drawn(pic) {
   return white > n * n * .55 && [0, n - 1, n * (n - 1), n * n - 1].every(i => d[4 * i] > 235);
 }
 
-function listen(doc) {
+function listen(doc, p) {
   doc.addEventListener('keydown', keys);
-  doc.addEventListener('click', e => click(e, doc));
+  doc.addEventListener('click', e => click(e, doc, p));
   doc.addEventListener('auxclick', e => { if (e.target.closest?.('a')) e.preventDefault(); });  // would open the link outside Quire without asking
   doc.addEventListener('wheel', wheel, { passive: true });
   for (const kind of ['dragover', 'drop', 'dragstart']) doc.addEventListener(kind, e => e.preventDefault());
   doc.addEventListener('pointerdown', () => { view.aa.hidden = true; view.wasOpen = !view.card.hidden; shut(); });
-  doc.addEventListener('pointerup', () => setTimeout(() => { if (view && doc === frame.contentDocument) { hold(); picked(doc); } }));
-  doc.defaultView.addEventListener('scroll', () => { if (view && !view.sliding) hold(); }, { passive: true });  // selecting words pulls the page along
-  doc.addEventListener('mousemove', e => { const r = frame.getBoundingClientRect(), y = e.clientY + r.top; if (y < 80 || y > innerHeight - 90) wake(); });
+  doc.addEventListener('pointerup', () => setTimeout(() => { if (view && doc === p.frame.contentDocument) { hold(); picked(doc, p); } }));
+  doc.defaultView.addEventListener('scroll', () => { if (view?.scrolls) doc.defaultView.scrollTo(0, 0); else if (view && !view.sliding) hold(); }, { passive: true });  // selecting words pulls the page along
+  doc.addEventListener('mousemove', e => { const y = e.clientY + p.frame.getBoundingClientRect().top; if (y < 80 || y > innerHeight - 90) wake(); });
 }
 
 // -- letters and places --------------------------------------------------------------------------
@@ -207,8 +347,8 @@ function ruler(doc) {
   while (walk.nextNode()) { const count = letterCount(walk.currentNode.data); if (count) out.push({ node: walk.currentNode, from: n, count }); n += count; }
   return out;
 }
-function spot(n) {  // the letter that has n before it: [node, where it starts, where it ends]
-  const all = view.nodes; let low = 0, high = all.length - 1;
+function spot(n, all = view.nodes) {  // the letter that has n before it: [node, where it starts, where it ends]
+  let low = 0, high = all.length - 1;
   while (low < high) { const mid = (low + high + 1) >> 1; if (all[mid].from <= n) low = mid; else high = mid - 1; }
   const one = all[low];
   if (!one || n < 0 || n >= one.from + one.count) return null;
@@ -216,25 +356,25 @@ function spot(n) {  // the letter that has n before it: [node, where it starts, 
   for (const m of one.node.data.matchAll(/[\p{L}\p{N}]/gu)) if (left-- === 0) return [one.node, m.index, m.index + m[0].length];
   return null;
 }
-function stretch(from, length) {
-  const a = spot(from), z = spot(from + length - 1);
+function stretch(from, length, nodes = view.nodes) {
+  const a = spot(from, nodes), z = spot(from + length - 1, nodes);
   if (!a || !z) return null;
-  const r = frame.contentDocument.createRange(); r.setStart(a[0], a[1]); r.setEnd(z[0], z[2]);
+  const r = a[0].ownerDocument.createRange(); r.setStart(a[0], a[1]); r.setEnd(z[0], z[2]);
   return r;
 }
 // How many letters come before a point in the text.
-function lettersTo(node, offset) {
-  const r = frame.contentDocument.createRange(); r.setStart(node, offset);
+function lettersTo(node, offset, nodes = view.nodes) {
+  const r = node.ownerDocument.createRange(); r.setStart(node, offset);
   let n = 0;
-  for (const x of view.nodes) {
+  for (const x of nodes) {
     if (x.node === node) return x.from + letterCount(node.data.slice(0, offset));
     if (r.comparePoint(x.node, 0) >= 0) return x.from;
     n = x.from + x.count;
   }
   return n;
 }
-const bodyStyle = () => frame.contentWindow.getComputedStyle(frame.contentDocument.body), step = () => frame.clientWidth, isRtl = () => view.rtl;
-const pageOf = what => { const r = what.getClientRects?.()[0] || what.getBoundingClientRect(); return Math.floor((Math.abs(r.left + frame.contentWindow.scrollX) + 2) / step()); };
+const bodyStyle = () => frame.contentWindow.getComputedStyle(frame.contentDocument.body), step = () => view.scrolls ? view.roll.clientHeight : frame.clientWidth, isRtl = () => view.rtl;
+const pageOf = what => { const r = what.getClientRects?.()[0] || what.getBoundingClientRect(); return view.scrolls ? r.top / step() : Math.floor((Math.abs(r.left + frame.contentWindow.scrollX) + 2) / step()); };
 const remember = () => { visiting = false; view.trail.push({ spine: at, fraction: view.page / view.pages }); if (view.trail.length > 30) view.trail.shift(); };
 function goBack() { const to = view.trail.pop(); visiting = false; if (to) turnTo(() => show(to.spine, { ...to, kept: true }), -1); }
 
@@ -254,7 +394,7 @@ function measure() {
   view.heads = book.toc.map(t => { if (t.spine !== at) return t.spine < at ? -1 : Infinity; const el = t.fragment && doc.getElementById(t.fragment); return el ? pageOf(el) : 0; });
 }
 const placed = () => (isRtl() ? -1 : 1) * view.page * step();
-function hold() { const w = frame?.contentWindow; if (w && !view.sliding && Math.abs(w.scrollX - placed()) > 1) w.scrollTo(placed(), 0); }
+function hold() { if (view.scrolls) return; const w = frame?.contentWindow; if (w && !view.sliding && Math.abs(w.scrollX - placed()) > 1) w.scrollTo(placed(), 0); }
 function settle() {
   view.page = Math.max(0, Math.min(view.pages - 1, view.page));
   if (!view.sliding) frame.contentWindow.scrollTo(placed(), 0);
@@ -265,16 +405,16 @@ function settle() {
 function firstLetter() {
   const from = view.page * step();
   let low = 0, high = view.nodes.length - 1;
-  const starts = n => { const r = stretch(n.from + n.count - 1, 1); return r ? Math.abs(r.getBoundingClientRect().left + frame.contentWindow.scrollX) : 0; };
+  const along = r => view.scrolls ? r.getBoundingClientRect().top + 4 : Math.abs(r.getBoundingClientRect().left + frame.contentWindow.scrollX), starts = n => { const r = stretch(n.from + n.count - 1, 1); return r ? along(r) : 0; };
   while (low < high) { const mid = (low + high) >> 1; if (starts(view.nodes[mid]) < from) low = mid + 1; else high = mid; }
   const n = view.nodes[low];
   if (!n) return null;
   let a = n.from, z = n.from + n.count - 1;
-  while (a < z) { const mid = (a + z) >> 1, r = stretch(mid, 1); if (Math.abs(r.getBoundingClientRect().left + frame.contentWindow.scrollX) < from) a = mid + 1; else z = mid; }
+  while (a < z) { const mid = (a + z) >> 1, r = stretch(mid, 1); if (along(r) < from) a = mid + 1; else z = mid; }
   return a;
 }
-const percent = () => at === book.spine.length - 1 && view.page === view.pages - 1 ? 100 : 100 * (book.starts[at] + book.sizes[at] * view.page / view.pages) / book.total;
-const current = () => view.heads.findLastIndex(p => p <= view.page);
+const percent = () => (view.scrolls ? atEnd() : at === book.spine.length - 1 && view.page === view.pages - 1) ? 100 : 100 * (book.starts[at] + book.sizes[at] * view.page / view.pages) / book.total;
+const current = () => view.heads.findLastIndex(p => p <= view.page + (view.scrolls ? .2 : 0));
 // Minutes from here to a place: an entry of the contents, or the end of the book.
 function until(next) {
   if (!book.words) return null;
@@ -315,7 +455,7 @@ function save(now) {
 let moving;
 async function turnTo(change, by) {
   const how = still.matches ? '' : prefs.turn, way = isRtl() ? -by : by;
-  if (!how || !by) return change();
+  if (!how || !by || view.scrolls) return change();
   moving?.skipTransition?.(); moving?.finish?.(); moving = null;
   if (how === 'over' && document.startViewTransition) {
     root.dataset.turning = way > 0 ? 'on' : 'back';
@@ -341,6 +481,7 @@ function slide() {
   requestAnimationFrame(move);
 }
 export function turn(by) {
+  if (view?.scrolls) { if (view.roll.style.visibility === 'hidden') return; if (by > 0 && atEnd()) return ending(); return glide(by * (view.roll.clientHeight - 80)); }
   if (!view || frame.style.visibility === 'hidden') return;
   visiting = false; shut(); view.found = null; if (view.side.hidden && view.aa.hidden) box.classList.remove('awake');
   const next = view.page + by;
@@ -361,8 +502,23 @@ function chapterStep(by) {
 }
 
 // -- after something changed how the text runs ----------------------------------------------------
-function tune(key, value) { if (key) prefs[key] = value; savePrefs(); dress(); restyle(); if (!view.aa.hidden) looks(true); }
+function tune(key, value) {
+  if (key === 'columns' && value !== 'scroll') prefs.paged = value;
+  if (key) prefs[key] = value; savePrefs(); dress();
+  if (view.scrolls === (prefs.columns === 'scroll')) restyle();
+  else { const where = view.mark != null ? { letters: view.mark } : { fraction: view.page / view.pages }; set(); show(at, where).then(() => focusPage()).catch(fail); }
+  if (!view.aa.hidden) looks(true);
+}
 function restyle() {
+  if (view?.scrolls) {
+    const here = view.parts.find(p => p.frame === frame); if (!here) return;
+    const mark = view.mark, was = mark != null && stretch(mark, 1), above = was ? was.getBoundingClientRect().top + topOf(here) - view.roll.scrollTop : 0, part = view.page / view.pages, css = styles();
+    for (const p of view.parts) { const s = p.frame.contentDocument.getElementById('quire-style'); if (s) s.textContent = css; }
+    for (const p of view.parts) fit(p);
+    const now = mark != null && stretch(mark, 1);
+    enter(here); view.roll.scrollTop = topOf(here) + (now ? now.getBoundingClientRect().top - above : part * here.height);
+    placeNow(); view.mark = mark; told(); grow(true); return;
+  }
   const style = view && frame.contentDocument?.getElementById('quire-style');
   if (!style) return;
   const mark = view.mark, fraction = view.page / view.pages;
@@ -375,29 +531,31 @@ function looks(stay) {
   const a = view.aa; shut(); if (!stay && !a.hidden) { a.hidden = true; return; }
   a.hidden = false; wake(); view.side.hidden = innerWidth < 1100 ? true : view.side.hidden;
   const focus = [...a.querySelectorAll('button')].indexOf(document.activeElement);
-  a.replaceChildren(h('div', { class: 'papers', role: 'group', 'aria-label': 'Page colour' }, Object.entries(PAPERS).map(([k, [name, page, ink]]) => h('button', { type: 'button', style: { background: page, color: ink }, 'aria-pressed': String(prefs.theme === k), title: name, onclick: () => tune('theme', k) }, h('b', {}, 'Aa'), name))),
+  a.replaceChildren(...[h('div', { class: 'papers', role: 'group', 'aria-label': 'Page colour' }, Object.entries(PAPERS).map(([k, [name, page, ink]]) => h('button', { type: 'button', style: { background: page, color: ink }, 'aria-pressed': String(prefs.theme === k), title: name, onclick: () => tune('theme', k) }, h('b', {}, 'Aa'), name))),
     h('div', { class: 'sizes', role: 'group', 'aria-label': 'Text size' }, h('button', { type: 'button', 'aria-label': 'Smaller text', disabled: prefs.size <= 12, onclick: () => tune('size', prefs.size - 1) }, 'A'), h('span', {}, prefs.size), h('button', { type: 'button', 'aria-label': 'Larger text', disabled: prefs.size >= 40, onclick: () => tune('size', prefs.size + 1) }, 'A')),
     h('div', { class: 'faces', role: 'group', 'aria-label': 'Typeface' }, Object.entries(FACES).map(([k, [name, face]]) => h('button', { type: 'button', style: { fontFamily: face }, 'aria-pressed': String(faceOf() === k), onclick: () => setFace(k) }, name))),
     seg('Lines', Object.entries(SPACES).map(([k, [t]]) => [k, t]), prefs.space || '', k => tune('space', k)), seg('Width', Object.entries(WIDTHS).map(([k, [t]]) => [k, t]), prefs.width || '', k => tune('width', k)),
-    seg('Edges', [['', 'Book\u2019s'], ['left', 'Left'], ['both', 'Even']], prefs.align || '', k => tune('align', k)), seg('Pages', [['', 'Automatic'], ['one', 'One'], ['two', 'Two']], prefs.columns || '', k => tune('columns', k)),
-    h('div', { class: 'turning' }, seg('Turning a page', Object.entries(TURNS), prefs.turn || '', k => tune('turn', k))));
+    seg('Edges', [['', 'Book\u2019s'], ['left', 'Left'], ['both', 'Even']], prefs.align || '', k => tune('align', k)), seg('Pages', [['', 'Auto'], ['one', 'One'], ['two', 'Two'], ['scroll', 'Scroll']], prefs.columns || '', k => tune('columns', k)),
+    !view.scrolls && h('div', { class: 'turning' }, seg('Turning a page', Object.entries(TURNS), prefs.turn || '', k => tune('turn', k)))].filter(Boolean));
   if (stay && focus >= 0) a.querySelectorAll('button')[focus]?.focus();
 }
 
 // -- highlights -----------------------------------------------------------------------------------
-function paint() {
-  const w = frame?.contentWindow, doc = frame?.contentDocument;
-  if (!view?.nodes.length || !doc?.body) return;
-  view.shown = book.marks.filter(m => m.spine === at && m.kind === 'highlight' && m.length).map(m => ({ m, range: stretch(m.letters, m.length) })).filter(x => x.range);
-  if (!w.CSS?.highlights || !w.Highlight) return;  // an older browser still has them in the panel
-  const put = (name, ranges) => ranges.length ? w.CSS.highlights.set(name, new w.Highlight(...ranges)) : w.CSS.highlights.delete(name);
-  for (const k of Object.keys(MARKERS)) put(k, view.shown.filter(x => x.m.colour === k).map(x => x.range));
-  put('noted', view.shown.filter(x => x.m.note).map(x => x.range)); put('found', view.found ? [view.found] : []);
+function paint(only) {
+  for (const p of only ? [only] : view?.parts || []) {
+    const w = p.frame.contentWindow, doc = p.frame.contentDocument;
+    if (!p.nodes.length || !doc?.body) continue;
+    p.shown = book.marks.filter(m => m.spine === p.spine && m.kind === 'highlight' && m.length).map(m => ({ m, range: stretch(m.letters, m.length, p.nodes) })).filter(x => x.range);
+    if (!w.CSS?.highlights || !w.Highlight) continue;  // an older browser still has them in the panel
+    const put = (name, ranges) => ranges.length ? w.CSS.highlights.set(name, new w.Highlight(...ranges)) : w.CSS.highlights.delete(name);
+    for (const k of Object.keys(MARKERS)) put(k, p.shown.filter(x => x.m.colour === k).map(x => x.range));
+    put('noted', p.shown.filter(x => x.m.note).map(x => x.range)); put('found', view.found?.range && view.found.spine === p.spine ? [view.found.range] : []);
+  }
 }
 const shut = () => { if (view) { view.card.hidden = true; view.card.className = 'pop'; } };
 // Something small beside some words on the page.
 function beside(range, kind, ...kids) {
-  const c = view.card, f = frame.getBoundingClientRect(), all = [...range.getClientRects()].filter(r => r.width && r.right > 0 && r.left < f.width), first = all[0] || range.getBoundingClientRect(), last = all.at(-1) || first;
+  const c = view.card, f = range.startContainer.ownerDocument.defaultView.frameElement.getBoundingClientRect(), all = [...range.getClientRects()].filter(r => r.width && r.right > 0 && r.left < f.width), first = all[0] || range.getBoundingClientRect(), last = all.at(-1) || first;
   c.className = `pop ${kind}`; c.replaceChildren(...kids.flat(2).filter(Boolean)); c.hidden = false;
   const w = c.offsetWidth, tall = c.offsetHeight, mid = f.left + (first.left + first.right) / 2, above = f.top + first.top - tall - 10, below = f.top + last.bottom + 10;
   c.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, mid - w / 2))}px`;
@@ -405,25 +563,25 @@ function beside(range, kind, ...kids) {
 }
 const pens = (now, pick) => h('div', { class: 'pens', role: 'group', 'aria-label': 'Highlight' }, Object.entries(MARKERS).map(([k, [rgb, name]]) => h('button', { type: 'button', style: { '--pen': `rgb(${rgb})` }, title: name, 'aria-label': `Highlight ${name.toLowerCase()}`, 'aria-pressed': String(k === now), onclick: () => pick(k) })));
 const small = (pic, label, run) => h('button', { type: 'button', class: 'icon', title: label, 'aria-label': label, onclick: run }, icon(pic));
-function picked(doc) {
+function picked(doc, p) {
   const s = doc.getSelection(), text = s?.toString().trim();
   if (!text || !s.rangeCount || s.isCollapsed) return;
-  const range = s.getRangeAt(0).cloneRange(), from = lettersTo(range.startContainer, range.startOffset), length = lettersTo(range.endContainer, range.endOffset) - from;
+  const range = s.getRangeAt(0).cloneRange(), from = lettersTo(range.startContainer, range.startOffset, p.nodes), length = lettersTo(range.endContainer, range.endOffset, p.nodes) - from;
   if (length < 1) return;
-  const what = { text, from, length }, done = () => { s.removeAllRanges(); shut(); };
+  const what = { text, from, length, spine: p.spine }, done = () => { s.removeAllRanges(); shut(); };
   view.picked = what;
   beside(range, 'tools', pens(null, k => mark(what, k).then(done).catch(fail)), small('note', 'Write a note', () => mark(what, prefs.pen || 'yellow').then(m => { done(); noteOn(m); }).catch(fail)), small('copy', 'Copy', () => copy(text).then(done)),
     text.length < 60 && small('book', 'Look it up', () => meaning(range, text)), text.length < 80 && small('search', 'Search the book for it', () => { done(); find(text); }));
 }
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { fail(new Error('Copying didn\u2019t work.')); } }
-async function mark({ text, from, length }, colour) {
+async function mark({ text, from, length, spine }, colour) {
   prefs.pen = colour; savePrefs();
-  const { mark: m } = await api(`/api/read/${id}/marks`, { method: 'POST', json: { kind: 'highlight', spine: at, letters: from, length, percent: percent(), text, colour } });
+  const { mark: m } = await api(`/api/read/${id}/marks`, { method: 'POST', json: { kind: 'highlight', spine, letters: from, length, percent: percent(), text, colour } });
   book.marks.push(m); book.marks.sort((a, b) => a.spine - b.spine || a.letters - b.letters); changed();
   return m;
 }
 const changed = () => { paint(); told(); if (!view.side.hidden && view.tab === 'marks') side('marks'); };
-const rangeFor = m => view.shown.find(x => x.m === m)?.range || view.paper.getBoundingClientRect && stretch(m.letters, 1);
+const rangeFor = m => { const p = view.parts.find(x => x.spine === m.spine); return p?.shown?.find(x => x.m === m)?.range || p && stretch(m.letters, 1, p.nodes); };
 async function change(m, what) { await api(`/api/marks/${m.id}`, { method: 'PUT', json: what }); Object.assign(m, what); changed(); }
 async function drop(m) { shut(); try { await api(`/api/marks/${m.id}`, { method: 'DELETE' }); book.marks = book.marks.filter(x => x !== m); changed(); } catch (e) { fail(e); } }
 function openMark(m) {
@@ -432,10 +590,11 @@ function openMark(m) {
     m.own && small('note', m.note ? 'Edit the note' : 'Write a note', () => noteOn(m)), small('copy', 'Copy', () => copy(m.text).then(shut)), m.own && small('bin', 'Remove', () => drop(m))));
 }
 function noteOn(m) {
-  const range = rangeFor(m), text = h('textarea', { rows: 3, maxlength: 20000, placeholder: 'What do you think?', 'aria-label': 'Note', value: m.note, onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') shut(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) keep(); } });
+  const range = rangeFor(m); if (!range) return;
+  const text = h('textarea', { rows: 3, maxlength: 20000, placeholder: 'What do you think?', 'aria-label': 'Note', value: m.note, onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') shut(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) keep(); } });
   const keep = () => change(m, { note: text.value.trim() }).then(shut).catch(fail);
   beside(range, 'writing', text, h('div', { class: 'line' }, h('button', { type: 'button', class: 'plain', onclick: shut }, 'Cancel'), h('button', { type: 'button', class: 'primary', onclick: keep }, 'Save')));
-  text.focus();
+  text.focus({ preventScroll: true });
 }
 async function meaning(range, text) {
   const wait = [h('b', {}, text), h('p', { class: 'dim' }, 'Looking it up')];
@@ -449,7 +608,7 @@ async function meaning(range, text) {
 // -- bookmarks ------------------------------------------------------------------------------------
 function bookmarkHere() {
   const from = view.mark ?? 0, next = view.page + 1 < view.pages;
-  return book.marks.find(m => m.kind === 'bookmark' && m.spine === at && m.own && (() => { const r = stretch(m.letters, 1); return r ? pageOf(r) === view.page : m.letters === from && !next; })());
+  return book.marks.find(m => m.kind === 'bookmark' && m.spine === at && m.own && (() => { const r = stretch(m.letters, 1); return r ? view.scrolls ? pageOf(r) > view.page - .02 && pageOf(r) < view.page + .95 : pageOf(r) === view.page : m.letters === from && !next; })());
 }
 async function ribbon() {
   const now = bookmarkHere();
@@ -460,7 +619,7 @@ async function ribbon() {
 
 // -- the panel: contents, highlights, search -------------------------------------------------------
 function toggleSide(tab) {
-  if (!view.side.hidden && view.tab === tab) { view.side.hidden = true; box.classList.remove('sided'); wake(); frame.focus(); return restyle(); }
+  if (!view.side.hidden && view.tab === tab) { view.side.hidden = true; box.classList.remove('sided'); wake(); focusPage(); return restyle(); }
   const was = view.side.hidden; view.side.hidden = false; box.classList.add('sided'); side(tab); wake(); if (was) restyle();
 }
 function side(tab) {
@@ -495,20 +654,21 @@ function side(tab) {
 function find(text) { view.sought = text; if (view.side.hidden) toggleSide('search'); else side('search'); }
 
 // -- clicking on the page --------------------------------------------------------------------------
-function click(e, doc) {
+function click(e, doc, p) {
   const a = e.target.closest?.('a');
-  if (a) return follow(e, a, doc);
+  if (a) return follow(e, a, doc, p);
   if (doc.getSelection()?.toString()) return;
-  const x = e.clientX, on = view.shown?.findLast(({ range }) => [...range.getClientRects()].some(r => x >= r.left && x <= r.right && e.clientY >= r.top && e.clientY <= r.bottom));
+  const x = e.clientX, on = p.shown?.findLast(({ range }) => [...range.getClientRects()].some(r => x >= r.left && x <= r.right && e.clientY >= r.top && e.clientY <= r.bottom));
   if (on) return openMark(on.m);
   const pic = e.target.closest?.('img, image');
   if (pic && pic.getBoundingClientRect().width > 60) return enlarge(pic.currentSrc || pic.src || new URL(pic.getAttribute('href') || pic.getAttributeNS('http://www.w3.org/1999/xlink', 'href'), doc.baseURI).href, pic.getAttribute('alt'));
   if (view.wasOpen) { view.wasOpen = false; return; }
   if (!view.side.hidden && innerWidth < 1100) return toggleSide(view.tab);
+  if (view.scrolls) return bars();
   const share = x / frame.clientWidth;
   if (share < .3) turn(book.rtl ? 1 : -1); else if (share > .7) turn(book.rtl ? -1 : 1); else if (box.classList.contains('awake')) box.classList.remove('awake'); else wake(5000);
 }
-async function follow(e, a, doc) {
+async function follow(e, a, doc, p) {
   e.preventDefault();
   const href = a.getAttribute('href') ?? a.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
   if (href === null || !URL.canParse(href, doc.baseURI)) return;
@@ -520,7 +680,7 @@ async function follow(e, a, doc) {
   if (!fragment || !(/noteref/.test(kind) || /^[[(]?(\d{1,4}|[*\u2020\u2021\u00a7]+|[ivx]{1,5}|[a-z])[\])]?\.?$/i.test(says))) return go();
   const range = doc.createRange(); range.selectNodeContents(a);
   try {
-    const there = i === at ? doc : new DOMParser().parseFromString(await (await fetch(book.spine[i])).text(), 'application/xhtml+xml');
+    const there = i === p.spine ? doc : new DOMParser().parseFromString(await (await fetch(book.spine[i])).text(), 'application/xhtml+xml');
     let el = there.getElementById(fragment);
     if (el && !el.textContent.trim().replace(/^[\W\d]+$/, '')) el = el.closest('p, li, aside, div, dd, td') || el.parentElement;
     else if (el && /^(a|span|sup|b|i)$/i.test(el.localName)) el = el.closest('p, li, aside, dd, td, div') || el;
@@ -530,7 +690,7 @@ async function follow(e, a, doc) {
   } catch { go(); }
 }
 function enlarge(src, alt) {
-  const pic = h('img', { src, alt: alt || '', draggable: 'false' }), close = () => { layer.remove(); frame.focus(); }, layer = h('div', { class: 'large', role: 'dialog', 'aria-label': alt || 'Picture', tabindex: -1, onclick: close, onkeydown: e => { e.stopPropagation(); if (['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); close(); } } }, pic);
+  const pic = h('img', { src, alt: alt || '', draggable: 'false' }), close = () => { layer.remove(); focusPage(); }, layer = h('div', { class: 'large', role: 'dialog', 'aria-label': alt || 'Picture', tabindex: -1, onclick: close, onkeydown: e => { e.stopPropagation(); if (['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); close(); } } }, pic);
   let size = 1;
   layer.addEventListener('wheel', e => { e.preventDefault(); size = Math.max(1, Math.min(6, size * (e.deltaY < 0 ? 1.15 : .87))); const r = pic.getBoundingClientRect(); if (size > 1) pic.style.transformOrigin = `${Math.max(0, Math.min(100, 100 * (e.clientX - r.left) / r.width))}% ${Math.max(0, Math.min(100, 100 * (e.clientY - r.top) / r.height))}%`; pic.style.transform = `scale(${size})`; }, { passive: false });
   box.append(layer); layer.focus();
@@ -540,7 +700,7 @@ function enlarge(src, alt) {
 async function ending() {
   if (box.querySelector('.ending')) return;
   save(true);
-  const b = book.book, close = () => { layer.remove(); frame.focus(); }, stars = h('div', { class: 'stars', role: 'group', 'aria-label': 'Your rating' }), next = h('div', { class: 'next' });
+  const b = book.book, close = () => { layer.remove(); focusPage(); }, stars = h('div', { class: 'stars', role: 'group', 'aria-label': 'Your rating' }), next = h('div', { class: 'next' });
   let gave = b.rating || 0;
   const rate = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map(n => h('button', { type: 'button', 'aria-label': `${n} ${n === 1 ? 'star' : 'stars'}`, 'aria-pressed': String(gave >= n), onclick: async () => { gave = gave === n ? 0 : n; rate(); try { await api(`/api/books/${id}`, { method: 'PATCH', json: { rating: gave } }); } catch (e) { fail(e); } } }, icon('star'))));
   rate();
@@ -555,7 +715,7 @@ async function ending() {
 
 // -- the mouse wheel, the keyboard and the window --------------------------------------------------
 let wheelAt = 0;
-function wheel(e) { if (Math.abs(e.deltaY) < 8 || Date.now() - wheelAt < 260) return; wheelAt = Date.now(); turn(e.deltaY > 0 ? 1 : -1); }
+function wheel(e) { if (view?.scrolls) { visiting = false; push = 0; return; } if (Math.abs(e.deltaY) < 8 || Date.now() - wheelAt < 260) return; wheelAt = Date.now(); turn(e.deltaY > 0 ? 1 : -1); }
 export function keys(e) {
   if (box.hidden || e.defaultPrevented) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key, held = e.ctrlKey || e.metaKey;
@@ -563,7 +723,7 @@ export function keys(e) {
     e.preventDefault();
     if (!view) return leave();
     const over = box.querySelector('.large, .ending');
-    if (over) { over.remove(); return frame.focus(); }
+    if (over) { over.remove(); return focusPage(); }
     if (!view.card.hidden) return shut();
     if (!view.aa.hidden) { view.aa.hidden = true; return; }
     return view.side.hidden ? leave() : toggleSide(view.tab);
@@ -572,7 +732,8 @@ export function keys(e) {
   if (held && key === 'f') { e.preventDefault(); return view.side.hidden || view.tab !== 'search' ? toggleSide('search') : view.side.querySelector('input').focus(); }
   if (held || e.altKey || box.querySelector('.ending, .large')) return;
   const onButton = e.target.tagName === 'BUTTON', by = { ArrowRight: book.rtl ? -1 : 1, ArrowLeft: book.rtl ? 1 : -1, PageDown: 1, PageUp: -1, ArrowDown: 1, ArrowUp: -1, ' ': onButton ? 0 : e.shiftKey ? -1 : 1 }[e.key];
-  const run = by ? () => turn(by) : { t: () => toggleSide('contents'), h: () => toggleSide('marks'), b: ribbon, p: () => { const b = view.top.querySelector('.leaves'); if (!b.hidden) b.click(); }, '[': () => chapterStep(-1), ']': () => chapterStep(1), '+': () => tune('size', Math.min(40, prefs.size + 1)), '=': () => tune('size', Math.min(40, prefs.size + 1)), '-': () => tune('size', Math.max(12, prefs.size - 1)), Home: () => { remember(); show(0); } }[key];
+  const line = view.scrolls && { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const run = line ? () => glide(line * 90) : by ? () => turn(by) : { t: () => toggleSide('contents'), h: () => toggleSide('marks'), b: ribbon, p: () => { const b = view.top.querySelector('.leaves'); if (!b.hidden) b.click(); }, s: () => view.top.querySelector('.roller').click(), '[': () => chapterStep(-1), ']': () => chapterStep(1), '+': () => tune('size', Math.min(40, prefs.size + 1)), '=': () => tune('size', Math.min(40, prefs.size + 1)), '-': () => tune('size', Math.max(12, prefs.size - 1)), Home: () => { remember(); show(0); } }[key];
   if (run) { e.preventDefault(); run(); }
 }
 let resizing;

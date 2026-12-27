@@ -67,7 +67,7 @@ export function readingList(q) {
     const some = key => { const p = parts.find(x => x.key === key), books = p.ids.map(i => by.get(i)); return { key, total: p.total, books, open: () => q.filter('status', key), press: key === 'want' && books.length > 0 && ['Read', () => q.read(books[0].id)], takes: el => q.takesBooks(el, () => mark(key, [...S.picked])) }; };
     const posts = { key: 'later', total: later.books.length, books: later.books, open: () => later.books.length ? q.filter('list', String(later.list)) : later.setUp(), press: later.books.length ? ['Read', () => q.read(later.books[0].id)] : ['Set it up', later.setUp], takes: el => el };
     const own = parts.filter(p => p.id).map(p => ({ l: { id: p.id, name: p.name }, total: p.total, books: p.ids.map(i => by.get(i)) }));
-    content.replaceChildren(h('div', { class: 'readings' }, reading, h('section', { class: 'own' }, h('header', {}, h('h2', {}, 'Lists')), h('div', { class: 'own-and-fixed' }, mineFirst(shelves(own, lend)), permanent([some('want'), posts, some('read')])))));
+    content.replaceChildren(h('div', { class: 'readings' }, reading, h('section', { class: 'own' }, h('header', {}, h('h2', {}, 'Lists')), permanent([some('want'), posts, some('read')]), mineFirst(shelves(own, lend)))));
   }
   return { draw, onto, status, listMenu, listDialog, tools };
 }

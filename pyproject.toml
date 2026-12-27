@@ -1,6 +1,6 @@
 [project]
 name = "quire"
-version = "0.3.0"
+version = "0.3.1"
 description = "A local ebook library with Kindle transfer"
 requires-python = ">=3.11"
 dependencies = ["flask>=3", "waitress>=3", "lxml>=5", "pillow>=10", "pypdfium2>=4.30",

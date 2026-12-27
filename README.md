@@ -8,7 +8,7 @@ convert them, and move them to and from a Kindle or Kobo.
 | | |
 |---|---|
 | ![A book's own page, with its cover, rating, length and description](docs/book.webp) | ![Discover, with recommended books and their ratings](docs/discover.webp) |
-| ![The reader with two pages and two highlights](docs/reader.webp) | ![The reading list, with two lists beside Want to read, Blogs to read and Completed](docs/reading-list.webp) |
+| ![The reader with two pages and two highlights](docs/reader.webp) | ![The reading list, with Want to read, Blogs to read and Completed above two other lists](docs/reading-list.webp) |
 
 ## Start
 
@@ -106,7 +106,7 @@ Press *Read* on a book. Turn pages with the arrow keys, the mouse wheel, or a cl
 
 - **Aa** sets the page colour, text size, typeface, line spacing and width. The typefaces are those common in books that your computer has, such as
   Garamond and Baskerville. A book opens in its own typeface, and one you pick is kept for that book. Pages turn at once, or slide, fade or drift if you
-  prefer. Next to *Aa*, switch between one page and two.
+  prefer. Next to *Aa*, switch between one page and two, or press *Scroll* to read the whole book as one long page.
 - Select words to highlight them in four colours, write a note, copy them, look them up, or search the book for them.
 - The panel at the left holds the contents with the time each chapter takes, your highlights and bookmarks, and a search of the whole book.
   Highlights from your Kindle or Kobo are in there too.
@@ -118,7 +118,7 @@ Press *Read* on a book. Turn pages with the arrow keys, the mouse wheel, or a cl
 | ← → or Space | Turn the page |
 | [ ] | The chapter before or after |
 | T, H, Ctrl F (⌘F) | Contents, highlights, search |
-| B, P | Bookmark the page, one page or two |
+| B, P, S | Bookmark the page, one page or two, scroll or turn pages |
 | + − | Text size |
 
 Your place carries over from the Kindle. Highlights you make in Quire stay in Quire. *Look it up* sends the word to Wiktionary and Wikipedia; everything else
@@ -129,7 +129,7 @@ stays on your computer.
 ![Following, with new posts from four made-up blogs](docs/following.webp)
 
 **Following**, in the sidebar, brings you the new posts of the blogs, newsletters and magazines you choose. Press *Follow* and paste the address of any page of
-the site. *New* shows what you haven't opened from the past month, and *All* everything from the past year. Older posts are on the site's own page. Click a post to read it, press *Read later* to keep it
+the site. If the site has no feed, Quire reads the posts from the page that lists them. *New* shows what you haven't opened from the past month, and *All* everything from the past year. Older posts are on the site's own page. Click a post to read it, press *Read later* to keep it
 in *Blogs to read*, or send it to your Kindle. Quire looks for new posts while it is open.
 
 **Save to Quire** is a button for your browser. Open *Blogs to read* in the reading list, press *Save from your browser*, and drag the button onto your

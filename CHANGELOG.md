@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.1
+
+- The reader can scroll. Press *Scroll* at the top, or S, and the whole book is one long page, with each chapter running on into the next. Your place, highlights, bookmarks, search and contents work as they do with pages, which stay the way books open until you change it.
+- Going back to a chapter you had already read could show an empty page. It no longer does.
+- *Following* also takes sites that have no feed. Quire reads the posts from the page that lists them.
+- A post without a picture gets the site's own icon on its cover.
+- In the reading list, *Want to read*, *Blogs to read* and *Completed* have a row to themselves, above your own lists.
+
 ## 0.3.0
 
 - Searching the library also searches inside your books. The passages show under the books that match, with the words marked, and open in the reader at that place. Put words in quotation marks to find them in a row.

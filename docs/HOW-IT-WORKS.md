@@ -29,6 +29,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/marks.py` | Highlights, notes and bookmarks made in the reader, the search inside a book, and looking words up |
 | `quire/inside.py` | Searching inside the books of the library |
 | `quire/webshelf.py` | The sites you follow, their posts, and pages kept with *Save to Quire* |
+| `quire/postlist.py` | Finding the posts on a page that lists them, for sites without a feed |
 | `quire/ideas/` | Reading aids, looks and other extras |
 | `quire/static/` | The page: `app.js` the library, `explore.js` Discover, `reading.js` the reading list, `lists.js` your lists, `picker.js` choosing books for a list, `reorder.js` dragging lists into order, `webreads.js` and `postfronts.js` Following and its covers, `save.html` what *Save to Quire* opens, `inside.js` passages found in books, `reader.js` the reader, `welcome.js` the first-time guide, `mailing.js` setting up email, `folders.js`, `motion.js` and `symbols.js` the category folders, `moves.js` books moving from place to place, `rightclick.js` the menus, `closeup.js` the cover you can bend, `vitals.js` the row of figures, `themes.js` sorting into themes, `ui.js` shared pieces |
 
@@ -63,6 +64,9 @@ folder and reads highlights, notes and places there. It never writes to the Kobo
 Each part of a book is a page in a sandboxed frame, laid out in columns as wide as the window, and turning a page scrolls by one of them. A place is the part and how
 many letters and digits come before it, counted as in `sidecar.py`, so places, highlights and search results hold for any text size. Highlights are drawn with the
 CSS Custom Highlight API and never change the book's own page. Those made in Quire are in `clippings` with the exact words in `placed`.
+
+When the book scrolls, the parts stand under each other, each in a frame as tall as its text. `view.parts` has those that are laid out: the ones near the window are
+fetched before they come into sight, and those far away are let go. `frame`, `at` and `view.nodes` belong to the part being read, so a place means the same in both.
 
 ## Adding an extra
 
@@ -103,7 +107,7 @@ The one-line install (`install.ps1`, `install.sh`) and the link in the README do
 folder called `quire`:
 
 ```
-git archive --format=zip --prefix=quire/ -o quire.zip v0.3.0
+git archive --format=zip --prefix=quire/ -o quire.zip v0.3.1
 ```
 
 Both scripts come from the `main` branch. For trying them, `QUIRE_ZIP` is a zip file to use in place of the download, `QUIRE_DIR` where Quire goes, and with
