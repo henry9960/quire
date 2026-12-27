@@ -335,7 +335,7 @@ class Service:
         stopped = self.jobs.shutdown() and not busy
         self.devices.close()
         # The library is closed under nobody: Python crashes when that happens in the middle of a question. One that waits for the internet may take too long.
-        end = time.monotonic() + 2
+        end = time.monotonic() + .6
         for t in filter(None, [*self.errands.threads, self._looking]):
             t.join(max(0, end - time.monotonic()))
             stopped = stopped and not t.is_alive()

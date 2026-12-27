@@ -333,7 +333,7 @@ def test_closing_waits(tmp_path, monkeypatch):
 
         def look(s=s, lib=lib, begun=begun, over=over, wrong=wrong):
             begun.set()
-            over.wait(10) if long else time.sleep(.3)  # the internet is slow
+            over.wait(10) if long else time.sleep(.1)  # the internet is slow
             try:
                 lib.setting("looked")
             except Exception as e:
@@ -342,7 +342,7 @@ def test_closing_waits(tmp_path, monkeypatch):
         s.fetch_ahead()
         assert begun.wait(5)
         began = time.monotonic()
-        assert s.close() is not long and time.monotonic() - began < 4
+        assert s.close() is not long and time.monotonic() - began < 3
         assert bool(lib._connections) is long  # still open for the one that didn't stop
         over.set()
         s._looking.join(5)
