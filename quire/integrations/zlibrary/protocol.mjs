@@ -7,7 +7,7 @@ export function failure(text) {
   if (/HTTP\D{0,15}429|status(?: code)?\D{0,15}429|429 Too Many|rate.limit/i.test(text)) return 'rate';
   if (/HTTP\D{0,15}503|status(?: code)?\D{0,15}503|503 Service/i.test(text)) return 'unavailable';
   if (/virtual environment not found|\.venv is corrupted|no module named|cannot find (?:module|package)|ENOENT|nltk_data|Resource.*punkt.*not found/i.test(text)) return 'setup';
-  if (/credentials|login failed|sign.in|unauthorized|401|403/i.test(text)) return 'auth';
+  if (/client error '4.*\/user\/login|credentials|login failed|sign.in|unauthorized|401|403/i.test(text)) return 'auth';
   if (/timed?\s*out|timeout/i.test(text)) return 'timeout';
   return 'upstream';
 }

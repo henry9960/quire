@@ -14,12 +14,12 @@ from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent / "node_modules" / "zlibrary-mcp"
 CODES = (("blocked", r"diamwall|cloudflare|anti.bot|browser check"),
-         ("link", r"no download link|empty file|(?:404|410) (?:not found|gone)"),
          ("unreachable", r"^Connect(?:Error|Timeout)|getaddrinfo|nodename nor servname|name resolution|connection attempts failed|certificate_verify"),
          ("html", r"expected json|non-json|jsondecodeerror|unexpected token.*<|html instead"),
          ("rate", r"HTTP\D{0,15}429|status(?: code)?\D{0,15}429|429 Too Many|rate.limit"),
          ("unavailable", r"HTTP\D{0,15}503|status(?: code)?\D{0,15}503|503 Service"),
-         ("auth", r"credentials|login failed|sign.in|unauthorized|401|403"),
+         ("link", r"no download link|empty file|(?:404|410) (?:not found|gone)"),
+         ("auth", r"client error '4.*/user/login|credentials|login failed|sign.in|unauthorized|401|403"),
          ("timeout", r"timed?\s*out|timeout"))
 
 

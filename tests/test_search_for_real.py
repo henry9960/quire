@@ -128,6 +128,13 @@ def website(tmp_path, monkeypatch):
     server.server_close()
 
 
+def test_a_refused_login_is_called_that(website, monkeypatch):
+    monkeypatch.setenv("ZLIBRARY_PASSWORD", "wrong")
+    problem, = Finder().search("Emma")["problems"]
+    zlibrary_source.shut_session()
+    assert "Check your email and password" in problem["message"]
+
+
 def test_search_and_download(website, tmp_path):
     finder, began = Finder(), time.monotonic()
     answer = finder.search("Emma")

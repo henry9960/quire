@@ -269,7 +269,8 @@ for line in sys.stdin:
 @pytest.mark.parametrize('said, code', [('ConnectError: [Errno 8] nodename nor servname provided, or not known', 'unreachable'), ('ConnectError: All connection attempts failed', 'unreachable'),
     ('ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed', 'unreachable'), ('ConnectTimeout: ', 'unreachable'), ('ReadTimeout: timed out', 'timeout'),
     ('RuntimeError: EAPI returned no download link for book 14031. Response: {}', 'link'), ("HTTPStatusError: Client error '404 Not Found' for url", 'link'),
-    ('RuntimeError: EAPI login failed: {}', 'auth'), ('RuntimeError: DiamWall block page', 'blocked'), ('OSError: No such file', 'upstream')])
+    ('RuntimeError: EAPI login failed: {}', 'auth'), ("HTTPStatusError: Client error '400 Bad Request' for url 'https://example.org/eapi/user/login'", 'auth'),
+    ("HTTPStatusError: Client error '429 Too Many Requests' for url 'https://example.org/eapi/user/login'", 'rate'), ('RuntimeError: DiamWall block page', 'blocked'), ('OSError: No such file', 'upstream')])
 def test_what_went_wrong_is_told_apart(said, code):
     from quire.integrations.zlibrary import session
     name, _, words = said.partition(': ')

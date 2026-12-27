@@ -21,7 +21,7 @@ test('structured and JSON text results decode; malformed responses fail', () => 
 });
 test('upstream errors are classified without invented quota warnings', () => {
   for (const [text, code] of [['DiamWall HTTP 503','blocked'], ['HTTP 429','rate'], ['HTTP 503','unavailable'],
-    ['JSONDecodeError','html'], ['EAPI login failed','auth'], ['EAPI returned no download link for book 14031','link'], ['ConnectError: All connection attempts failed','unreachable'], ['No module named httpx','setup'],
+    ['JSONDecodeError','html'], ['EAPI login failed','auth'], ["Client error '400 Bad Request' for url 'https://example.org/eapi/user/login'",'auth'], ['EAPI returned no download link for book 14031','link'], ['ConnectError: All connection attempts failed','unreachable'], ['No module named httpx','setup'],
     ["Cannot find package 'zlibrary-mcp' imported from bridge.mjs",'setup'], ['This usually means .venv is corrupted','setup']]) {
     assert.equal(failure(text), code);
     assert.throws(() => unwrap({isError:true,content:[{type:'text',text}]}), {code});
