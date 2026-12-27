@@ -39,7 +39,9 @@ def x(bench, book, key):
 # -- edges -------------------------------------------------------------------------------
 def test_edges(bench):
     book = add(bench, "The Lamp Room")
-    assert x(bench, book, "edges") == {"words": bench.s.text(book).words, "marks": []}
+    assert x(bench, book, "edges") == {"words": bench.s.text(book).words, "speed": 240, "marks": []}
+    bench.client().put("/api/settings/speed", json={"speed": 300})
+    assert x(bench, book, "edges")["speed"] == 300 == bench.client().get("/api/settings")["speed"]
     bench.send(book)
     bench.mark("The Lamp Room", "Ada Quill", "Mr Ferris kept the key on a string.", note="why?")
     bench.mark("The Lamp Room", "Ada Quill", "The storm went on through night number 59, and the light turned.")

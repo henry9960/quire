@@ -1,4 +1,4 @@
-"""Set up Find books on this computer: python -m quire.setup_search. Quire runs it by itself when Find books is first opened.
+"""Set up the Z-Library search on this computer: python -m quire.setup_search. Quire runs it by itself when it is first needed.
 
 Works on Windows and on a Mac, with the standard library only. Everything goes inside this app's folder, in node_modules, except
 Node.js and uv: when the computer doesn't have them, Quire fetches its own copies into .quire in the user's folder.
@@ -148,7 +148,7 @@ def python_ready(env: dict[str, str]) -> bool:
 
 
 def tools(node: str, env: dict[str, str]) -> list[str]:
-    """Start the server as Find books does and ask for its tools. This needs no login."""
+    """Start the server as Discover does and ask for its tools. This needs no login."""
     try:
         said = subprocess.run([node, str(HERE / "bridge.mjs")], input='{"operation": "inspect"}', env=env, capture_output=True,
                               text=True, encoding="utf-8", timeout=90).stdout
@@ -183,7 +183,7 @@ def main() -> int:
     with alone() as free:
         if free:
             return _main()
-    print("Find books is already being set up. Wait for that to finish.", file=sys.stderr)
+    print("The Z-Library search is already being set up. Wait for that to finish.", file=sys.stderr)
     return BUSY
 
 
@@ -195,7 +195,7 @@ def _main() -> int:
         if not names:
             uv = find_uv()
             env = surroundings(node)
-            print("Setting up Find books. This happens once on each computer and needs the internet.", flush=True)
+            print("Setting up the Z-Library search. This happens once on each computer and needs the internet.", flush=True)
             install(node, uv, env)
             say("Checking that it works", 0.93)
             names = ready(node, env)
@@ -208,8 +208,8 @@ def _main() -> int:
     except KeyboardInterrupt:
         print("\nStopped. Run this again to carry on.", file=sys.stderr)
         return 1
-    print(f"\nFind books is set up: its search program answered with {len(names)} tools.")
-    print("Open Find books in Quire. It asks for your Z-Library login if it doesn't have it yet.")
+    print(f"\nThe Z-Library search is set up: its search program answered with {len(names)} tools.")
+    print("Open Discover in Quire. It asks for your Z-Library login if it doesn't have it yet.")
     return 0
 
 

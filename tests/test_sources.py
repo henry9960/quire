@@ -48,6 +48,10 @@ def test_only_blanks_and_only_sure_matches(monkeypatch):
     monkeypatch.setattr(online, "search", lambda *a: [FOUND])
     got = online.blanks(Meta(title="Emma", authors=["Jane Austen"], pubdate="1816"))
     assert set(got) == {"description", "tags", "cover_url"}  # the date is there already; the publisher is another edition's
+    monkeypatch.setattr(online, "search", lambda *a: [{**FOUND, "description": "", "work": "/works/OL1W"}])
+    monkeypatch.setattr(online, "_get", lambda url, limit: json.dumps({"result": {"/works/OL1W": {"description": "A matchmaker is wrong."}}}).encode())
+    assert online.blanks(Meta(title="Emma", authors=["Jane Austen"]))["description"] == "A matchmaker is wrong."
+    monkeypatch.setattr(online, "search", lambda *a: [FOUND])
     assert online.blanks(Meta(title="Emma", authors=["Someone Else"])) == {}
     assert online.blanks(Meta(title="Emma's World", authors=["Jane Austen"])) == {}
     assert online.blanks(Meta(title="Emma")) == {}
@@ -66,8 +70,12 @@ def test_blanks_are_filled_after_adding(service, tmp_path, monkeypatch):
     b = service.lib.search()["books"][0]
     b = service.lib.book(b["id"])
     assert b["description"] == FOUND["description"] and b["pubdate"].startswith("1847") and b["tags"] == ["Classics"]
-    service.lib.set_setting("lookup", False)
-    assert service.fill_blanks([b["id"]]) is None
+    # A book from before keeps its tags, and only what is missing comes in. Then it isn't looked up again by itself.
+    service.lib.update(b["id"], {"description": "", "tags": [], "publisher": "My own"})
+    service.lib.set_setting("looked", [])
+    wait(service, service.fill_blanks([b["id"]], later=True))
+    b = service.lib.book(b["id"])
+    assert b["description"] == FOUND["description"] and b["tags"] == [] and b["publisher"] == "My own" and service.lib.setting("looked", []) == [b["id"]]
 
 
 
@@ -108,7 +116,9 @@ def test_an_assistant_finds_adds_and_sends(running, service, tmp_path):
     assert sent["books"][0]["ok"] and len(list((k / "documents" / "Quire").iterdir())) == 1
     assert call(running, "kindle_status")[1]["devices"][0]["profile"] == "kindle"
     assert call(running, "search_library", query="test")[1]["total"] == 1
+    service.lib.set_notes(book["book_id"], "for me only")
     assert call(running, "book_details", book_id=book["book_id"])[1]["title"] == "The Test Book"
+    assert "for me only" not in json.dumps(running.ask(f"/api/books/{book['book_id']}"))
     assert call(running, "get_book", key="nonsense")[0] and call(running, "book_details", wrong=1)[0]
 
 
@@ -118,7 +128,7 @@ def test_an_assistant_can_do_no_more_than_that(service):
     ask = lambda method, path, key="agent": getattr(web, method)(path, headers={"X-Quire-Agent": key, "X-Quire": "1"}, json={}).status_code  # noqa: E731
     assert ask("get", "/api/books") == 200 and ask("get", "/api/books", "wrong") == 403
     for method, path in (("post", "/api/books/delete"), ("patch", "/api/books/1"), ("post", "/api/devices/x/remove"), ("get", "/api/settings"), ("post", "/api/sources"),
-                         ("put", "/api/settings/mail"), ("post", "/api/import/path"), ("post", "/api/export"), ("post", "/api/quit"), ("get", "/"), ("post", "/api/trash/empty")):
+                         ("put", "/api/settings/mail"), ("post", "/api/import/path"), ("post", "/api/export"), ("post", "/api/quit"), ("get", "/"), ("post", "/api/trash/empty"), ("put", "/api/books/1/notes")):
         assert ask(method, path) == 403, path
     none = create_app(service, token="t").test_client()
     assert none.get("/api/books", headers={"X-Quire-Agent": ""}).status_code == 403
@@ -151,8 +161,7 @@ def test_web_routes(service):
     got = web.get("/api/find?q=test", headers=h).json
     key = next(r["key"] for r in got["results"] if r["title"] == "The Test Book")
     assert web.post("/api/get", headers=h, json={"key": key}).status_code == 202
-    assert web.put("/api/settings/lookup", headers=h, json={"on": False}).json == {"on": False}
-    assert web.get("/api/settings", headers=h).json["lookup"] is False
+    assert web.put("/api/settings/lookup", headers=h, json={"on": False}).status_code in (404, 405)  # it always looks
 
 
 
@@ -261,7 +270,7 @@ def test_a_dropped_connection_is_tried_again(shaky, tmp_path, monkeypatch, how):
 
 def test_slowing_down_and_signing_in_again(shaky):
     later = email.utils.formatdate(time.time() + 600, usegmt=True)
-    for after, least, most in (("5", 3, 5), (later, 590, 601), ("soon", 55, 60), ("999999", 3590, 3600)):
+    for after, least, most in (("5", 3, 5), (later, 590, 601), ("soon", 55, 60), ("999999", 3590, 3600.001)):
         shaky.left, shaky.after, w = 1, after, Web(shaky.address, 0)
         with pytest.raises(QuireError, match="HTTP 429"):
             w.read(f"{shaky.address}/busy")

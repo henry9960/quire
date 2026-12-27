@@ -149,6 +149,7 @@ def start(argv) -> int:
 
     from waitress import create_server
 
+    from . import classics
     from .devices.manager import DeviceManager
     from .library import Library
     from .server import MAX_REQUEST, create_app
@@ -216,6 +217,9 @@ def start(argv) -> int:
     agent = secrets.token_urlsafe(32)
     app = create_app(service, pick_folder=pick_folder if use_window else None, host=host,
                      quit_app=None if use_window else stop.set, agent_token=agent)
+    if not lib.ids(""):
+        classics.fetch()  # the guide opens in a moment
+    service.fetch_ahead()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.bind(("127.0.0.1", args.port))

@@ -123,7 +123,7 @@ class DeviceManager:
         self._announce()
 
     def watch(self, on_ready) -> None:
-        """Call on_ready(device id) each time a Kindle is plugged in or unlocked, and for any that is here already."""
+        """Call on_ready(device id) each time a Kindle or Kobo is plugged in or unlocked, and for any that is here already."""
         def begin():
             self._on_ready = on_ready
             self._announce()
@@ -132,7 +132,7 @@ class DeviceManager:
     def _announce(self) -> None:
         if not self._on_ready:
             return
-        ready = {d["id"] for d in self._snapshot if d["profile"] == "kindle" and not d.get("problem")}
+        ready = {d["id"] for d in self._snapshot if d["profile"] in ("kindle", "kobo") and not d.get("problem")}
         new, self._ready = ready - self._ready, ready
         for device_id in new:
             try:

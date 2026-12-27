@@ -20,7 +20,7 @@ from . import formats
 from .images import normalise_cover, to_jpeg
 from .meta import Meta
 from .util import (QuireError, author_sort, fold, match_key, safe_name, same_place, sha256_file, split_authors, title_sort,
-                   within)
+                   within, without_credits)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS books(
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS kindle(book INTEGER PRIMARY KEY REFERENCES books(id) 
 CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY AUTOINCREMENT, book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   percent REAL, furthest REAL, read_at TEXT NOT NULL, words TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-  parent INTEGER REFERENCES categories(id), colour TEXT NOT NULL);
+  parent INTEGER REFERENCES categories(id), colour TEXT NOT NULL, symbol TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS shelved(category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
   book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, PRIMARY KEY(category, book));
 CREATE INDEX IF NOT EXISTS shelved_book ON shelved(book);
@@ -62,6 +62,19 @@ CREATE TABLE IF NOT EXISTS clippings(id INTEGER PRIMARY KEY, key TEXT NOT NULL U
   book INTEGER REFERENCES books(id) ON DELETE SET NULL, title TEXT NOT NULL, author TEXT NOT NULL,
   kind TEXT NOT NULL, page TEXT NOT NULL, location TEXT NOT NULL, made TEXT NOT NULL, text TEXT NOT NULL,
   imported TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS placed(clipping INTEGER PRIMARY KEY REFERENCES clippings(id) ON DELETE CASCADE,
+  spine INTEGER NOT NULL, letters INTEGER NOT NULL, length INTEGER NOT NULL, colour TEXT NOT NULL, words TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS book_notes(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  text TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lists(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS listed(list INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE, added TEXT NOT NULL, PRIMARY KEY(list, book));
+CREATE INDEX IF NOT EXISTS listed_book ON listed(book);
+CREATE TABLE IF NOT EXISTS edges(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  words INTEGER NOT NULL, marks TEXT NOT NULL, seen TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS readers(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE, title TEXT NOT NULL, checked TEXT NOT NULL, found TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS aboard(device TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, book INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  PRIMARY KEY(device, book));
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);
 CREATE INDEX IF NOT EXISTS books_match ON books(match);
@@ -74,15 +87,22 @@ log = logging.getLogger("quire")
 # Windows allows 259 characters in a path, and Quire adds up to about 155 below the library folder.
 MAX_ROOT = 100
 # Tables that _delete and _restore look after themselves. A restored book is studied again, which fills "studied".
-OWN = {"authors", "tags", "identifiers", "files", "positions", "kindle", "shelved", "once_called", "clippings", "studied"}
-STATUSES = ("", "reading", "read")
+OWN = {"authors", "tags", "identifiers", "files", "positions", "kindle", "shelved", "listed", "once_called", "clippings", "studied"}
+STATUSES = ("want", "reading", "read")  # a book somebody adds is one they want to read
+MARKERS = ("yellow", "green", "blue", "pink")  # for highlights made in Quire
 COLOURS = ("blue", "purple", "pink", "red", "orange", "yellow", "green", "grey")
+MOST_NOTES = 200_000  # characters, about the length of a short book
 FINISHED = 98  # percent; few people page through the notices at the very end
 SORTS = {
     "added": "b.added {d}, b.id {d}", "title": "b.title_sort COLLATE NOCASE {d}, b.id",
     "author": "b.author_sort COLLATE NOCASE {d}, b.series COLLATE NOCASE, b.series_index, b.title_sort COLLATE NOCASE",
     "series": "b.series = '', b.series COLLATE NOCASE {d}, b.series_index, b.title_sort COLLATE NOCASE",
     "rating": "b.rating {d}, b.title_sort COLLATE NOCASE", "pubdate": "b.pubdate {d}, b.title_sort COLLATE NOCASE",
+    # books whose length isn't known come last either way
+    "length": "(SELECT words FROM edges WHERE book=b.id) IS NULL, (SELECT words FROM edges WHERE book=b.id) {d}, b.title_sort COLLATE NOCASE",
+    # when it was last read, here or on a Kindle, or changed
+    "touched": "max(b.modified, coalesce((SELECT updated FROM positions WHERE book=b.id),''), "
+               "coalesce((SELECT read_at FROM kindle WHERE book=b.id),'')) {d}, b.id {d}",
 }
 EDITABLE = {"title", "authors", "series", "series_index", "publisher", "pubdate", "language", "description", "rating",
             "status", "tags", "identifiers", "title_sort", "author_sort"}
@@ -111,6 +131,7 @@ class Library:
             found = db.execute("PRAGMA user_version").fetchone()[0]
             if found > VERSION:
                 raise QuireError("This library was made by a newer version of Quire. Update Quire to open it.")
+            older = db.execute("SELECT 1 FROM sqlite_master WHERE name='kindle'").fetchone() and not db.execute("SELECT 1 FROM sqlite_master WHERE name='aboard'").fetchone()
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
@@ -120,6 +141,13 @@ class Library:
             db.execute("UPDATE books SET series_index=NULL WHERE abs(series_index)>=1e6")  # infinity can't be shown
             if "words" not in [r[1] for r in db.execute("PRAGMA table_info(kindle)")]:
                 db.execute("ALTER TABLE kindle ADD COLUMN words TEXT NOT NULL DEFAULT ''")  # the letters that begin the page
+            if "device" not in [r[1] for r in db.execute("PRAGMA table_info(kindle)")]:
+                db.execute("ALTER TABLE kindle ADD COLUMN device TEXT NOT NULL DEFAULT 'Kindle'")  # or Kobo
+            if older:  # books with a place on a Kindle were on it. The next time it is plugged in, Quire knows for certain
+                db.execute("INSERT INTO aboard SELECT '', device, lower(device), book FROM kindle")
+            if "symbol" not in [r[1] for r in db.execute("PRAGMA table_info(categories)")]:
+                db.execute("ALTER TABLE categories ADD COLUMN symbol TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE books SET status='want' WHERE status=''")  # until 0.2.0 a new book was "not started"
             db.execute(f"PRAGMA user_version={VERSION}")
         self._check()
         try:
@@ -193,9 +221,9 @@ class Library:
         for r in rows:
             b = {k: r[k] for k in ("id", "title", "title_sort", "author_sort", "series", "series_index", "rating",
                                    "status", "added", "modified", "pubdate", "uuid")}
-            b["cover"] = bool(r["cover"])
+            b["cover"], b["art"] = bool(r["cover"]), self._art(r)
             if full:
-                b.update({k: r[k] for k in ("publisher", "language", "description", "folder")})
+                b.update({k: r[k] for k in ("publisher", "language", "folder")}, description=without_credits(r["description"]))
             books[r["id"]] = b | {"authors": [], "tags": [], "formats": [], "identifiers": {}, "percent": None, "place": None}
         for r in self.db.execute(f"SELECT book,name FROM authors WHERE book IN ({marks}) ORDER BY book,pos", ids):
             books[r[0]]["authors"].append(r[1])
@@ -207,6 +235,10 @@ class Library:
         for r in self.db.execute(f"SELECT book,percent FROM positions WHERE book IN ({marks})", ids):
             books[r[0]]["percent"] = r[1]
             books[r[0]]["place"] = {"percent": r[1], "kindle": False}
+        for b in books.values():
+            b["aboard"] = []
+        for r in self.db.execute(f"SELECT * FROM aboard WHERE book IN ({marks}) ORDER BY name", ids):
+            books[r["book"]]["aboard"].append({"device": r["device"], "name": r["name"], "kind": r["kind"]})
         for i, percent in self._ahead_on_kindle(ids).items():
             books[i]["place"] = {"percent": percent, "kindle": True}
         if full:
@@ -214,13 +246,17 @@ class Library:
                 books[r["book"]]["identifiers"][r["kind"]] = r["value"]
             for b in books.values():
                 b["categories"] = [r[0] for r in self.db.execute("SELECT category FROM shelved WHERE book=? ORDER BY category", (b["id"],))]
+                b["lists"] = [r[0] for r in self.db.execute("SELECT list FROM listed WHERE book=? ORDER BY list", (b["id"],))]
         for b in books.values():
             b["formats"].sort(key=lambda f: FORMAT_ORDER.index(f["format"]) if f["format"] in FORMAT_ORDER else 99)
         return [books[i] for i in ids]
 
-    def search(self, query: str = "", sort: str = "added", desc: bool = True, offset: int = 0, limit: int = 100) -> dict:
+    def search(self, query: str = "", sort: str = "added", desc: bool = True, offset: int = 0, limit: int = 100,
+               reading_first: bool = False) -> dict:
         where, args = parse_query(query)
         order = SORTS.get(sort, SORTS["added"]).format(d="DESC" if desc else "ASC")
+        if reading_first:
+            order = "b.status = 'reading' DESC, " + order
         total = self.db.execute(f"SELECT count(*) FROM books b WHERE {where}", args).fetchone()[0]
         rows = self.db.execute(f"SELECT b.* FROM books b WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
                                (*args, max(1, min(limit, 500)), max(0, offset))).fetchall()
@@ -247,8 +283,67 @@ class Library:
             "formats": rows("SELECT format, count(*) FROM files GROUP BY format ORDER BY count(*) DESC"),
             "status": {r[0]: r[1] for r in self.db.execute("SELECT status, count(*) FROM books GROUP BY status")},
             "clippings": self.db.execute("SELECT count(*) FROM clippings").fetchone()[0],
-            "categories": self.categories(),
+            "categories": self.categories(), "lists": self.lists(),
         }
+
+    # -- what readers elsewhere say about a book ----------------------------------------------------
+    def readers(self, book_id: int, title: str) -> dict | None:
+        """What was found about it in the last 30 days, or None if it is time to look (again)."""
+        row = self.db.execute("SELECT found FROM readers WHERE book=? AND title=? AND checked>date('now', CASE WHEN length(found)<40 THEN '-7 days' ELSE '-30 days' END)",
+                              (book_id, title)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_readers(self, book_id: int, title: str, found: dict) -> None:
+        with self.tx() as db:
+            if db.execute("SELECT 1 FROM books WHERE id=?", (book_id,)).fetchone():  # it may have been deleted meanwhile
+                db.execute("INSERT OR REPLACE INTO readers VALUES(?,?,date('now'),?)", (book_id, title, json.dumps(found)))
+
+    # -- the reading list: what is being read, wanted and finished, and the person's own lists -------
+    def lists(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT l.id, l.name, count(x.book) AS count FROM lists l LEFT JOIN listed x ON x.list=l.id GROUP BY l.id ORDER BY l.id")]
+
+    def reading_list(self, most: int = 12) -> dict:
+        """The first books of each part, the latest first. A book can be in several parts, so each is given once, by itself."""
+        parts, books = [], {}
+        for key in ("reading", "want", "read"):
+            found = self.search(f"status:{key}", "touched", limit=most)
+            books |= {b["id"]: b for b in found["books"]}
+            parts.append({"key": key, "total": found["total"], "ids": [b["id"] for b in found["books"]]})
+        for one in self.lists():
+            ids = [r[0] for r in self.db.execute("SELECT book FROM listed WHERE list=? ORDER BY added DESC, book DESC LIMIT ?", (one["id"], most))]
+            books |= {b["id"]: b for b in self.rows(i for i in ids if i not in books)}
+            parts.append({"id": one["id"], "name": one["name"], "total": one["count"], "ids": ids})
+        return {"books": list(books.values()), "parts": parts}
+
+    def _list(self, db, ident) -> None:
+        if db.execute("SELECT 1 FROM lists WHERE id=?", (ident,)).fetchone() is None:
+            raise QuireError("That list no longer exists.")
+
+    def save_list(self, ident: int | None, name) -> int:
+        name = " ".join(str(name or "").split())[:80]
+        if not name:
+            raise QuireError("Give the list a name.")
+        with self.tx() as db:
+            if db.execute("SELECT 1 FROM lists WHERE name=? AND id IS NOT ?", (name, ident)).fetchone():
+                raise QuireError(f"There is already a list called “{name}”.")
+            if ident is None:
+                return db.execute("INSERT INTO lists(name) VALUES(?)", (name,)).lastrowid
+            self._list(db, ident)
+            db.execute("UPDATE lists SET name=? WHERE id=?", (name, ident))
+            return ident
+
+    def delete_list(self, ident: int) -> None:
+        with self.tx() as db:
+            self._list(db, ident)
+            db.execute("DELETE FROM lists WHERE id=?", (ident,))
+
+    def put_on_list(self, ident: int, ids: list[int], into: bool = True) -> None:
+        with self.tx() as db:
+            self._list(db, ident)
+            if into:
+                db.executemany("INSERT OR IGNORE INTO listed SELECT ?,id,? FROM books WHERE id=?", [(ident, now(), i) for i in ids])
+            else:
+                db.executemany("DELETE FROM listed WHERE list=? AND book=?", [(ident, i) for i in ids])
 
     # -- categories: the person's own shelves, one inside another if they like ------------------
     def categories(self) -> list[dict]:
@@ -262,12 +357,12 @@ class Library:
         books: dict = {}
         for c, b in self.db.execute("SELECT category,book FROM filed"):
             books.setdefault(c, set()).add(b)
-        new = {r["id"]: r for r in self.db.execute("SELECT b.id, b.title, b.cover, b.modified, b.added, b.status, b.rating, (SELECT name FROM authors a WHERE a.book=b.id "
+        new = {r["id"]: r for r in self.db.execute("SELECT b.id, b.title, b.cover, b.folder, b.added, b.status, b.rating, (SELECT name FROM authors a WHERE a.book=b.id "
                                                    "ORDER BY pos LIMIT 1) AS author FROM books b WHERE b.id IN (SELECT book FROM filed)")}
         out = []
 
         def shown(b):
-            return {"id": b, "title": new[b]["title"], "authors": [new[b]["author"] or ""], "cover": new[b]["cover"], "modified": new[b]["modified"]}
+            return {"id": b, "title": new[b]["title"], "authors": [new[b]["author"] or ""], "cover": new[b]["cover"], "art": self._art(new[b])}
 
         def walk(ident, depth):
             row = rows[ident] | {"depth": depth}
@@ -292,12 +387,15 @@ class Library:
             raise QuireError("That category no longer exists.")
         return row
 
-    def save_category(self, ident: int | None, name: str, colour: str, parent: int | None) -> int:
+    def save_category(self, ident: int | None, name: str, colour: str, parent: int | None, symbol: str | None = None) -> int:
+        """symbol is the one picked for its folder. "" leaves that to its name, and None leaves it as it is."""
         name = " ".join(str(name or "").split())[:80]
         if not name:
             raise QuireError("Give the category a name.")
         if colour not in COLOURS:
             colour = COLOURS[0]
+        if symbol is not None and not (isinstance(symbol, str) and re.fullmatch(r"[a-z]{0,20}", symbol)):
+            raise QuireError("That symbol isn't one of Quire's.")
         with self.tx() as db:
             if ident is not None:
                 self._category(db, ident)
@@ -311,8 +409,8 @@ class Library:
             if db.execute("SELECT 1 FROM categories WHERE parent IS ? AND name=? COLLATE NOCASE AND id IS NOT ?", (parent, name, ident)).fetchone():
                 raise QuireError(f"There is already a category called “{name}” there.")
             if ident is None:
-                return db.execute("INSERT INTO categories(name,parent,colour) VALUES(?,?,?)", (name, parent, colour)).lastrowid
-            db.execute("UPDATE categories SET name=?,parent=?,colour=? WHERE id=?", (name, parent, colour, ident))
+                return db.execute("INSERT INTO categories(name,parent,colour,symbol) VALUES(?,?,?,?)", (name, parent, colour, symbol or "")).lastrowid
+            db.execute("UPDATE categories SET name=?,parent=?,colour=?,symbol=coalesce(?,symbol) WHERE id=?", (name, parent, colour, symbol, ident))
             return ident
 
     def delete_category(self, ident: int) -> None:
@@ -332,6 +430,12 @@ class Library:
             else:
                 self._category(db, ident)
                 db.executemany("INSERT OR REPLACE INTO tag_home VALUES(?,?)", [(n, ident) for n in names])
+
+    def set_themes(self, book_id: int, names: list[str]) -> None:
+        """Themes take the place of a book's tags. It stays in the categories those tags had put it in."""
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO shelved SELECT category,book FROM filed WHERE book=?", (book_id,))
+            self.update(book_id, {"tags": names})
 
     def shelve(self, ident: int, ids: list[int], into: bool = True) -> None:
         with self.tx() as db:
@@ -366,6 +470,13 @@ class Library:
         if not path.is_file():
             raise QuireError(f"The {fmt.upper()} file for this book is missing from the library folder.")
         return path
+
+    def _art(self, row) -> str:
+        """Changes when the cover does, and at no other time, so that a page can keep the picture it has."""
+        try:
+            return f"{(self.root / row['folder'] / 'cover.jpg').stat().st_mtime_ns:x}" if row["cover"] else ""
+        except OSError:
+            return ""
 
     def cover_path(self, book_id: int) -> Path:
         return self.folder(book_id) / "cover.jpg"
@@ -491,7 +602,7 @@ class Library:
                 self._try_cover(book_id, m.cover)
         return book_id
 
-    def _create(self, m: Meta, added: str | None = None, status: str = "", rating: int = 0,
+    def _create(self, m: Meta, added: str | None = None, status: str = "want", rating: int = 0,
                 sorts: tuple[str, str] | None = None, uid: str | None = None, ident: int | None = None) -> int:
         """`ident` is the number a restored book had, which copies made for the Kindle are filed under."""
         stamp = now()
@@ -623,6 +734,24 @@ class Library:
                 self._relocate(db, book_id)
             self._write_opf(book_id)
             return self.book(book_id)
+
+    # -- the person's own notes about a book. A deleted book takes them along to the trash and back (_attached).
+    def notes(self, book_id: int) -> dict:
+        r = self.db.execute("SELECT text,updated FROM book_notes WHERE book=?", (book_id,)).fetchone()
+        return dict(r) if r else {"text": "", "updated": ""}
+
+    def set_notes(self, book_id: int, text) -> dict:
+        if not isinstance(text, str):
+            raise QuireError("The request wasn't understood.")
+        if len(text) > MOST_NOTES:
+            raise QuireError(f"Notes can be up to {MOST_NOTES:,} characters for each book.")
+        with self.tx() as db:
+            self.book(book_id)  # says so if it has gone
+            if text.strip():
+                db.execute("INSERT OR REPLACE INTO book_notes VALUES(?,?,?)", (book_id, text, now()))
+            else:
+                db.execute("DELETE FROM book_notes WHERE book=?", (book_id,))
+        return self.notes(book_id)
 
     def bulk(self, ids: list[int], changes: dict) -> dict:
         add, remove = changes.get("add_tags", []), changes.get("remove_tags", [])
@@ -818,7 +947,7 @@ class Library:
                                       "description", "tags", "identifiers")})
         with self.tx() as db:
             taken = db.execute("SELECT 1 FROM books WHERE uuid=?", (b["uuid"],)).fetchone()
-            book_id = self._create(m, b["added"], b["status"], b["rating"], (b["title_sort"], b["author_sort"]),
+            book_id = self._create(m, b["added"], b["status"] or "want", b["rating"], (b["title_sort"], b["author_sort"]),
                                    None if taken else b["uuid"], b.get("id"))
             files, dest, note = bin_dir / "files", self.folder(book_id), bin_dir / "moved-to"
             if not files.is_dir() and note.is_file():  # an earlier attempt was cut off after the move
@@ -841,11 +970,12 @@ class Library:
             if b["position"]:
                 db.execute("INSERT INTO positions VALUES(?,?,?,?,?)", (book_id, *b["position"]))
             if k := b.get("kindle"):
-                db.execute("INSERT INTO kindle(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)",
-                           (book_id, k["percent"], k["furthest"], k["read_at"], b.get("words", "")))
+                db.execute("INSERT INTO kindle(book,percent,furthest,read_at,words,device) VALUES(?,?,?,?,?,?)",
+                           (book_id, k["percent"], k["furthest"], k["read_at"], b.get("words", ""), k.get("device") or "Kindle"))
             db.executemany("INSERT OR IGNORE INTO once_called VALUES(?,?)", [(book_id, x) for x in b.get("once_called", [])])
             db.executemany("UPDATE clippings SET book=? WHERE id=? AND book IS NULL", [(book_id, c) for c in b["clippings"]])
             db.executemany("INSERT OR IGNORE INTO shelved SELECT id,? FROM categories WHERE id=?", [(book_id, c) for c in b.get("categories", [])])
+            db.executemany("INSERT OR IGNORE INTO listed SELECT id,?,? FROM lists WHERE id=?", [(book_id, now(), x) for x in b.get("lists", [])])
             self._reattach(db, book_id, b)
             self._write_opf(book_id)
         shutil.rmtree(bin_dir, ignore_errors=True)
@@ -959,13 +1089,28 @@ class Library:
             db.execute("INSERT OR REPLACE INTO positions VALUES(?,?,?,?,?)",
                        (book_id, max(0, int(spine)), min(1.0, max(0.0, float(fraction))),
                         min(100.0, max(0.0, float(percent))), now()))
-            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
+            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('want', 'reading')",
                        ("read" if float(percent) >= 100 else "reading", book_id))
 
     def kindle(self, book_id: int) -> dict | None:
         """How far this book was read on a Kindle, as of the last time one was connected."""
-        r = self.db.execute("SELECT percent,furthest,read_at FROM kindle WHERE book=?", (book_id,)).fetchone()
+        r = self.db.execute("SELECT percent,furthest,read_at,device FROM kindle WHERE book=?", (book_id,)).fetchone()
         return dict(r) if r else None
+
+    # Which books are on a Kindle or Kobo, as of the last look at it.
+    def set_aboard(self, device: str, name: str, kind: str, ids) -> bool:
+        """These books and no others are on it. False when that was known."""
+        with self.tx() as db:
+            was = {tuple(r) for r in db.execute("SELECT device,book FROM aboard WHERE device=? OR kind=? AND (device='' OR name=?)", (device, kind, name))}
+            if was == {(device, i) for i in ids}:
+                return False
+            db.execute("DELETE FROM aboard WHERE device=? OR kind=? AND (device='' OR name=?)", (device, kind, name))
+            db.executemany("INSERT INTO aboard VALUES(?,?,?,?)", [(device, name, kind, i) for i in set(ids)])
+        return True
+
+    def add_aboard(self, device: str, name: str, kind: str, book_id: int) -> None:
+        with self.tx() as db:
+            db.execute("INSERT OR REPLACE INTO aboard VALUES(?,?,?,?)", (device, name, kind, book_id))
 
     def _ahead_on_kindle(self, ids) -> dict[int, float]:
         """{book: percent} for books last read on a Kindle and not in Quire since."""
@@ -981,18 +1126,19 @@ class Library:
         row = self.db.execute("SELECT words FROM kindle WHERE book=?", (book_id,)).fetchone()
         return row[0] if row else ""
 
-    def set_kindle(self, book_id: int, percent: float | None, furthest: float | None, read_at: str, words: str = "") -> bool:
-        """Save the place a Kindle reports. False when nothing new was read there."""
+    def set_kindle(self, book_id: int, percent: float | None, furthest: float | None, read_at: str, words: str = "",
+                   device: str = "Kindle") -> bool:
+        """Save the place a Kindle or Kobo reports. False when nothing new was read there."""
         with self.tx() as db:
             old = self.kindle(book_id)
             if old and (read_at < old["read_at"] or read_at == old["read_at"]):
                 if words and read_at == old["read_at"]:
                     db.execute("UPDATE kindle SET percent=?, furthest=?, words=? WHERE book=?", (percent, furthest, words, book_id))
                 return False  # the same place, or an older one from another Kindle
-            db.execute("INSERT OR REPLACE INTO kindle(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)",
-                       (book_id, percent, furthest, read_at, words))
+            db.execute("INSERT OR REPLACE INTO kindle(book,percent,furthest,read_at,words,device) VALUES(?,?,?,?,?,?)",
+                       (book_id, percent, furthest, read_at, words, device))
             db.execute("INSERT INTO reads(book,percent,furthest,read_at,words) VALUES(?,?,?,?,?)", (book_id, percent, furthest, read_at, words))
-            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('', 'reading')",
+            db.execute("UPDATE books SET status=? WHERE id=? AND status IN ('want', 'reading')",
                        ("read" if (percent or 0) >= FINISHED else "reading", book_id))
         return True
 
@@ -1005,6 +1151,8 @@ class Library:
         added, books = 0, {}
         with self.tx() as db:
             for c in items:
+                if ident := getattr(c, "book", None):  # it came out of a file that is known
+                    books[c.title, c.author] = ident
                 if (c.title, c.author) not in books:
                     authors = [c.author] if c.author else []
                     books[c.title, c.author] = self.match_book(c.title, authors)[0] or self._once_called(c.title, authors)
@@ -1013,6 +1161,49 @@ class Library:
                                     "VALUES(?,?,?,?,?,?,?,?,?,?)", values).rowcount
                 db.execute("UPDATE clippings SET book=? WHERE key=? AND book IS NULL", (books[c.title, c.author], c.key))
         return added
+
+    # Those made while reading in Quire are rows like the others, whose key starts with "quire:". Where each is in the book is
+    # kept beside it, and a note written on one is a second row at the same place, as a Kindle has it.
+    def placed(self, book_id: int) -> list[dict]:
+        rows = self.db.execute("SELECT c.id, c.key, c.kind, c.text, c.made, p.spine, p.letters, p.length, p.colour, p.words, (SELECT n.text FROM clippings n WHERE n.key=c.key || ':note') AS note "
+                               "FROM placed p JOIN clippings c ON c.id=p.clipping WHERE c.book=? ORDER BY p.spine, p.letters", (book_id,))
+        return [{k: r[k] for k in r.keys() if k != "key"} | {"note": r["note"] or "", "own": True} for r in rows]
+
+    def add_mark(self, book_id: int, kind: str, at: tuple[int, int, int], percent: float, text: str, colour: str, words: str, note: str = "") -> int:
+        if kind not in ("highlight", "bookmark") or colour not in MARKERS or not (0 <= min(at) and max(at) < 1e9) or not 0 <= percent <= 100 or (kind == "highlight") != bool(text.strip()):
+            raise QuireError("The request wasn't understood.")
+        with self.tx() as db:
+            b = self.book(book_id)
+            ident = db.execute("INSERT INTO clippings(key,book,title,author,kind,page,location,made,text,imported) VALUES(?,?,?,?,?,'',?,?,?,?)",
+                               (f"quire:{uuidlib.uuid4()}", book_id, b["title"], b["authors"][0] if b["authors"] else "", kind, f"~{round(percent * 100)}", now()[:19] + "Z", text.strip()[:20000], now())).lastrowid
+            db.execute("INSERT INTO placed VALUES(?,?,?,?,?,?)", (ident, *at, colour, " ".join(words.split())[:200]))
+            if note.strip():
+                self.edit_mark(ident, note=note)
+        return ident
+
+    def _own_mark(self, db, ident: int):
+        row = db.execute("SELECT c.* FROM clippings c JOIN placed p ON p.clipping=c.id WHERE c.id=?", (ident,)).fetchone()
+        if row is None:
+            raise QuireError("That highlight wasn't made in Quire, so it can't be changed here.")
+        return row
+
+    def edit_mark(self, ident: int, colour: str | None = None, note: str | None = None) -> None:
+        with self.tx() as db:
+            c = self._own_mark(db, ident)
+            if colour is not None:
+                if colour not in MARKERS:
+                    raise QuireError("The request wasn't understood.")
+                db.execute("UPDATE placed SET colour=? WHERE clipping=?", (colour, ident))
+            if note is not None:
+                db.execute("DELETE FROM clippings WHERE key=?", (c["key"] + ":note",))
+                if note.strip():
+                    db.execute("INSERT INTO clippings(key,book,title,author,kind,page,location,made,text,imported) VALUES(?,?,?,?,'note','',?,?,?,?)",
+                               (c["key"] + ":note", c["book"], c["title"], c["author"], c["location"], c["made"], note.strip()[:20000], now()))
+
+    def delete_mark(self, ident: int) -> None:
+        with self.tx() as db:
+            c = self._own_mark(db, ident)
+            db.execute("DELETE FROM clippings WHERE key IN (?,?)", (c["key"], c["key"] + ":note"))
 
     def match_book(self, title: str, authors: list[str]) -> tuple[int | None, bool]:
         """(book, certain). Without an author, one book of that title is a likely match but not a certain one.
@@ -1117,10 +1308,16 @@ def parse_query(query: str) -> tuple[str, list]:
             params = [int(value[:18])]
         elif field == "category":
             clause, params = "EXISTS(SELECT 1 FROM filed s JOIN categories c ON c.id=s.category WHERE s.book=b.id AND fold(c.name) LIKE ? ESCAPE '\\')", [like]
+        elif field == "list" and value.isdecimal():
+            clause, params = "EXISTS(SELECT 1 FROM listed x WHERE x.book=b.id AND x.list=?)", [int(value[:18])]
         elif field == "format":
-            clause, params = "EXISTS(SELECT 1 FROM files x WHERE x.book=b.id AND x.format=?)", [value.lower()]
+            params = [v.strip() for v in value.lower().split(",")][:20]  # any of them
+            clause = f"EXISTS(SELECT 1 FROM files x WHERE x.book=b.id AND x.format IN ({','.join('?' * len(params))}))"
         elif field == "status":
-            clause, params = "b.status=?", ["" if value.lower() in ("unread", "none") else value.lower()]
+            params = ["want" if v.strip() in ("unread", "none") else v.strip() for v in value.lower().split(",")][:20]
+            clause = f"b.status IN ({','.join('?' * len(params))})"
+        elif field == "words" and re.fullmatch(r"\d{1,9}", value):
+            clause, params = f"EXISTS(SELECT 1 FROM edges x WHERE x.book=b.id AND x.words{op or '='}?)", [int(value)]
         elif field == "rating" and re.fullmatch(r"\d", value):
             clause, params = f"b.rating{op or '='}?", [int(value)]
         elif field == "year" and re.fullmatch(r"\d{4}", value):

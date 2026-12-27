@@ -17,10 +17,11 @@ import time
 import urllib.parse
 import uuid
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from itertools import zip_longest
 from pathlib import Path
 
-from . import articles, booktext, clippings, convert, formats, mail, online, sidecar, zlibrary_source
+from . import articles, booktext, clippings, convert, formats, mail, online, sidecar, themes, zlibrary_source
 from .devices.base import PROFILES, TAG
 from .devices.manager import DeviceManager
 from .dressing import Dressing
@@ -28,12 +29,13 @@ from .epub import Epub
 from .ideas import Ideas, Sync
 from .images import to_jpeg
 from .jobs import Cancelled, Job, Jobs, each
+from .kept import DAY, Errands, Kept, cover_id
 from .library import Library
 from .meta import Meta
 from .mobi_read import MobiFile
 from .small import SmallBooks
 from .sources import Finder
-from .util import BOOK_EXTS, QuireError, beside, language_tag, match_key, safe_name, same_place, sha256_file, within
+from .util import BOOK_EXTS, QuireError, beside, fold, language_tag, match_key, safe_name, same_place, sha256_file, within
 
 log = logging.getLogger("quire")
 # What to start from when a book has to be converted, best first.
@@ -60,9 +62,13 @@ class Service:
         self.small = SmallBooks(self)
         self.finder = Finder()
         self._setup: Job | None = None
+        self.found = Kept(self.cache)  # what Discover fetched before
+        self.errands = Errands()
+        self._looked = threading.Lock()
+        self._ahead: threading.Event | None = None
         self.filled = 0  # goes up when a lookup changed a book, so that the window knows to redraw
         self.synced: dict | None = None  # what the latest sync found, for the interface
-        self.jobs.after = lambda job: job.kind in ("import", "fetch", "get", "links", "addsend", "convert") and self.study()
+        self.jobs.after = lambda job: (job.kind in ("import", "fetch", "get", "links", "addsend", "convert") or job.results and job.results[0].get("copied")) and (self.study(), self.fetch_ahead(again=True))
         self.study()
         self.devices.watch(lambda device_id: self.sync(device_id, auto=True))
         for f in self.cache.iterdir():
@@ -74,9 +80,9 @@ class Service:
                 f.unlink(missing_ok=True)
 
     def set_up_search(self) -> Job:
-        """Install what Find books needs. Asking again while that goes on gives the same job."""
+        """Install what searching Z-Library needs. Asking again while that goes on gives the same job."""
         if not self._setup or self._setup.state not in ("waiting", "running"):
-            self._setup = self.jobs.start("setup", "setup", "Setting up Find books", 1, zlibrary_source.set_up)
+            self._setup = self.jobs.start("setup", "setup", "Setting up the Z-Library search", 1, zlibrary_source.set_up)
         return self._setup
 
     # -- the text of books, for the ideas ---------------------------------
@@ -134,7 +140,7 @@ class Service:
             place = self.lib.kindle(book_id) or {}
             reached = max(place.get("furthest") or 0, place.get("percent") or 0) or 100
             # Locations only have to choose between repeats of the same words, so a rough guess will do.
-            near = text and m["location"] and text.at_location(m["at"][0]) or (m["at"][0] / top * reached if top else None)
+            near = m["at"][0] / 100 if m["location"][:1] == "~" else text and m["location"] and text.at_location(m["at"][0]) or (m["at"][0] / top * reached if top else None)
             spot = text and m["text"] and text.find(m["text"], near)
             chapter = text.chapter(spot.start) if spot else None
             m.update(passage=spot.start if spot else None, end=spot.end if spot else None, offset=spot.offset if spot else None, near=near,
@@ -162,6 +168,9 @@ class Service:
         if not row or not row["book"]:
             raise QuireError("That book isn't in your library.")
         book, (_, kind) = row["book"], self.readable(row["book"])
+        key = row["key"].removesuffix(":note")
+        for r in self.lib.db.execute("SELECT p.*, c.text FROM placed p JOIN clippings c ON c.id=p.clipping WHERE c.key=?", (key,)):
+            return {"book": book, "part": r["spine"], "before": r["letters"], "text": r["text"]}
         marks = self.highlights(book)
         # A note opens at the words it was written on. An older version of one isn't paired, so it goes by its place.
         mark = next((m for m in marks if clipping_id in (m["id"], m["note_id"])), None)
@@ -319,8 +328,12 @@ class Service:
 
     def close(self) -> bool:
         """False when some work wouldn't stop, in which case the program has to be ended outright."""
+        self.errands.close()
+        if self._ahead:
+            self._ahead.set()
         stopped = self.jobs.shutdown()
         self.devices.close()
+        self.found.close()
         if stopped:
             self.lib.close()
         return stopped
@@ -395,14 +408,22 @@ class Service:
         return self.jobs.start("mail" if to == "email" else "device", "addsend", f"Adding and sending to {where}", len(paths), work,
                                lambda: _discard(discard))
 
-    def fill_blanks(self, ids: list[int]) -> Job | None:
-        """Look new books up online and fill in details they came without. Details they have are never changed."""
-        if not ids or not self.lib.setting("lookup", True):
+    def fill_blanks(self, ids: list[int], later: bool = False) -> Job | None:
+        """Look books up online and fill in details they came without. Details they have are never changed.
+        `later` is for books that are in the library already: their tags stay as they are."""
+        sort = self.lib.setting("themes", False) and not later
+        if not ids:
             return None
 
         def one(job, book_id):
             before = self.lib.meta(book_id)
             found = online.blanks(before)
+            if later:
+                found.pop("tags", None)
+            if "tags" in found:  # a catalogue's labels say little to a reader
+                found["tags"] = themes.themes(before.title, found["tags"], before.description or found.get("description", ""))
+                if not found["tags"]:
+                    del found["tags"]
             try:
                 cover = online.fetch_cover(found["cover_url"]) if found.get("cover_url") else None
             except QuireError:
@@ -413,11 +434,210 @@ class Service:
                 self.lib.update(book_id, changes)
             if cover and not self.lib.book(book_id)["cover"]:
                 self.lib.set_cover(book_id, cover)
-            self.filled += bool(changes or cover)
+            sorted_into = self.themes_of(book_id)["themes"] if sort else []
+            if sorted_into:
+                self.lib.set_themes(book_id, sorted_into)
+            self.filled += bool(changes or cover or sorted_into)
+            with self._looked:
+                self.lib.set_setting("looked", sorted({*self.lib.setting("looked", []), book_id}))
             if len(ids) > 5:
                 time.sleep(1)  # a whole shelf at once would be rude
             return {"title": before.title, "filled": sorted(found)}
         return self._books_job("lookup", "details", "Looking up missing details", ids, one)
+
+    def themes_of(self, book_id: int) -> dict:
+        """The tags a book has, and the themes that suit it."""
+        b, names = self.lib.book(book_id), {c["id"]: c["name"] for c in self.lib.categories()}
+        labels = b["tags"] + [names[r[0]] for r in self.lib.db.execute("SELECT DISTINCT category FROM filed WHERE book=?", (book_id,)) if r[0] in names]
+        try:
+            text = "\n".join(p.text for p in self.text(book_id).passages)
+        except (QuireError, OSError):  # locked, or only a scan: its details have to do
+            text = ""
+        return {"id": book_id, "title": b["title"], "tags": b["tags"], "themes": themes.themes(b["title"], labels, b["description"] or "", text)}
+
+    # -- looking for the next book ------------------------------------------------------------------
+    def language(self) -> str:
+        """The language most of the library is in, such as "en"."""
+        row = self.lib.db.execute("SELECT lower(substr(language,1,2)) AS l FROM books WHERE language<>'' GROUP BY l ORDER BY count(*) DESC LIMIT 1").fetchone()
+        return row[0] if row else "en"
+
+    def _ask(self, fetch, days: float, *asked, books: bool = False):
+        """An answer that was kept, or a new one. One that is older than this is given at once all the same, and fetched again meanwhile."""
+        kept = self.found.get(*asked)
+
+        def again():
+            answer = fetch()
+            self.found.put(answer, *asked)
+            if books:
+                self.found.add(answer)
+            return answer
+        if not kept:
+            return again()
+        if kept[0] >= days:
+            self.errands.add(asked, again, 3)
+        return kept[1]
+
+    def owned(self, books: list[dict], urgency: int = 4) -> list[dict]:
+        """Which of these are in the library already, and whose covers are on this computer. The other covers are fetched for the next time."""
+        for b in books:
+            b["owned"] = self.lib.match_book(b["title"], b["authors"])[0] if b["authors"] else None
+            ident = cover_id(b)
+            b["near"] = bool(ident) and self.found.cover(ident).exists()
+            if ident and not b["near"] and self._ahead:  # only while the program itself runs
+                self.errands.add(("cover", ident), lambda ident=ident: self.cover_of(ident, "M"), urgency)
+        return books
+
+    def cover_of(self, ident: int, size: str) -> Path:
+        """A cover from Open Library, kept on this computer."""
+        path = self.found.cover(ident, size)
+        if not path.exists():
+            data = online.fetch_cover(f"https://covers.openlibrary.org/b/id/{int(ident)}-{size}.jpg")
+            if not data.startswith(b"\xff\xd8"):
+                raise QuireError("That cover isn't a picture.")
+            self.found.save_cover(ident, size, data)
+        return path
+
+    def explore(self, text: str, quick: bool = False) -> list[dict]:
+        """Search Open Library."""
+        text, language = " ".join(text.split()).lower(), self.language()
+        if quick and (full := self.found.get("search", text, False, language)):
+            return self.owned(full[1])
+        return self.owned(self._ask(lambda: online.explore(text, language, quick), 3, "search", text, quick, language, books=True))
+
+    def browse(self, text: str, sift: dict) -> list[dict]:
+        """Books by what they are like: how long, how old, how well liked and on what theme."""
+        text, language = " ".join(text.split()).lower(), self.language()
+        sift = {k: v for k, v in sorted(sift.items()) if v}
+        found = self._ask(lambda: online.browse(text, sift, language), 7, "browse", text, sift, language, books=True)
+        # Open Library also looks through a book's other editions and its text. Books that name what was asked for come first, and are enough if there are some.
+        asked = fold(text).split()
+        named = [b for b in found if all(f" {w}" in f" {fold(' '.join([b['title'], b['subtitle'], *b['authors'], *b['themes']]))}" for w in asked)]
+        return self.owned(named if len(named) > 7 else named + [b for b in found if b not in named])
+
+    def known(self, text: str, sift: dict, most: int = 60) -> list[dict]:
+        """The books that fit among those Quire has come across before, which takes no time. Every word has to begin one of the book's."""
+        asked, order = fold(text).split(), online.ORDERS.get(sift.get("order"), online.ORDERS["read"] if text else online.ORDERS["rating"])
+        found = [b for words, b in self.found.books() if b["cover"] and all(f" {w}" in words for w in asked) and online.passes(b, sift)]
+        begins = lambda b: bool(asked) and not fold(b["title"]).startswith(" ".join(asked))  # noqa: E731
+        return self.owned([dict(b) for b in sorted(found, key=lambda b: (begins(b), order(b)))[:most]])
+
+    def details(self, keys: list[str]) -> dict[str, str]:
+        """What each of these books is about. Only what isn't known yet is asked for."""
+        out = {}
+        for k in dict.fromkeys(keys):
+            kept = self.found.get("about", k)
+            if kept and (kept[1] or kept[0] < 14):
+                out[k] = kept[1]
+        left = [k for k in dict.fromkeys(keys) if k not in out]
+        for k, about in (online.details(left) if left else {}).items():
+            self.found.put(about, "about", k)
+            out[k] = about
+        return out
+
+    def fetch_ahead(self, again: bool = False) -> None:
+        """Look up what the person is likely to open, in the background and unhurried: the books they have, and the pages of Discover."""
+        if self._ahead:
+            return self._ahead.set()
+        if again:  # only once the program itself has started this
+            return
+        self._ahead = threading.Event()
+
+        def work():
+            while not self.errands.over:
+                try:
+                    self._fetch_ahead()
+                except QuireError:
+                    pass  # no internet now
+                except Exception:
+                    if not self.errands.over:
+                        log.info("couldn't look things up ahead of time", exc_info=True)
+                self._ahead.wait(DAY / 4)
+                self._ahead.clear()
+        threading.Thread(target=work, daemon=True, name="ahead").start()
+
+    def _fetch_ahead(self) -> None:
+        def breath() -> bool:
+            time.sleep(.7)
+            return self.errands.over
+        # Books that were never looked up, because the internet was away or an older Quire was told not to.
+        looked = set(self.lib.setting("looked", []))
+        self.fill_blanks([i for i in self.lib.ids("") if i not in looked], later=True)
+        for book_id in self.lib.ids(""):
+            now = self.lib.meta(book_id, with_cover=False)
+            kept = self.lib.readers(book_id, now.title)
+            if kept is None or "source" not in kept:
+                self.readers(book_id)
+                if breath():
+                    return
+        self.recommended()
+        mine = [name for name, _ in self._liked().most_common()]
+        for name in [*mine, *(n for n in themes.NAMES if n not in mine)]:
+            old = self.found.get("theme", name, self.language())
+            books = self.themed(name, 8)
+            self.details([b["key"] for b in books[:18]])
+            if not old and breath():
+                return
+
+    def near(self, names: list[str]) -> list[dict]:
+        """The person's own books on the same themes, those that share the most first."""
+        found = []
+        for b in self.lib.rows(self.lib.ids()[-1500:]):
+            shared = len(set(names) & set(themes.themes(b["title"], b["tags"])))
+            if shared:
+                found.append((-shared, -b["rating"], b["id"], b))
+        return [b for *_, b in sorted(found, key=lambda x: x[:3])[:4]]
+
+    def readers(self, book_id: int) -> dict:
+        """What Open Library knows of a book in the library: what readers gave it, how it begins and what it is about.
+        It is kept beside the book's own details and changes none of them."""
+        now = self.lib.meta(book_id, with_cover=False)
+        kept = self.lib.readers(book_id, now.title)
+        if kept is None or "source" not in kept:
+            kept, lost = online.readers(now.title, now.authors, self.language()), False
+            kept |= {"about": self.details([kept["key"]]).get(kept["key"], "") if kept else "", "source": ""}
+            if not kept["about"] and not now.description:
+                try:
+                    kept["about"], kept["source"] = self.blurb(now.title, now.authors)
+                except QuireError:
+                    lost = True  # asked again the next time
+            if not lost:
+                self.lib.save_readers(book_id, now.title, kept)
+        return kept | {"themes": themes.themes(now.title, now.tags)} if kept and (kept.get("key") or kept.get("about")) else {}
+
+    def blurb(self, title: str, authors: list[str]) -> tuple[str, str]:
+        """What a book is about, from somewhere else than Open Library."""
+        return tuple(self._ask(lambda: online.blurb(title, authors, self.language()), 30, "blurb", title, authors))
+
+    def _liked(self) -> Counter:
+        """The themes of the books somebody has, those of the books they liked or read twice."""
+        count: Counter = Counter()
+        for b in self.lib.rows(self.lib.ids()[-1500:]):
+            if b["rating"] not in (1, 2):
+                count.update(dict.fromkeys(themes.themes(b["title"], b["tags"]), 2 if b["rating"] > 3 or b["status"] in ("reading", "read") else 1))
+        return count
+
+    def recommended(self) -> dict:
+        """Books somebody might like next, by the themes of those they have, and what many people read this week. Asked for once a day."""
+        liked, language = [name for name, _ in self._liked().most_common(4)], self.language()
+        by_theme, popular = self._ask(lambda: online.recommended(liked, language), 1, "recommended", liked, language)
+        if not self.found.books():
+            self.found.add([b for books in (*by_theme, popular) for b in books])
+        new = [[b for b in self.owned([dict(b) for b in books]) if not b["owned"]] for books in (*by_theme, popular)]
+        *by_theme, popular = new
+        picked, seen = [], set()
+        for b in (b for row in zip_longest(*by_theme) for b in row if b):  # one of each theme in turn, and one book of each author
+            if len(picked) < 18 and b["key"] not in seen and not seen & set(b["authors"][:1]):
+                picked.append(b)
+                seen |= {b["key"], *b["authors"][:1]}
+        return {"themes": tuple(liked), "picked": picked, "popular": [b for b in popular if b["key"] not in seen][:18]}
+
+    def themed(self, theme: str, urgency: int = 4) -> list[dict]:
+        """Well-rated books on one theme that aren't in the library, for looking around."""
+        if theme not in themes.NAMES:
+            raise QuireError("Quire doesn't have that theme.")
+        language = self.language()
+        books = self._ask(lambda: online.themed(theme, language), 7, "theme", theme, language, books=True)
+        return [b for b in self.owned(books, urgency) if not b["owned"]]
 
     def acquire(self, key: str, agent: bool = False) -> Job:
         """Download a search result into the library."""
@@ -788,6 +1008,8 @@ class Service:
             path, fmt, note = (path, first, "") if path else self.best_for(book_id, takes, lambda f: job.progress(f * 0.5))
             name = self.device_name(book, fmt)
             self.devices.call(device_id, lambda d: d.send(path, name, lambda f: job.progress(0.5 + f * 0.5)), transfer=True)
+            if info["profile"] in ("kindle", "kobo"):
+                self.lib.add_aboard(device_id, info["name"], info["profile"], book_id)
             if info["profile"] == "kindle" and fmt in ("azw3", "mobi", "azw", "prc"):
                 self._send_cover(device_id, book, path)
             if info["profile"] == "kindle":
@@ -810,9 +1032,16 @@ class Service:
         except (QuireError, OSError):
             log.info("no cover was sent for book %s", book["id"])
 
+    def _aboard(self, device_id: str, files: list) -> None:
+        """Remember which library books are on a Kindle or Kobo, so that nobody is asked to send them again."""
+        info = next((d for d in self.devices.list() if d["id"] == device_id), None)
+        if info and info["profile"] in ("kindle", "kobo"):
+            self.filled += self.lib.set_aboard(device_id, info["name"], info["profile"], {f.book for f in files if f.book})
+
     def device_books(self, device_id: str) -> list[dict]:
         files = self.devices.call(device_id, lambda d: d.list_books())
         sure, own = self._match(files), self.small.names()
+        self._aboard(device_id, files)
         out = []
         for f in files:
             maybe = sure.get(f.id)
@@ -850,20 +1079,57 @@ class Service:
         def work(job):
             with tempfile.TemporaryDirectory(prefix="quire-") as tmp:
                 def one(f):
-                    dest = Path(tmp) / f"{uuid.uuid4().hex}{Path(f['name']).suffix.lower()}"
-                    self.devices.call(device_id, lambda d: d.fetch(f["id"], dest, lambda x: job.progress(x * 0.9), f["name"]), transfer=True)
-                    size = dest.stat().st_size
-                    try:
-                        result = self.lib.add_file(dest, f["name"], title_first=True)
-                        came = {**self.lib.setting("fetched", {}), f"{size}|{f['name']}": result["book"]}
-                        self.lib.set_setting("fetched", dict(list(came.items())[-5000:]))
-                    finally:
-                        dest.unlink(missing_ok=True)
+                    result = self._take(job, device_id, f["id"], f["name"], Path(tmp))
                     if self._is_locked(result["book"]):
                         result["message"] = "Copied, but locked with DRM: it can't be read or converted here"
                     return result
                 each(job, files, lambda f: f["name"], one)
         return self.jobs.start("device", "fetch", "Copying from device", len(files), work)
+
+    def _take(self, job, device_id: str, file_id: str, name: str, tmp: Path) -> dict:
+        """Copy one book from a device into the library."""
+        dest = tmp / f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
+        self.devices.call(device_id, lambda d: d.fetch(file_id, dest, lambda x: job.progress(x * 0.9), name), transfer=True)
+        size = dest.stat().st_size
+        try:
+            result = self.lib.add_file(dest, name, title_first=True)
+            came = {**self.lib.setting("fetched", {}), f"{size}|{name}": result["book"]}
+            self.lib.set_setting("fetched", dict(list(came.items())[-5000:]))
+        finally:
+            dest.unlink(missing_ok=True)
+        return result
+
+    def _take_new(self, job, device_id: str, found: list) -> list[str]:
+        """Copy the books that are only on the Kindle, and return their titles. One that was in the library before was
+        deleted there on purpose, and one that may be there under another name could be a second copy. Both are left alone."""
+        likely, own = self._match(found), self.small.names()
+        here = set(self.lib.ids())
+        met = dict.fromkeys(self.lib.setting("met", []))
+        met |= dict.fromkeys(k for k, book in self.lib.setting("fetched", {}).items() if book not in here)
+        key = lambda f: f"{f.size}|{f.name}"  # noqa: E731
+        new = [f for f in found if not f.book and f.id not in likely and f.name not in own and key(f) not in met
+               and f.format != "txt" and "dictionaries" not in f.path.lower().split("/")]
+        met |= dict.fromkeys(key(f) for f in found if f.book)
+        titles = []
+        try:
+            if new and self.lib.setting("copy", True):
+                job.total = len(new)
+                with tempfile.TemporaryDirectory(prefix="quire-") as tmp:
+                    for f in new:
+                        job.step(f.title)
+                        try:
+                            result = self._take(job, device_id, f.id, f.name, Path(tmp))
+                            f.book = result["book"]
+                            titles += [result.get("title") or f.title] if result["result"] == "added" else []
+                        except QuireError as e:
+                            if not self.devices.connected(device_id):
+                                raise
+                            log.info("%s wasn't copied from the Kindle: %s", f.name, e)  # a file nothing can be made of isn't copied again each time
+                        met[key(f)] = None
+                        job.tick()
+        finally:
+            self.lib.set_setting("met", list(met)[-5000:])
+        return titles
 
     def _is_locked(self, book_id: int) -> bool:
         formats_ = self.lib.book(book_id)["formats"]
@@ -872,11 +1138,38 @@ class Service:
     def delete_from_device(self, device_id: str, files: list[dict]) -> Job:
         if not files:
             raise QuireError("Select at least one book first.")
-        return self.jobs.start("device", "remove", "Removing from device", len(files), lambda job: each(
-            job, files, lambda f: f["name"], lambda f: self.devices.call(device_id, lambda d: d.delete(f["id"], f["name"]), transfer=True)))
+
+        def work(job):
+            each(job, files, lambda f: f["name"], lambda f: self.devices.call(device_id, lambda d: d.delete(f["id"], f["name"]), transfer=True))
+            try:
+                self._aboard(device_id, self.devices.call(device_id, self._matched, transfer=True))
+            except QuireError:
+                pass  # unplugged by now, and looked at the next time
+        return self.jobs.start("device", "remove", "Removing from device", len(files), work)
 
     def sync(self, device_id: str, auto: bool = False) -> Job:
-        """Save the Kindle's highlights, notes and reading progress. Nothing on the Kindle is changed."""
+        if any(d["id"] == device_id and d["profile"] == "kobo" for d in self.devices.list()):
+            return self.jobs.start("device", "sync", "Syncing with your Kobo", 1, lambda job: self._sync_kobo(job, device_id))
+        return self._sync_kindle(device_id, auto)
+
+    def _sync_kobo(self, job, device_id: str) -> None:
+        """Save a Kobo's highlights, notes and reading progress, and copy the books that are only there. Nothing on it is changed."""
+        found = self.devices.call(device_id, self._matched, transfer=True)
+        copied, known = self._take_new(job, device_id, found), {f.id: f.book for f in found if f.book}
+        self._aboard(device_id, found)
+        kept = self.devices.call(device_id, lambda d: d.remembered(), transfer=True)
+        for file, mark in kept.marks:
+            mark.book = known.get(file)
+        new = self.lib.add_clippings([m for _, m in kept.marks])
+        moved = sum(self.lib.set_kindle(known[file], percent, percent, when, device="Kobo") for file, (percent, when) in kept.places.items() if file in known)
+        result = {"highlights": new, "books": moved, "copied": copied, "said": [], "from": "Kobo"}
+        self.synced = {"id": job.id, "device": device_id, "at": time.time(), **result}
+        job.results = [{"title": "", "ok": True, "message": "", **result}]
+
+    def _sync_kindle(self, device_id: str, auto: bool) -> Job:
+        """Save the Kindle's highlights, notes and reading progress, and copy the books that are only there. Nothing on the Kindle is changed."""
+        copied = []
+
         def attempt(job):
             job.done = 0
             data = self.devices.call(device_id, lambda d: d.clippings(), transfer=True)
@@ -887,7 +1180,9 @@ class Service:
             rest, answers = self.small.split(clippings.parse(data) if data else [])
             self.lib.add_clippings(rest)
             found = self.devices.call(device_id, self._matched, transfer=True)
-            files = [f for f in found if f.book]
+            copied.extend(self._take_new(job, device_id, found))
+            self._aboard(device_id, found)
+            job.done, files = 0, [f for f in found if f.book]
             sync = Sync(self, job, device_id, found, [dict(r) for r in self.lib.db.execute(
                 "SELECT * FROM clippings WHERE id>? ORDER BY id", (untold["after"],))])
             job.total, new = len(files) + 1, len(sync.new)
@@ -904,8 +1199,8 @@ class Service:
             sync.moved = {int(i): (before, now) for i, before in untold["moved"].items() if (now := self.lib.kindle(int(i)))}
             self._tell_ideas(sync, answers)
             self.lib.set_setting("untold", None)
-            self.synced = {"id": job.id, "device": device_id, "at": time.time(), "highlights": new, "books": len(sync.moved), "said": sync.said}
-            job.results = [{"title": "", "ok": True, "message": "", "highlights": new, "books": len(sync.moved), "said": sync.said}]
+            self.synced = {"id": job.id, "device": device_id, "at": time.time(), "highlights": new, "books": len(sync.moved), "copied": copied, "said": sync.said}
+            job.results = [{"title": "", "ok": True, "message": "", "highlights": new, "books": len(sync.moved), "copied": copied, "said": sync.said}]
 
         def work(job):
             for left in (2, 1, 0) if auto else (0,):

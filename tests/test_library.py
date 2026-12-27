@@ -51,12 +51,28 @@ def test_import_edit_delete_restore(lib, tmp_path):
     assert path.is_file() and path.parent.parent.name == "Ann Lee" and b["tags"] == ["x", "y"]
     assert not (lib.root / "Zoë Ünïcode").exists()
     lib.set_position(b["id"], 2, 0.5, 40)
+    lib.set_notes(b["id"], "Lent to Zoë.\nChapter 3!")
     tokens = lib.delete([b["id"]])["tokens"]
     assert lib.search()["total"] == 0 and not path.exists()
     (new,) = lib.restore(tokens)["ids"]
     got = lib.book(new)
     assert got["uuid"] == b["uuid"] and got["rating"] == 4 and lib.position(new)["spine"] == 2
+    assert lib.notes(new)["text"] == "Lent to Zoë.\nChapter 3!"
     assert lib.file(new, "epub").read_bytes() == src.read_bytes() and lib.cover_path(new).is_file()
+
+
+def test_notes(lib, tmp_path):
+    i, other = (lib.add_file(epub(tmp_path / f"{t}.epub", title=t))["book"] for t in ("One", "Two"))
+    before = lib.book(i)["modified"]
+    assert lib.notes(i) == {"text": "", "updated": ""}
+    assert lib.set_notes(i, " <b>half</b> 'way'\n")["text"] == " <b>half</b> 'way'\n" and not lib.notes(other)["text"]
+    assert lib.set_notes(i, "again")["updated"] and lib.notes(i)["text"] == "again"
+    assert lib.book(i)["modified"] == before  # the cover and the copy on the Kindle are as they were
+    lib.set_notes(i, "  \n")
+    assert lib.notes(i) == {"text": "", "updated": ""}
+    for book, text in ((i, None), (i, "x" * 200_001), (999, "x")):
+        with pytest.raises(QuireError):
+            lib.set_notes(book, text)
 
 
 @pytest.mark.parametrize("query,hits", [
@@ -196,7 +212,21 @@ def test_clippings(lib):
         ("Buch", "", "highlight", "5", "60-61"), ("本", "", "highlight", "", "123-124")]
     assert items[0].text == "Two\nlines"
     assert lib.add_clippings(items) == 4 and lib.add_clippings(items) == 0
-    assert "> Two\n> lines" in clippings.to_markdown(lib.clippings())
+    assert "> Two\n> lines\n\n**Note:** my note\n" in clippings.to_markdown(lib.clippings())
+    # A note is a row of its own, as on the Kindle, that says which highlight it belongs to.
+    rows = clippings.joined(lib.clippings())
+    mark, note = next(c for c in rows if c["text"] == "Two\nlines"), next(c for c in rows if c["kind"] == "note")
+    assert mark["notes"] == [{"id": note["id"], "text": "my note"}] and note["on"] == mark["id"] and mark["on"] is None and len(rows) == 4
+
+
+def test_notes_at_the_same_place_stay_with_their_own_words():
+    def c(i, kind, text, key, made=""):
+        return {"id": i, "book": 1, "title": "T", "author": "A", "kind": kind, "page": "", "location": "~0", "text": text, "key": key, "made": made}
+    here = [c(1, "highlight", "one", "quire:a"), c(2, "highlight", "two", "quire:b"), c(3, "note", "on two", "quire:b:note"), c(4, "note", "on one", "quire:a:note")]
+    kobo = [c(1, "highlight", "one", "k1", "t1"), c(2, "note", "on one", "k2", "t1"), c(3, "highlight", "two", "k3", "t2"), c(4, "note", "on two", "k4", "t2")]
+    for rows in (here, kobo, [{**r, "location": "~4"} for r in here], [{**r, "location": "~4"} for r in kobo]):
+        got = {r["text"]: [n["text"] for n in r["notes"]] for r in clippings.joined(rows) if r["kind"] == "highlight"}
+        assert got["one"] == ["on one"] and got["two"] == ["on two"], rows
 
 
 @pytest.mark.parametrize("junk", [b"", b"x", b"PK\x03\x04junk", b"%PDF-1.4 junk", b"\0" * 60 + b"BOOKMOBI" + b"\xff" * 200, b"\0" * 60 + b"BOOKMOBI" + b"\0" * 20])
@@ -357,6 +387,38 @@ def test_calibre_details(service, lib, tmp_path):
     assert wait(service.import_path(str(root)))["results"][0]["result"] == "duplicate"
 
 
+def test_what_is_being_read_comes_first(lib, tmp_path):
+    ids = [lib.add_file(epub(tmp_path / f"{t}.epub", title=t))["book"] for t in ("Apple", "Banana", "Cherry", "Damson")]
+    for n, status in ((1, "read"), (2, "reading"), (3, "reading")):
+        lib.update(ids[n], {"status": status})
+    def titles(**how):
+        return [b["title"] for b in lib.search(sort="title", **how)["books"]]
+    assert titles(desc=False, reading_first=True) == ["Cherry", "Damson", "Apple", "Banana"]
+    assert titles(desc=True, reading_first=True) == ["Damson", "Cherry", "Banana", "Apple"]
+    assert titles(desc=False, reading_first=True, offset=1, limit=2) == ["Damson", "Apple"]
+    assert titles(desc=False) == ["Apple", "Banana", "Cherry", "Damson"]
+
+
+def test_books_by_length_and_any_of_several(lib, tmp_path):
+    a, b, c = (lib.add_file(epub(tmp_path / f"{n}.epub", title=n, author="X"))["book"] for n in ("One", "Two", "Three"))
+    with lib.tx() as db:
+        db.executemany("INSERT INTO edges VALUES(?,?,'[]','')", [(a, 90000), (b, 20000)])
+    lib.update(a, {"status": "reading"}), lib.update(b, {"status": "read"})
+    titles = lambda **how: [x["title"] for x in lib.search(**how)["books"]]  # noqa: E731
+    assert titles(sort="length", desc=False) == ["Two", "One", "Three"] and titles(sort="length", desc=True) == ["One", "Two", "Three"]
+    assert titles(query="words:<=45000") == ["Two"] and titles(query="words:>=45000 words:<=99000") == ["One"]
+    assert set(titles(query='status:"reading,read"')) == {"One", "Two"} and set(titles(query='status:"unread,read"')) == {"Two", "Three"}
+    assert titles(query='format:"pdf,mobi"') == [] and len(titles(query='format:"pdf,epub"')) == 3
+
+
+def test_a_cover_keeps_its_address_until_it_changes(lib, tmp_path):
+    a = lib.add_file(epub(tmp_path / "a.epub", title="One", author="X"))["book"]
+    lib.set_cover(a, png("green", (200, 300), "JPEG"))
+    was = lib.book(a)
+    lib.update(a, {"rating": 4})
+    assert lib.book(a)["art"] == was["art"] and lib.book(a)["modified"] != was["modified"]
+
+
 def test_search_ignores_accents_everywhere(lib, tmp_path):
     i = lib.add_file(epub(tmp_path / "a.epub", title="Don’t Look"))["book"]
     lib.update(i, {"tags": ["Étude"], "series": "Жук"})
@@ -454,3 +516,22 @@ def test_a_folder_knows_what_is_finished_and_what_is_loved(tmp_path):
     lib.update(b, {"status": "read"})
     row = lib.categories()[0]
     assert row["read"] == 2 and row["best"]["id"] == a
+
+
+def test_a_folder_keeps_the_symbol_picked_for_it(tmp_path):
+    lib = Library(tmp_path / "lib")
+    one = lib.save_category(None, "Work", "blue", None)
+    assert lib.categories()[0]["symbol"] == ""
+    lib.save_category(one, "Work", "blue", None, "star")
+    lib.save_category(one, "Work", "red", None)  # as the right-click menu paints it
+    assert (lib.categories()[0]["symbol"], lib.categories()[0]["colour"]) == ("star", "red")
+    for bad in ("Star!", "x" * 21, 5):
+        with pytest.raises(QuireError):
+            lib.save_category(one, "Work", "red", None, bad)
+    lib.save_category(one, "Work", "red", None, "")
+    assert lib.categories()[0]["symbol"] == ""
+    lib.db.execute("ALTER TABLE categories DROP COLUMN symbol")  # a library from before there were any
+    lib.close()
+    lib = Library(tmp_path / "lib")
+    assert lib.categories()[0]["name"] == "Work" and lib.categories()[0]["symbol"] == ""
+    lib.close()

@@ -26,7 +26,7 @@ from .epub import FONT_OBFUSCATION, Epub, parse_html, resolve_href
 from .images import image_width, sniff_image, to_jpeg
 from .meta import Meta
 from .util import QuireError, language_tag, local
-from .xhtml import FOREIGN, XLINK, clean
+from .xhtml import XLINK, clean
 
 NONE = 0xFFFFFFFF
 RECORD = 4096

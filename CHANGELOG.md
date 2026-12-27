@@ -1,12 +1,47 @@
 # Changes
 
+## 0.2.0
+
+### Reading
+- A new reader. It opens in one page or two, with typefaces common in books, four page colours, and settings for size, spacing and width.
+- Highlight in four colours, write notes, bookmark pages, look words up, and search the whole book.
+- The contents show how long each chapter takes, and the page says how much is left in it.
+- Footnotes open where you are, pictures open large, and the end of a book offers the next one on your list.
+- Highlights from your Kindle or Kobo show on the page.
+- A note shows under the words it was written on, in one piece, in Highlights, on a book's page and in the exported file.
+
+### Starting
+- Install or update with one line in PowerShell or Terminal.
+- A short guide the first time: connect an e-reader and Z-Library, pick a few books, and time your reading. Skip any of it, or open it again from Settings.
+
+### Discover
+- Quire keeps what it has found and fetches ahead, so pages, covers and descriptions are mostly there at once. Your own books show theirs without waiting.
+- Results appear as you type, and *View* filters by theme, length, age and rating.
+- An arrow beside a theme opens every book in it.
+- Books without a page count show an estimate, marked with ~.
+- Discover sits below *All books* in the sidebar.
+
+### Your library
+- A new font, Allo.
+- A book that is on your Kindle or Kobo already says so, in place of *Send to Kindle*. *Send again* is behind the three dots.
+- Categories, lists and tags open beside the right-click menu, which stays open while you tick them.
+- Setting up Send to Kindle by email goes step by step, with links to the right pages of Google, Apple, Yahoo and Amazon.
+- Missing details always fill in by themselves, also for books that were added without the internet. There is no setting for it any more.
+- Each page's name has a count beside it, and everything lines up on the same edge.
+- Your lists are lit by the colours of their books.
+- Every book starts as *Want to read*. The reading list goes: reading now, your lists, want to read, completed.
+- Covers lift when you point at them. A long description folds away when you close the book, or with *Hide*.
+
+### Kobo
+- A Kobo now does what a Kindle does over USB: books, highlights, notes and your place. This hasn't been tried with a real one yet.
+
 ## 26 December 2026
 
 ### Starting
 - Nothing has to be installed first. If a computer has no suitable Python, *Start Quire* fetches one for itself.
-- *Find books* sets itself up the first time you open it, with everything it needs.
-- Type your Z-Library login in *Find books* or Settings. A `.env` file still works, but isn't needed.
-- *Find books* has its search at the top, and empty pages are centred. Without a Kindle, the sidebar shows one with its cable.
+- The search of Z-Library sets itself up the first time you want a book, with everything it needs.
+- Type your Z-Library login when Quire asks, or in Settings. A `.env` file still works, but isn't needed.
+- Empty pages are centred. Without a Kindle, the sidebar shows one with its cable.
 
 ### Your library
 - Click a highlight or note to open the book in Quire at those words. Your place in the book stays where it was until you turn a page.
@@ -14,9 +49,40 @@
 - A book that Apple Books keeps as a folder is no longer added twice.
 - A selected book lifts a little and a blue ribbon drops into it.
 - A book's details open in a side panel that slides in from the right edge, lit by the colours of its cover. Status, length and categories are a tidy list.
+- Each book has a place for your own notes in its side panel. They save as you type, stay on this computer, and go to the trash and back with the book. An assistant connected to Quire isn't shown them.
+- The side panel has no close button. Click beside it or press Esc.
+- Click the cover in the side panel for the book's own page: a large cover, the whole description, your notes and your highlights.
+- Folders carry their name and a symbol on the front, float open in a soft light, and their books fly out to the page and back in again when you leave.
+- Quire signs in to Z-Library once and keeps that open for a while, and looks for a copy as soon as you stay with a book, so *Get this book* answers much sooner.
+- Discover shows its first results in about half the time, and loads what the books are about before you open one.
+- Books in your library show the same as those in Discover: what readers gave them, how long they are, how they begin, what they are about, and a row of more like them to drag through.
+- A description that Open Library doesn't have comes from Apple Books or Wikipedia.
+- Click the cover on a book's own page to pick it up. Turn it, bend it, or copy it.
+- **View** is new inside: sort by length or last use, turn the order around, filter by time to read, and pick several statuses or formats at once.
+- Categories, tags and lists each have a line of their own. Long ones run off to the side: drag them.
+- Rating a book shows at once, without the page flashing.
+- Tags in the sidebar start folded away.
+- Yellow folders are a warmer yellow with white names.
+- *Shuffle* in Discover shows three other kinds of books each time you press it.
+- *Write a note* opens the book at the side, ready to type.
+- Pick a folder's symbol where you pick its colour. Until you do, it goes by the folder's name.
+- Right-click a book, several books, a folder or the empty page for a menu, in Discover too.
+- The sidebar keeps categories and tags apart. Categories inside others are always in sight, and every part can be folded away. Library
+  catalogue tags such as *BUSINESS & ECONOMICS / Management* are shown as *Management*.
+- *Find books* is now *Discover*. It starts with books you might like and what is popular this week, and searches Open Library, with
+  descriptions, ratings and links to reviews on Goodreads. *Get this book* finds the best copy on Z-Library
+  without leaving the book, and asks for your login only then.
+- *Reading* is now *Reading list*: what you are reading, want to read and have completed, and your own lists.
+- A book's own page uses the whole width, and shows its categories and tags under the title.
+- Descriptions no longer show lines such as *Uploaded by [someone]*, and missing ones come from Open Library.
+- *Sort into themes* gives books clear themes, such as Science, Sociology or Sci-fi, in place of library labels.
+- *All books* starts with the books you are reading, whatever the order.
+- *Reading speed* has its own line in Settings, and the length of every book goes by it. It used to be 240 words a minute for everyone.
+- Pointing at a book's status no longer moves the row, and long tags stay inside the panel.
 - The **+** beside a book's categories opens a small menu. Ticks count at once, and a new category can be typed there.
 
 ### Kindle
+- Books that are only on your Kindle are copied into the library when you plug it in. Deleted ones don't come back, and nothing is sent by itself. Turn it off in Settings.
 - Covers show in the library of newer Kindles, which hide the folder that covers go in. Books that are there already need sending once more.
 - Kindles from 2024 on get books as MOBI. On a 2026 Kindle, Quire's AZW3 books turned the screen white after about ten pages. Send a book again to replace its AZW3; your page in it starts afresh.
 - Quire can convert to MOBI.
@@ -25,7 +91,7 @@
 - Quire runs on a Mac too. Double-click *Start Quire.command*. It has its own name and icon in the Dock, and a Mac's menus and shortcuts.
 - Kindles and Kobos are found, filled, read and ejected on a Mac. This hasn't been tried with a real one yet.
 - Passwords are kept in your Mac's Keychain. Covers use the Mac's own fonts, and books that Apple Books keeps as folders can be added.
-- *Find books* works on a Mac.
+- Searching Z-Library works on a Mac.
 
 ### New look
 - A new icon: a row of books, one with a gold bookmark.

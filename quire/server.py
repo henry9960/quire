@@ -25,10 +25,12 @@ from urllib.parse import quote, urlsplit
 from flask import Flask, Response, g, jsonify, redirect, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import __version__, clippings, convert, mail, online, setup_search, sidecar, zlibrary_source
+from . import __version__, classics, clippings, convert, mail, marks, online, setup_search, sidecar, zlibrary_source
 from .epub import Epub, parse_html
+from .ideas.stops import set_speed, speed_of
 from .jobs import Job
 from .service import Service
+from .themes import NAMES as THEMES
 from .util import QuireError, safe_name
 from .xhtml import clean, serialise
 
@@ -37,10 +39,12 @@ log = logging.getLogger("quire")
 MAX_REQUEST = 1 << 30
 APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: "
            "https://covers.openlibrary.org https://archive.org https://*.archive.org https://books.google.com https://books.googleusercontent.com; "
-           "media-src 'self' blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+           "font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # Book content is untrusted: no scripts, no network, and a sandbox even if opened on its own.
 BOOK_CSP = ("default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
-            "media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin")
+            "media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
+            # Safari's engine doesn't tell Quire about clicks inside a page that may not run scripts. The book still can't: nothing above lets it.
+            + (" allow-scripts" if sys.platform == "darwin" else ""))
 BOOK_TYPES = {".css": "text/css", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
               ".webp": "image/webp", ".svg": "image/svg+xml", ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff",
               ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "video/mp4"}
@@ -147,14 +151,15 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         path = (STATIC / name).resolve()
         if STATIC.resolve() not in path.parents or not path.is_file():
             return Response("Not found", 404)
-        kind = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}.get(path.suffix)
+        kind = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2"}.get(path.suffix)
         return send_file(path, mimetype=kind)
 
     # -- books ------------------------------------------------------------------------------
     @app.get("/api/books")
     def list_books():
         a = request.args
-        found = lib.search(a.get("q", ""), a.get("sort", "added"), a.get("desc") == "1", a.get("offset", 0, int), a.get("limit", 100, int))
+        found = lib.search(a.get("q", ""), a.get("sort", "added"), a.get("desc") == "1", a.get("offset", 0, int), a.get("limit", 100, int),
+                           reading_first=a.get("reading") == "1")
         service.ideas.extras(found["books"])
         return jsonify(found)
 
@@ -164,20 +169,30 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
 
     @app.get("/api/facets")
     def facets():
-        return jsonify(lib.facets())
+        return jsonify(lib.facets() | {"themes": THEMES, "speed": speed_of(lib)})
 
     @app.get("/api/books/<int:i>")
     def one_book(i):
         b = lib.book(i)
         b["folder"] = str(lib.folder(i))
-        b["clippings"] = lib.clippings(i)
+        b["clippings"] = clippings.joined(lib.clippings(i))
         b["kindle"] = lib.kindle(i)
+        if not g.get("agent", False):  # an assistant isn't shown what the person wrote for themselves
+            b["notes"] = lib.notes(i)
         service.ideas.extras([b])
         return jsonify(b)
+
+    @app.get("/api/books/<int:i>/readers")
+    def book_readers(i):
+        return jsonify(service.readers(i))
 
     @app.patch("/api/books/<int:i>")
     def edit_book(i):
         return jsonify(lib.update(i, body()))
+
+    @app.put("/api/books/<int:i>/notes")
+    def save_notes(i):
+        return jsonify(lib.set_notes(i, body().get("text")))
 
     @app.post("/api/books/bulk")
     def bulk():
@@ -194,12 +209,12 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     @app.post("/api/categories")
     def add_category():
         d = body()
-        return jsonify(id=lib.save_category(None, d.get("name"), d.get("colour"), d.get("parent")))
+        return jsonify(id=lib.save_category(None, d.get("name"), d.get("colour"), d.get("parent"), d.get("symbol")))
 
     @app.put("/api/categories/<int:c>")
     def edit_category(c):
         d = body()
-        return jsonify(id=lib.save_category(c, d.get("name"), d.get("colour"), d.get("parent")))
+        return jsonify(id=lib.save_category(c, d.get("name"), d.get("colour"), d.get("parent"), d.get("symbol")))
 
     @app.delete("/api/categories/<int:c>")
     def delete_category(c):
@@ -212,6 +227,31 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         lib.shelve(c, id_list(d), d.get("into") is not False)
         return jsonify(ok=True)
 
+    @app.get("/api/reading")
+    def reading():
+        found = lib.reading_list()
+        service.ideas.extras(found["books"])
+        return jsonify(found)
+
+    @app.post("/api/lists")
+    def add_list():
+        return jsonify(id=lib.save_list(None, body().get("name")))
+
+    @app.put("/api/lists/<int:x>")
+    def rename_list(x):
+        return jsonify(id=lib.save_list(x, body().get("name")))
+
+    @app.delete("/api/lists/<int:x>")
+    def delete_list(x):
+        lib.delete_list(x)
+        return jsonify(ok=True)
+
+    @app.post("/api/lists/<int:x>/books")
+    def put_on_list(x):
+        d = body()
+        lib.put_on_list(x, id_list(d), d.get("into") is not False)
+        return jsonify(ok=True)
+
     @app.put("/api/tags/category")
     def place_tags():
         d = body()
@@ -219,6 +259,21 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         if not isinstance(names, list) or len(names) > 5000 or not all(isinstance(n, str) and n for n in names):
             raise QuireError("The request wasn't understood.")
         lib.place_tags(names, d.get("category"))
+        return jsonify(ok=True)
+
+    @app.post("/api/themes/suggest")
+    def suggest_themes():
+        return jsonify(books=[service.themes_of(i) for i in id_list(body())[:50]])
+
+    @app.post("/api/themes")
+    def use_themes():
+        d = body()
+        books = d.get("books")
+        if not isinstance(books, list) or not all(isinstance(b, dict) and type(b.get("id")) is int and isinstance(b.get("themes"), list) and set(map(str, b["themes"])) <= set(THEMES) for b in books):
+            raise QuireError("The request wasn't understood.")
+        for b in books:
+            lib.set_themes(b["id"], b["themes"])
+        lib.set_setting("themes", d.get("later") is True)
         return jsonify(ok=True)
 
     @app.post("/api/trash/restore")
@@ -408,7 +463,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     # -- highlights ------------------------------------------------------------------------------------------
     @app.get("/api/clippings")
     def all_clippings():
-        items = lib.clippings()
+        items = clippings.joined(lib.clippings())
         return jsonify(clippings=items, books=lib.rows({c["book"] for c in items if c["book"]}))
 
     @app.post("/api/clippings/import")
@@ -429,7 +484,7 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         if "part" not in to:
             return jsonify(to)
         with Epub(service.readable(to["book"])[0]) as book:
-            found = sidecar.stretch(_shown(book, to["part"]), to["text"], to["before"])
+            found = sidecar.stretch(marks.shown(book, to["part"]), to["text"], to["before"])
         return jsonify(book=to["book"], spine=to["part"], letters=found[0] if found else to["before"], length=found[1] if found else 0)
 
     @app.get("/api/clippings.md")
@@ -444,7 +499,12 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
     def settings():
         return jsonify(version=__version__, library=str(lib.root), mail=lib.setting("mail"),
                        has_password=mail.has_password(), calibre=bool(convert.find_calibre()),
-                       trash=lib.trash_size(), lookup=lib.setting("lookup", True), can_pick=pick_folder is not None, can_quit=quit_app is not None)
+                       trash=lib.trash_size(), copy=lib.setting("copy", True), speed=speed_of(lib), can_pick=pick_folder is not None, can_quit=quit_app is not None)
+
+    @app.put("/api/settings/speed")
+    def save_speed():
+        set_speed(lib, body().get("speed"))
+        return jsonify(speed=speed_of(lib))
 
     @app.put("/api/settings/mail")
     def save_mail():
@@ -500,6 +560,71 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
             if agents and agents[0]:
                 agent_may.add(endpoint)
 
+    # -- looking for a book to read, without asking Z-Library --------------------------------------------------
+    @app.get("/api/explore")
+    def explore():
+        return jsonify(books=service.explore(request.args.get("q", ""), request.args.get("quick") == "1"))
+
+    @app.get("/api/explore/recommended")
+    def recommended():
+        return jsonify(service.recommended())
+
+    @app.get("/api/explore/theme")
+    def explore_theme():
+        return jsonify(books=service.themed(request.args.get("name", "")))
+
+    @app.get("/api/explore/details")
+    def explore_details():
+        return jsonify(service.details([k for k in request.args.get("keys", "").split(",") if k][:60]))
+
+    @app.get("/api/explore/blurb")
+    def explore_blurb():
+        about, source = service.blurb(request.args.get("title", "")[:300], request.args.getlist("author")[:10])
+        return jsonify(about=about, source=source)
+
+    def sifted():
+        number = lambda k: min(99999, max(0, request.args.get(k, 0, type=int)))  # noqa: E731
+        return {k: number(k) for k in ("shortest", "longest", "since", "until")} | {
+            "stars": min(5, max(0, request.args.get("stars", 0, type=int))), "theme": one_of("theme", THEMES), "kind": one_of("kind", ("fiction", "fact")),
+            "order": one_of("order", online.ORDERS)}
+
+    def one_of(key, allowed):
+        return request.args.get(key) if request.args.get(key) in allowed else ""
+
+    @app.get("/api/explore/browse")
+    def explore_browse():
+        return jsonify(books=service.browse(request.args.get("q", ""), sifted()))
+
+    @app.get("/api/explore/known")
+    def explore_known():
+        """The same, from what is on this computer already, so it asks nobody."""
+        return jsonify(books=service.known(request.args.get("q", ""), sifted()))
+
+    @app.get("/api/explore/cover/<int:i>")
+    def explore_cover(i):
+        return send_file(service.cover_of(i, "L"), mimetype="image/jpeg", max_age=86400)
+
+    @app.get("/covers/<int:i>-<size>.jpg")
+    def kept_cover(i, size):
+        """A cover that was fetched before. A picture on the page can ask for this, so it never fetches one."""
+        path = service.found.cover(i, size) if size in ("M", "L") else None
+        return send_file(path, mimetype="image/jpeg", max_age=86400) if path and path.exists() else Response("Not found", 404)
+
+    @app.get("/api/welcome")
+    def welcome():
+        """The books the first-time guide shows. With `wait` it answers once their covers are here, or after a while."""
+        classics.fetch(8 if request.args.get("wait") else 0)
+        return jsonify(books=classics.books())
+
+    @app.get("/covers/welcome/<int:i>.jpg")
+    def welcome_cover(i):
+        path = classics.cover(i)
+        return send_file(path, mimetype="image/jpeg", max_age=86400) if path.exists() else Response("Not found", 404)
+
+    @app.get("/api/explore/near")
+    def explore_near():
+        return jsonify(books=service.near(request.args.get("themes", "").split(",")))
+
     # -- find books -------------------------------------------------------------------------------------------
     @app.get("/api/sources")
     def sources():
@@ -542,10 +667,10 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         d = body()
         return started(service.acquire(str(d.get("key") or ""), agent=g.get("agent", False)))
 
-    @app.put("/api/settings/lookup")
-    def set_lookup():
-        lib.set_setting("lookup", body().get("on") is True)
-        return jsonify(on=lib.setting("lookup"))
+    @app.put("/api/settings/copy")
+    def set_copy():
+        lib.set_setting("copy", body().get("on") is True)
+        return jsonify(on=lib.setting("copy"))
 
     @app.post("/api/quit")
     def leave():
@@ -587,11 +712,45 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
                 want, near = kindle / 100 * sum(sizes), 0
                 while near < len(sizes) - 1 and sum(sizes[:near + 1]) <= want:
                     near += 1
-                found = sidecar.find_letters(len(sizes), lambda n: _shown(book, n), lib.kindle_words(i), near)
+                found = sidecar.find_letters(len(sizes), lambda n: marks.shown(book, n), lib.kindle_words(i), near)
                 kindle = {"percent": kindle, "spine": found and found[0], "letters": found and found[1]}
             return {"kindle": kindle, "spine": [f"/read/{i}/{quote(item.href)}" for item in book.spine], "sizes": sizes,
                     "toc": list(rows(book.toc())), "rtl": book.rtl}
-        return jsonify(kind="epub", title=title, position=lib.position(i), **books_open.use(path, info))
+        return jsonify(kind="epub", title=title, book=lib.rows([i])[0], position=lib.position(i), **books_open.use(path, info))
+
+    @app.get("/api/read/<int:i>/more")
+    def read_more(i):
+        """What the reader can do without for a moment: how long the parts are, and what is highlighted."""
+        return jsonify(words=marks.lengths(service, i), speed=speed_of(lib), marks=marks.all_marks(service, i))
+
+    @app.get("/api/read/<int:i>/search")
+    def read_search(i):
+        return jsonify(marks.search(service, i, request.args.get("q", "")))
+
+    @app.post("/api/read/<int:i>/marks")
+    def add_mark(i):
+        d = body()
+        try:
+            at = (int(d["spine"]), int(d["letters"]), int(d.get("length") or 0))
+            ident = lib.add_mark(i, str(d["kind"]), at, float(d["percent"]), str(d.get("text") or ""), str(d.get("colour") or "yellow"), str(d.get("words") or ""), str(d.get("note") or ""))
+        except (KeyError, TypeError, ValueError, OverflowError) as e:
+            raise QuireError("The request wasn't understood.") from e
+        return jsonify(mark=next(m for m in lib.placed(i) if m["id"] == ident))
+
+    @app.put("/api/marks/<int:m>")
+    def edit_mark(m):
+        d = body()
+        lib.edit_mark(m, *(None if d.get(k) is None else str(d[k]) for k in ("colour", "note")))
+        return jsonify(ok=True)
+
+    @app.delete("/api/marks/<int:m>")
+    def delete_mark(m):
+        lib.delete_mark(m)
+        return jsonify(ok=True)
+
+    @app.get("/api/meaning")
+    def meaning():
+        return jsonify(marks.meaning(request.args.get("of", "")))
 
     @app.put("/api/read/<int:i>/position")
     def save_position(i):
@@ -608,6 +767,10 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
         path, kind = service.readable(i)
         if kind != "epub":
             return Response("Not found", 404)
+        at = path.stat()
+        tag = f"{at.st_mtime_ns:x}-{at.st_size:x}"  # another file for this book is another page, at the same address
+        if request.if_none_match.contains(tag):
+            return Response(status=304, headers={"ETag": f'"{tag}"', "Cache-Control": "private, no-cache"})
 
         def get(book: Epub):
             real = book.real_name(name)
@@ -625,7 +788,8 @@ def create_app(service: Service, token: str | None = None, pick_folder=None, hos
             return Response("Not found", 404)
         r = Response(found[0], mimetype=found[1])
         r.headers["Content-Security-Policy"] = BOOK_CSP
-        r.headers["Cache-Control"] = "private, max-age=600"
+        r.headers["Cache-Control"] = "private, no-cache"  # kept, and asked about each time
+        r.set_etag(tag)
         return r
 
     return app
@@ -641,11 +805,6 @@ def site_of(address: str) -> str:
     if not host:
         return ""
     return f"{u.scheme}://{f'[{host}]' if ':' in host else host}{f':{port}' if port else ''}"
-
-
-def _shown(book: Epub, n: int) -> str:
-    root = clean(parse_html(book.read(book.spine[n].href)))
-    return "".join(root.xpath("//*[local-name()='body']//text()[not(ancestor::*[local-name()='rt' or local-name()='rp'])]"))
 
 
 def open_folder(path: Path) -> None:

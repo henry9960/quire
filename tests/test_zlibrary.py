@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 from pathlib import Path
@@ -16,6 +17,12 @@ from quire.jobs import Jobs
 from quire.sources import Finder, Found, Web
 from quire.util import QuireError
 from quire.zlibrary_source import ZLibraryMCP
+
+
+@pytest.fixture(autouse=True)
+def without_a_session(monkeypatch, tmp_path):
+    """This computer's own search program is never started."""
+    monkeypatch.setattr(zlibrary_source, "SESSION", tmp_path / "none.py")
 
 
 def made(**extra):
@@ -219,3 +226,41 @@ def test_nothing_keeps_running_after_a_timeout(tmp_path):
         while time.monotonic() < end:
             os.kill(int(note.read_text()), 0)
             time.sleep(0.05)
+
+
+def test_searches_share_one_open_connection(monkeypatch, tmp_path):
+    """The program is a stand-in: it says how often it was started, and ends when it is told to."""
+    program, starts = tmp_path / 'session.py', tmp_path / 'starts'
+    program.write_text(f"""
+import json, os, sys
+open({str(starts)!r}, 'a').write('x')
+for line in sys.stdin:
+    asked = json.loads(line)
+    query = asked['args']['query']
+    if query == 'end':
+        sys.exit(1)
+    if query != 'slow':
+        print(json.dumps({{'id': asked['id'], 'ok': query != 'wrong', 'code': 'rate', 'data': {{'books': [], 'who': os.environ['ZLIBRARY_EMAIL']}}}}), flush=True)
+""")
+    monkeypatch.setattr(zlibrary_source, 'SESSION', program)
+    monkeypatch.setattr(zlibrary_source.setup_search, 'PYTHON', Path(sys.executable))
+    monkeypatch.setattr(zlibrary_source.setup_search, 'SERVER', tmp_path)
+    monkeypatch.setattr(zlibrary_source, 'find_program', lambda _: 'node')
+    monkeypatch.setattr(zlibrary_source, '_run', lambda *a: SimpleNamespace(returncode=0, stdout='{"ok": true, "data": {"books": [], "who": "bridge"}}'))
+    one = made(env={'ZLIBRARY_EMAIL': 'a@example.org', 'ZLIBRARY_PASSWORD': 'x'})
+    ask = lambda s, q: s._call('search', {'query': q})  # noqa: E731
+    try:
+        assert ask(one, 'Emma')['who'] == ask(one, 'Dune')['who'] == 'a@example.org' and starts.read_text() == 'x'
+        with pytest.raises(QuireError, match='429'):
+            ask(one, 'wrong')
+        assert ask(made(env={'ZLIBRARY_EMAIL': 'b@example.org', 'ZLIBRARY_PASSWORD': 'x'}), 'Emma')['who'] == 'b@example.org'
+        assert starts.read_text() == 'xx'
+        assert ask(one, 'end')['who'] == 'bridge'  # it ended, so the search goes the longer way round
+        assert ask(one, 'Emma')['who'] == 'a@example.org' and starts.read_text() == 'xxxx'
+        kept = zlibrary_source._session
+        with pytest.raises(subprocess.TimeoutExpired):
+            kept.ask('search', {'query': 'slow'}, 0.3)
+        assert not kept.open
+    finally:
+        zlibrary_source.shut_session()
+    assert zlibrary_source._session is None

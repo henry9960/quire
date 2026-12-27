@@ -6,6 +6,7 @@ import logging
 import threading
 
 from . import Idea
+from .stops import speed_of
 
 log = logging.getLogger("quire")
 
@@ -15,8 +16,6 @@ class Edges(Idea):
     label = "Books with edges"
     what = "Covers show their pages: thicker for longer books, with a ribbon at your place and a flag for each highlight."
     studies = True
-    schema = """CREATE TABLE IF NOT EXISTS edges(book INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
-        words INTEGER NOT NULL, marks TEXT NOT NULL, seen TEXT NOT NULL)"""
 
     def __init__(self, service):
         super().__init__(service)
@@ -42,7 +41,8 @@ class Edges(Idea):
         rows = self.lib.db.execute(f"SELECT * FROM edges WHERE book IN ({','.join('?' * len(ids))})", ids).fetchall()
         seen = self._seen(ids)
         self._refresh({r["book"]: r["words"] for r in rows if r["seen"] != seen.get(r["book"], "")})
-        return {r["book"]: {"words": r["words"], "marks": json.loads(r["marks"])} for r in rows if r["words"]}
+        speed = speed_of(self.lib)
+        return {r["book"]: {"words": r["words"], "speed": speed, "marks": json.loads(r["marks"])} for r in rows if r["words"]}
 
     def _refresh(self, books: dict[int, int]) -> None:
         """Highlights came in since these were last looked at. Finding them in the text is too slow for a page of covers."""

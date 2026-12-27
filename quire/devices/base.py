@@ -90,6 +90,10 @@ class Device:
         """(the files that say how far this book has been read, the start of the book). Both empty if it was never opened."""
         return [], b""
 
+    def remembered(self):
+        """What a Kobo knows about highlights and progress. None on everything else."""
+        return None
+
     def sidecars(self, file: DeviceFile) -> dict[str, bytes]:
         """Everything the Kindle keeps in the .sdr folder beside a book, by name; "folder/name" for what is deeper.
         Files over SIDECAR_LIMIT are left out. Empty if the book was never opened."""

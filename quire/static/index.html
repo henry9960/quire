@@ -6,6 +6,8 @@
 <title>Quire</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/reader.css">
+<link rel="stylesheet" href="/static/welcome.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -31,14 +33,22 @@
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9.500 7 5 5-5 5"/></symbol>
   <symbol id="i-tag" viewBox="0 0 24 24"><path d="M4 5.500A1.500 1.500 0 0 1 5.500 4h6l8 8a1.500 1.500 0 0 1 0 2.100l-5.400 5.400a1.500 1.500 0 0 1-2.100 0l-8-8z"/><circle cx="8.700" cy="8.700" r="1"/></symbol>
   <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.500" y="8.500" width="12" height="12" rx="2.500"/><path d="M15.500 5.500v-.5a1.500 1.500 0 0 0-1.500-1.500H5A1.500 1.500 0 0 0 3.500 5v9A1.500 1.500 0 0 0 5 15.500h.5"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18z"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 15V4M7.500 8.500 12 4l4.500 4.500M5 15v5h14v-5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-one-page" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="1.500"/></symbol>
+  <symbol id="i-two-pages" viewBox="0 0 24 24"><rect x="3" y="5" width="8.500" height="14" rx="1.500"/><rect x="12.500" y="5" width="8.500" height="14" rx="1.500"/></symbol>
+  <symbol id="i-contents" viewBox="0 0 24 24"><path d="M9 6.500h11M9 12h11M9 17.500h7M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/></symbol>
+  <symbol id="i-ribbon" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5.500 4.500h13a1.500 1.500 0 0 1 1.500 1.500v9l-5 5H5.500A1.500 1.500 0 0 1 4 18.500V6a1.500 1.500 0 0 1 1.500-1.500zM20 15h-3.500a1.500 1.500 0 0 0-1.500 1.500V20M8 9h8M8 12.500h5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 5.500A2.500 2.500 0 0 1 7.500 3H19v14H7.500A2.500 2.500 0 0 0 5 19.500zM5 19.500A1.500 1.500 0 0 0 6.500 21H19v-4M9 7.500h6"/></symbol>
+  <symbol id="i-bin" viewBox="0 0 24 24"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10.500 11v5.500M13.500 11v5.500"/></symbol>
   <symbol id="i-reader" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.500 7.500h7M8.500 11h7M8.500 14.500h4"/></symbol>
 </svg>
 <div id="app">
   <nav id="side" aria-label="Library sections">
-    <header><h1><img src="/static/icon.svg" alt="" width="18" height="18">Quire</h1><button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#i-settings"/></svg></button></header>
+    <header><h1><img src="/static/icon.svg" alt="" width="26" height="26">Quire</h1><button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#i-settings"/></svg></button></header>
     <div id="sections"></div>
     <div id="docks"></div>
   </nav>

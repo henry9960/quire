@@ -5,9 +5,7 @@ import base64
 import email.utils
 import http.client
 import ipaddress
-import json
 import logging
-import os
 import re
 import secrets
 import socket
@@ -27,7 +25,7 @@ from .util import QuireError, from_env, human_size, match_key
 
 use_mac_certificates()
 log = logging.getLogger("quire")
-AGENT = {"User-Agent": "Quire/0.1 (desktop ebook library)"}
+AGENT = {"User-Agent": "Quire/0.2 (desktop ebook library)"}
 MAX_BOOK = 300_000_000
 KINDS = {"application/epub+zip": "epub", "application/pdf": "pdf", "application/x-mobipocket-ebook": "mobi",
          "application/vnd.amazon.mobi8-ebook": "azw3", "application/x-mobi8-ebook": "azw3", "application/x-cbz": "cbz",

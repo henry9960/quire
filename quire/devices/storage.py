@@ -18,6 +18,7 @@ from typing import NamedTuple
 
 from ..sidecar import ENDINGS, HEAD
 from ..util import QuireError, human_size, within
+from . import kobo
 from .base import (CLIPPINGS, LISTED, PROFILES, SIDECAR_DEPTH, SIDECAR_LIMIT, SUBFOLDER, Device, DeviceFile, Progress, same_book, settle_name,
                    sidecar_names)
 
@@ -173,6 +174,14 @@ class StorageDevice(Device):
                 return [], b""
             with open(path, "rb") as f:
                 return found, f.read(HEAD)
+        except OSError as e:
+            raise self._gone(e) from e
+
+    def remembered(self):
+        if self.profile != "kobo":
+            return None
+        try:
+            return kobo.remembered(self.root)
         except OSError as e:
             raise self._gone(e) from e
 

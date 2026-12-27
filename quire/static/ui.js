@@ -36,11 +36,11 @@ export async function loadPrefs() {
 }
 export const savePrefs = () => api('/api/prefs', { method: 'PUT', json: { prefs } }).catch(() => {});
 
-export async function api(path, { method = 'GET', json, form, signal } = {}) {
+export async function api(path, { method = 'GET', json, form, signal, keepalive } = {}) {
   let res;
   try {
     res = await fetch(path, {
-      method, signal, headers: { 'X-Quire': '1', ...(json !== undefined && { 'Content-Type': 'application/json' }) },
+      method, signal, keepalive, headers: { 'X-Quire': '1', ...(json !== undefined && { 'Content-Type': 'application/json' }) },
       body: json !== undefined ? JSON.stringify(json) : form,
     });
   } catch (e) {
@@ -128,7 +128,7 @@ export const field = (label, input, hint) => h('label', { class: 'field' }, h('s
 // Tints from the palette for books without a cover: [fill, text].
 const CLOTH = [['#1b3452', '#a9d0ff'], ['#24402e', '#a4dfb8'], ['#43351f', '#efd09a'], ['#4d2c28', '#f6b8ac'], ['#3a3a3a', '#d6d6d6']];
 export function coverOf(book, large) {
-  if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${encodeURIComponent(book.modified)}`, alt: '', loading: large ? 'eager' : 'lazy', decoding: 'sync', draggable: 'false' });
+  if (book.cover) return h('img', { class: 'cover', src: `/${large ? 'cover' : 'thumb'}/${book.id}?v=${book.art}`, alt: '', loading: large ? 'eager' : 'lazy', decoding: 'sync', draggable: 'false' });
   const drawn = first('cover', book, large);
   if (drawn) return drawn;
   let n = 0;
@@ -148,3 +148,40 @@ export function plain(html) {
 
 // An author's initial in a circle, always the same colour for the same name.
 export const face = name => on('faces') && name && h('span', { class: `face f${[...name].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 7) % 6}`, 'aria-hidden': 'true' }, [...name.trim()][0].toUpperCase());
+
+// What is too wide for its row runs off to the side, fades out there, and is pulled along with the mouse, or swiped.
+export function sideways(row) {
+  row.classList.add('sideways');
+  const edges = () => { row.classList.toggle('before', row.scrollLeft > 1); row.classList.toggle('after', row.scrollLeft < row.scrollWidth - row.clientWidth - 1); };
+  row.addEventListener('scroll', edges, { passive: true });
+  row.addEventListener('dragstart', e => { if (row.scrollWidth > row.clientWidth) e.preventDefault(); });
+  row.addEventListener('focusin', e => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  row.addEventListener('pointerdown', e => {
+    if (e.button || e.pointerType !== 'mouse' || row.scrollWidth <= row.clientWidth) return;
+    const start = e.clientX, from = row.scrollLeft, over = new AbortController();
+    let pulled = false;
+    addEventListener('pointermove', m => {
+      if (!pulled && Math.abs(m.clientX - start) < 5) return;
+      if (!pulled) { pulled = true; row.setPointerCapture(e.pointerId); row.classList.add('held'); }
+      row.scrollLeft = from - (m.clientX - start);
+    }, { signal: over.signal });
+    const end = () => {
+      over.abort(); row.classList.remove('held');
+      if (!pulled) return;
+      const stop = c => { c.preventDefault(); c.stopPropagation(); };  // letting go isn't a click on what is under the mouse
+      row.addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => row.removeEventListener('click', stop, { capture: true }));
+    };
+    for (const type of ['pointerup', 'pointercancel']) addEventListener(type, end, { signal: over.signal });
+  });
+  new ResizeObserver(edges).observe(row);
+  return row;
+}
+
+// A Mac before macOS 26 can't place a menu beside its button by style alone.
+if (globalThis.CSS && !CSS.supports('position-area', 'bottom')) document.addEventListener('toggle', e => {
+  const box = e.target, from = e.newState === 'open' && [...document.querySelectorAll('button')].find(b => b.popoverTargetElement === box);
+  if (!from) return;
+  const at = from.getBoundingClientRect(), up = at.bottom + box.offsetHeight + 12 > innerHeight && at.top > box.offsetHeight;
+  Object.assign(box.style, { position: 'fixed', inset: 'auto', margin: 0, left: `${Math.max(8, Math.min(at.right - box.offsetWidth, innerWidth - box.offsetWidth - 8))}px`, top: `${up ? at.top - box.offsetHeight - 6 : at.bottom + 6}px` });
+}, true);

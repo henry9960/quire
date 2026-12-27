@@ -87,32 +87,46 @@ def _range(c: dict) -> tuple[int, int]:
 
 
 def paired(rows: list[dict]) -> list[dict]:
-    """Highlights of one book in order, each with the note written on it as "note" ("" without one).
+    """Highlights of one book in order, each with the note written on it as "note" ("" without one), and every note on it as "notes".
     The Kindle files a note separately, at the last location of what was highlighted. A note on its own has text ""."""
-    marks = [{**c, "note": "", "note_id": None, "at": _range(c)} for c in rows if c["kind"] == "highlight" and c["text"]]
+    marks = [{**c, "note": "", "note_id": None, "notes": [], "at": _range(c)} for c in rows if c["kind"] == "highlight" and c["text"]]
+    own = {m["key"] + ":note": m for m in marks if m.get("key")}  # one written in Quire says whose it is
     for n in (c for c in rows if c["kind"] == "note" and c["text"]):
         at = _range(n)[0]
-        fits = [m for m in marks if m["at"][0] <= at <= m["at"][1]] if at else []
+        fits = [m for m in marks if m["at"][0] <= at <= m["at"][1]] if re.search(r"\d", n["location"] or n["page"] or "") else []  # the first words of a book are at 0
         # The latest version of a note is the one that counts, because the Kindle adds edited notes again.
-        best = min(fits, key=lambda m: (abs(m["at"][1] - at), m["at"][1] - m["at"][0]), default=None)
+        # Several highlights can share a place on a Kobo. There a note comes right after its highlight, with the same time.
+        best = own.get(n.get("key")) or min(fits, key=lambda m: (abs(m["at"][1] - at), m["at"][1] - m["at"][0], m.get("made") != n.get("made"), abs(n["id"] - m["id"])), default=None)
         if best:
             best.update(note=n["text"], note_id=n["id"])
+            best["notes"].append({"id": n["id"], "text": n["text"]})
         else:
-            marks.append({**n, "text": "", "note": n["text"], "note_id": n["id"], "at": _range(n)})
+            marks.append({**n, "text": "", "note": n["text"], "note_id": n["id"], "notes": [], "at": _range(n)})
     return sorted(marks, key=lambda m: m["at"])
+
+
+def joined(rows: list[dict]) -> list[dict]:
+    """The same rows, for showing a highlight and its notes as one: a highlight has its "notes", and each of those says which one it is "on"."""
+    books: dict = {}
+    for c in rows:
+        books.setdefault(c["book"] or (c["title"], c["author"]), []).append(c)
+    notes = {m["id"]: m["notes"] for own in books.values() for m in paired(own) if m["notes"]}
+    on = {n["id"]: i for i, several in notes.items() for n in several}
+    return [{**c, "notes": notes.get(c["id"], []), "on": on.get(c["id"])} for c in rows]
 
 
 def to_markdown(items: list[dict]) -> str:
     """Highlights grouped by book, as Markdown."""
     out, current = [], None
-    for c in items:
-        if c["kind"] == "bookmark" or not c["text"]:
+    for c in joined(items):
+        if c["kind"] == "bookmark" or not c["text"] or c["on"]:
             continue
         if (c["title"], c["author"]) != current:
             current = (c["title"], c["author"])
             out.append(f"\n## {c['title']}" + (f"\n\nby {c['author']}" if c["author"] else "") + "\n")
-        where = f"page {c['page']}" if c["page"] else f"location {c['location']}" if c["location"] else ""
+        where = f"page {c['page']}" if c["page"] else f"location {c['location']}" if c["location"] and c["location"][0] != "~" else ""
         body = "\n".join("> " + ln if c["kind"] == "highlight" else ln for ln in c["text"].split("\n"))
         note = "" if c["kind"] == "highlight" else "**Note:** "
+        body += "".join(f"\n\n**Note:** {n['text']}" for n in c["notes"])
         out.append(f"{note}{body}\n" + (f"\n({where})\n" if where else ""))
     return "# Highlights\n" + "\n".join(out)

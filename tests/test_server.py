@@ -1,4 +1,5 @@
 import io
+import os
 
 import pytest
 from helpers import epub
@@ -50,6 +51,11 @@ def test_upload_and_read(web, tmp_path):
     page = web.get(info["spine"][0])
     assert "script-src" not in page.headers["Content-Security-Policy"] and "sandbox" in page.headers["Content-Security-Policy"]
     assert b"Chapter 0" in page.data
+    seen = {"If-None-Match": page.headers["ETag"]}
+    assert web.get(info["spine"][0], headers=seen).status_code == 304
+    file = next((tmp_path / "lib").rglob("*.epub"))
+    os.utime(file, (1, 1))  # another file for the same book
+    assert web.get(info["spine"][0], headers=seen).status_code == 200
     assert web.get(f"/read/{b['id']}/OEBPS/text/evil.js").status_code == 404
     assert web.get(f"/read/{b['id']}/../../../x").status_code == 404
     assert web.get(f"/thumb/{b['id']}").data[:2] == b"\xff\xd8"

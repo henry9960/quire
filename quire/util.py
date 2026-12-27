@@ -294,3 +294,21 @@ def within(root: Path, child: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+_BREAKS = re.compile(r"(<br\s*/?>|</?(?:p|div|li|ul)\b[^>]*>|\r?\n)", re.I)
+_LEFT_BY = re.compile(r"\W*(?:(?:up|down)loaded|ripped|scanned|e?book provided) (?:by|from)\b.{1,60}", re.I)
+_SITES = re.compile(r"z-?lib(?:rary)?\.|\b[1b]-?ok\.|libgen|library genesis|oceanofpdf|stormrg|mobilism|pdfdrive|ebook-?hunter", re.I)
+
+
+def without_credits(about: str) -> str:
+    """A description without the line that whoever passed the file on left in it, such as "Uploaded by [someone]"."""
+    parts, cut = _BREAKS.split(about), False
+    for i in range(0, len(parts), 2):
+        words = re.sub(r"<[^>]*>", "", parts[i]).strip()
+        if words and (_LEFT_BY.fullmatch(words) or len(words) < 90 and _SITES.search(words)):
+            parts[i], cut = "", True
+    if not cut:
+        return about
+    left = "".join(parts).strip()
+    return left if re.sub(r"<[^>]*>|\s|&nbsp;", "", left) else ""

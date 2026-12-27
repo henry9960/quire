@@ -70,6 +70,8 @@ if not exist "%PY%" exit /b 1
 set "FAILED=Setup didn't finish. Check your internet connection and run this again."
 "%PY%" -m pip install --disable-pip-version-check -q -r "%APP%requirements.txt" || exit /b 1
 copy /y "%APP%requirements.txt" "%STAMP%" >nul
+rem Covers for the guide that opens the first time. Quire starts without them too.
+pushd "%APP%" && ("%PY%" -m quire.classics >nul 2>&1 & popd)
 set "FAILED="
 exit /b 0
 

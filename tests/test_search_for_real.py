@@ -78,7 +78,7 @@ def test_setup(tmp_path):
 def website(tmp_path, monkeypatch):
     """A Z-Library of one book, over HTTPS, and Quire set up for it with files as Windows writes them."""
     class Site(BaseHTTPRequestHandler):
-        stuck, stopping = False, threading.Event()
+        stuck, stopping, logins = False, threading.Event(), 0
 
         def answer(self):
             given = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
@@ -87,6 +87,7 @@ def website(tmp_path, monkeypatch):
             kind, body = "application/json", None
             if self.path == "/eapi/user/login" and "email=me%40example.org&password=two+words" == given:
                 body = {"success": 1, "user": {"id": 1, "remix_userkey": "key"}}
+                Site.logins += 1
             elif self.path == "/eapi/book/search":
                 body = {"success": 1, "books": [BOOK]}
             elif self.path == "/eapi/book/7/abc/file":
@@ -140,6 +141,11 @@ def test_search_and_download(website, tmp_path):
     source.fetch(book, tmp_path / "out" / "book", lambda _: None)
     print(f"With the download {time.monotonic() - began:.1f} seconds")
     assert (tmp_path / "out" / "book").read_bytes() == b"example book"
+    began = time.monotonic()
+    assert finder.search("Emma")["results"]
+    print(f"A second search took {time.monotonic() - began:.2f} seconds")
+    assert website.logins == 1 and zlibrary_source._session.open  # one sign-in did for all of it
+    zlibrary_source.shut_session()
     assert [f.name for f in (tmp_path / "out").iterdir()] == ["book"]
 
 

@@ -3,4 +3,4 @@
 .sealed-note .quote { margin-top: 0; color: var(--text-2); }
 .sealed-text { margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.55; }
 .sealed-say { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
-.sealed-say .quote { margin: 0; user-select: text; }
+.sealed-say .quote { margin: 0; -webkit-user-select: text; user-select: text; }

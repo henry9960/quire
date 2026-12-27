@@ -52,8 +52,8 @@ def test_stops(bench):
         "Index"]
     assert found[2][1].startswith("Bay 0.") and found[3][1].startswith("Cod 0.")
     web = bench.client()
-    web.put("/api/ideas/stops", json={"speed": 5}, expect=400)
-    assert web.put("/api/ideas/stops", json={"speed": 480})["speed"] == 480
+    web.put("/api/settings/speed", json={"speed": 5}, expect=400)
+    assert web.put("/api/settings/speed", json={"speed": 480})["speed"] == 480
     bench.send(book)
     assert bench.file_of(book).read_bytes() == first  # what's on the Kindle stays as it was
     other = bench.add(story(bench.tmp / "b.epub", [("The Well", LONG)], title="Again"))
@@ -139,3 +139,34 @@ def test_books_without_pages_of_their_own(bench):
     book = bench.add(pdf)
     bench.send(book)
     bench.lib.delete([book])
+
+
+def test_a_book_says_whether_it_is_on_the_kindle(bench):
+    book, other = (bench.add(story(bench.tmp / f"{n}.epub", [("One", prose(300))], title=n)) for n in ("First", "Second"))
+    on = lambda i: [(a["name"], a["kind"]) for a in bench.lib.book(i)["aboard"]]  # noqa: E731
+    assert on(book) == on(other) == []
+    bench.send(book)
+    assert on(book) == [("Kindle", "kindle")] and on(other) == []
+    listed = {b["id"]: b["aboard"] for b in bench.lib.search()["books"]}
+    assert listed[book] and not listed[other]
+    (there,) = [f for f in bench.s.device_books(bench.device) if f["book"] == book]
+    bench.done(bench.s.delete_from_device(bench.device, [there]))
+    assert on(book) == []
+    bench.send(book, other)
+    bench.file_of(other).unlink()  # deleted on the Kindle itself
+    bench.sync()
+    assert on(book) and on(other) == []
+
+
+def test_books_read_on_a_kindle_before_count_as_on_it(tmp_path):
+    from quire.library import Library
+    lib = Library(tmp_path / "lib")
+    a, b = (lib.add_file(epub(tmp_path / f"{n}.epub", title=n))["book"] for n in ("One", "Two"))
+    lib.set_kindle(a, 20, 20, "2026-12-01T10:00:00Z")
+    lib.db.execute("DROP TABLE aboard")
+    lib.close()
+    lib = Library(tmp_path / "lib")
+    assert [x["name"] for x in lib.book(a)["aboard"]] == ["Kindle"] and lib.book(b)["aboard"] == []
+    assert lib.set_aboard("d1", "Paperwhite", "kindle", [b]) and not lib.set_aboard("d1", "Paperwhite", "kindle", [b])
+    assert lib.book(a)["aboard"] == [] and lib.book(b)["aboard"]
+    lib.close()

@@ -1,12 +1,12 @@
 :root[data-on~=midnight] { --bg: #161616; --side: #0f0f0f; --surface: #232323; --hover: #1f1f1f; --sel: #292929; --line: #262626; --line-strong: #353535; --menu: #1e1e1e; --pick: #2d2d2d; --muted: #9a9a9a; --shadow: rgba(0, 0, 0, .65); }
 
 /* frosted panels */
-:root[data-on~=frost] :is(#detail, #actions, .toast, #filters, .menu) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
-:root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
-:root[data-on~=frost] dialog { background: color-mix(in srgb, var(--menu) 94%, transparent); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog::backdrop { background: rgba(0, 0, 0, .5); }
+:root[data-on~=frost] :is(#detail, #actions, .toast, #filters, .menu) { background: color-mix(in srgb, var(--menu) 94%, transparent); -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] ::picker(select) { background: color-mix(in srgb, var(--menu) 94%, transparent); -webkit-backdrop-filter: blur(26px) saturate(1.6); backdrop-filter: blur(26px) saturate(1.6); border-color: rgba(255, 255, 255, .11); }
+:root[data-on~=frost] dialog:not(.closeup) { background: color-mix(in srgb, var(--menu) 94%, transparent); -webkit-backdrop-filter: blur(34px) saturate(1.6); backdrop-filter: blur(34px) saturate(1.6); border-color: rgba(255, 255, 255, .12); } :root[data-on~=frost] dialog:not(.closeup)::backdrop { background: rgba(0, 0, 0, .5); }
 
 /* initials */
-.face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 Inter, -apple-system, "Segoe UI", sans-serif; background: #3d3832; color: #d9c8b4; }
+.face { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 10px/1 var(--font); background: #3d3832; color: #d9c8b4; }
 .face.f1 { background: #1f3a29; color: #7fdba0; } .face.f2 { background: #322a55; color: #b7a5ff; } .face.f3 { background: #22384f; color: #8cc4ff; } .face.f4 { background: #4a2a35; color: #ffaac4; } .face.f5 { background: #463617; color: #f2c766; }
 .nav > span.face { flex: none; width: 18px; height: 18px; font-size: 9px; margin: 0 -1px; } .by .face { margin: -3px 7px -3px 0; } td .face { width: 24px; height: 24px; font-size: 11px; margin: -4px 9px -4px 0; vertical-align: baseline; }
 
@@ -20,8 +20,9 @@
 /* highlights on paper */
 :root[data-on~=paper] .quote { position: relative; background: linear-gradient(225deg, transparent 15.5px, #fbfbfd 16px); color: #2a2a33; border: 0; border-radius: 9px 0 9px 9px; padding: 15px 34px 14px 20px; filter: drop-shadow(0 3px 7px rgba(0, 0, 0, .32)); font-family: Georgia, "Iowan Old Style", serif; font-size: 15px; line-height: 1.6; transition: transform .35s var(--spring); }
 :root[data-on~=paper] .quote::before { content: ""; position: absolute; right: 0; top: 0; width: 23px; height: 23px; background: linear-gradient(225deg, transparent 50%, #d9dae4 50%, #ececf3); border-bottom-left-radius: 6px; }
-:root[data-on~=paper] .quote small { color: #6f6f7d; font-family: Inter, -apple-system, "Segoe UI", sans-serif; } :root[data-on~=paper] .quote:hover { transform: translateY(-2px) rotate(-.25deg); }
-:root[data-on~=paper] .quote.note { background: linear-gradient(225deg, transparent 15.5px, #ffe9a3 16px); color: #453510; font-family: Inter, -apple-system, "Segoe UI", sans-serif; font-size: 13.500px; } :root[data-on~=paper] .quote.note::before { background: linear-gradient(225deg, transparent 50%, #d9b84a 50%, #f3d774); } :root[data-on~=paper] .quote.note small { color: #7a6222; }
+:root[data-on~=paper] .quote small { color: #6f6f7d; font-family: var(--font); } :root[data-on~=paper] .quote:hover { transform: translateY(-2px) rotate(-.25deg); }
+:root[data-on~=paper] .quote .said { margin: 12px -14px 0 -8px; padding: 9px 13px; background: #ffe9a3; color: #453510; }
+:root[data-on~=paper] .quote.note { background: linear-gradient(225deg, transparent 15.5px, #ffe9a3 16px); color: #453510; font-family: var(--font); font-size: 13.500px; } :root[data-on~=paper] .quote.note::before { background: linear-gradient(225deg, transparent 50%, #d9b84a 50%, #f3d774); } :root[data-on~=paper] .quote.note small { color: #7a6222; }
 
 /* dropping into a folder */
 #drop .tile { width: 230px; margin: 34px 0 44px; padding: 20px 0 0; display: grid; place-items: center; border: 0; transform: scale(1.35); } #drop .tile:hover { background: none; }
@@ -30,6 +31,6 @@
 /* search in the sidebar */
 #side > #search { flex: none; max-width: none; margin: 0 0 16px; border-color: transparent; background: var(--btn); border-radius: 8px; padding: 1px 8px 1px 9px; } #side > #search:focus-within { border-color: var(--accent); }
 #search .keys { flex: none; display: flex; gap: 3px; width: auto; overflow: clip; margin-right: -2px; transition: opacity .16s, width .24s var(--ease) .06s, margin .24s var(--ease) .06s; }
-#search kbd { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font: 400 11px/1 Inter, -apple-system, "Segoe UI", sans-serif; color: #8f8f94; background: rgba(255, 255, 255, .07); }
+#search kbd { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font: 400 11px/1 var(--font); color: #8f8f94; background: rgba(255, 255, 255, .07); }
 #search:is(:focus-within, :has(input:not(:placeholder-shown))) .keys { opacity: 0; width: 0; margin: 0 0 0 -8px; pointer-events: none; }
 :root[data-on~=sidesearch] #where { margin-right: auto; }

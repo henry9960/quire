@@ -75,6 +75,8 @@ setup() {
     "$PY" -m pip install --disable-pip-version-check -q -r "$APP/requirements.txt" ||
       stop "Setup didn't finish. Check your internet connection and run this again."
     cp "$APP/requirements.txt" "$STAMP"
+    # Covers for the guide that opens the first time. Quire starts without them too.
+    (cd "$APP" && "$PY" -m quire.classics) >/dev/null 2>&1 || true
   fi
   exec 9>&-
 }

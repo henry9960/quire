@@ -1,10 +1,12 @@
 """Optional adapter for the pinned npm zlibrary-mcp 1.4.0 stdio tools."""
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -22,10 +24,12 @@ from .tools import find_program
 from .util import BOOK_EXTS, QuireError, split_authors
 
 BRIDGE = Path(__file__).parent / "integrations" / "zlibrary" / "bridge.mjs"
+SESSION = BRIDGE.with_name("session.py")
+IDLE = 30 * 60  # seconds a connection nobody uses stays open
 MESSAGES = {
-    "setup": "isn't set up on this computer yet. Open Find books in Quire, and it sets itself up.",
-    "node": "needs a newer Node.js than this computer has. Open Find books in Quire and set it up again.",
-    "login": "needs your login. Open Find books in Quire and add it.",
+    "setup": "isn't set up on this computer yet. Search Z-Library in Quire, and it sets itself up.",
+    "node": "needs a newer Node.js than this computer has. Open Discover in Quire and set it up again.",
+    "login": "needs your login. Open Discover in Quire and add it.",
     "version": "needs zlibrary-mcp 1.4.0 with search_books. Its installed tools do not match this adapter.",
     "blocked": "was stopped by the site's browser check. This does not establish that your download quota is used up.",
     "html": "returned HTML instead of JSON. The endpoint may be a web page or browser check.",
@@ -59,11 +63,13 @@ def save_login(email: str, password: str) -> None:
     new = LOGIN.with_name(LOGIN.name + ".part")
     new.write_text(json.dumps({"email": email}), encoding="utf-8")
     os.replace(new, LOGIN)
+    shut_session()
 
 
 def forget_login() -> None:
     LOGIN.unlink(missing_ok=True)
     mail.forget_password(VAULT)
+    shut_session()
 
 
 def set_up(job) -> None:
@@ -99,11 +105,11 @@ def set_up(job) -> None:
                     pass
         listener.join(5)
     if p.returncode == setup_search.BUSY:
-        raise QuireError("Find books is already being set up by another Quire. Try again in a few minutes.")
+        raise QuireError("The Z-Library search is already being set up by another Quire. Try again in a few minutes.")
     if p.returncode:
-        logging.getLogger("quire").warning("Find books setup failed:\n%s", "\n".join(said))
-        raise QuireError("Setting up Find books didn't finish. Check your internet connection, then try again. It carries on where it stopped.")
-    job.finish("Find books", True)
+        logging.getLogger("quire").warning("Z-Library search setup failed:\n%s", "\n".join(said))
+        raise QuireError("Setting up the Z-Library search didn't finish. Check your internet connection, then try again. It carries on where it stopped.")
+    job.finish("Z-Library search", True)
 
 
 def _run(command, given, timeout, env):
@@ -123,13 +129,120 @@ def _run(command, given, timeout, env):
     return subprocess.CompletedProcess(command, p.returncode, out, err)
 
 
+class Gone(Exception):
+    """The program that keeps the connection didn't start, or ended by itself."""
+
+
+class Session:
+    """session.py, running beside Quire with one signed-in connection. Several searches can use it at once."""
+
+    def __init__(self, env: dict[str, str]):
+        self.env = env
+        self._lock, self._waiting, self._count = threading.Lock(), {}, 0
+        hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"process_group": 0}
+        try:
+            self._p = subprocess.Popen([str(setup_search.PYTHON), "-X", "utf8", str(SESSION)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, cwd=setup_search.SERVER, env=env, **hidden)
+        except OSError as e:
+            raise Gone from e
+        self._idle = None
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self) -> None:
+        for line in self._p.stdout:
+            try:
+                answer = json.loads(line)
+            except ValueError:
+                continue
+            with self._lock:
+                waiting = self._waiting.pop(answer.get("id"), None)
+            if waiting:
+                waiting.put(answer)
+        self._p.wait()
+        with self._lock:
+            waiting, self._waiting = self._waiting, None
+        for one in waiting.values():
+            one.put(None)
+
+    @property
+    def open(self) -> bool:
+        return self._waiting is not None and self._p.poll() is None
+
+    def ask(self, operation: str, args: dict, timeout: float) -> dict:
+        answer: queue.Queue = queue.Queue()
+        with self._lock:
+            if self._waiting is None:
+                raise Gone
+            self._count += 1
+            self._waiting[self._count] = answer
+            if self._idle:
+                self._idle.cancel()
+            self._idle = threading.Timer(IDLE, self.close)
+            self._idle.daemon = True
+            self._idle.start()
+            try:
+                self._p.stdin.write(json.dumps({"id": self._count, "operation": operation, "args": args}).encode() + b"\n")
+                self._p.stdin.flush()
+            except (OSError, ValueError) as e:
+                raise Gone from e
+        try:
+            got = answer.get(timeout=timeout)
+        except queue.Empty:
+            self.close()  # it may be stuck, so the next search starts afresh
+            raise subprocess.TimeoutExpired("session.py", timeout) from None
+        if got is None:
+            raise Gone
+        return got
+
+    def close(self) -> None:
+        """It ends by itself once nobody can write to it any more."""
+        if self._idle:
+            self._idle.cancel()
+        try:
+            self._p.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            self._p.wait(3)
+        except subprocess.TimeoutExpired:
+            self._p.kill()
+
+
+_session: Session | None = None
+_starting = threading.Lock()
+
+
+def shut_session() -> None:
+    global _session
+    with _starting:
+        old, _session = _session, None
+    if old:
+        old.close()
+
+
+atexit.register(shut_session)
+
+
+def _open_session(env: dict[str, str]) -> Session:
+    """The connection that is open for this login, or a new one."""
+    global _session
+    if not SESSION.is_file() or not setup_search.PYTHON.is_file():
+        raise Gone
+    with _starting:
+        if _session and (not _session.open or _session.env != env):
+            old, _session = _session, None
+            old.close()
+        _session = _session or Session(env)
+        return _session
+
+
 class ZLibraryMCP(BookSource):
     def __init__(self, ident, given):
         _block(given, "the MCP source", ("type", "source", "env", "agents"), ("name",))
         self.id, self.name = ident, " ".join(str(given["name"]).split())[:60]
         self.source = given.get("source", "zlibrary")
         if self.source != "zlibrary":
-            raise QuireError("Find books searches Z-Library only.")
+            raise QuireError("This searches Z-Library only.")
         self.home = "https://github.com/rookslog/zlibrary-mcp"
         self._env = _texts(given.get("env"), "env")
         self._problem = ""
@@ -154,9 +267,13 @@ class ZLibraryMCP(BookSource):
         if not node:
             raise NeedsSetup(f"{self.name} {MESSAGES['setup']}")
         env = {**os.environ, **self._login()}
+        timeout = 200 if operation == "download" else 85
         try:
-            result = _run([node, str(BRIDGE)], json.dumps({"operation": operation, "source": self.source, "args": args}),
-                200 if operation == "download" else 85, env)
+            try:
+                kept = {**env, "DEBUG": "0", "ZLIBRARY_DEBUG": "0", "NLTK_DATA": str(setup_search.SERVER / ".nltk_data")}
+                result = subprocess.CompletedProcess(SESSION, 0, json.dumps(_open_session(kept).ask(operation, args, timeout)))
+            except Gone:  # the longer way round, which signs in each time
+                result = _run([node, str(BRIDGE)], json.dumps({"operation": operation, "source": self.source, "args": args}), timeout, env)
         except subprocess.TimeoutExpired:
             raise QuireError(f"{self.name} {MESSAGES['timeout']}") from None
         except OSError:

@@ -185,7 +185,7 @@ class Quire:
     def search_library(self, query=""):
         got = self.ask("/api/books?" + urllib.parse.urlencode({"q": query, "sort": "added", "desc": 1, "limit": 30}))
         return {"total": got["total"], "books": [{"book_id": b["id"], "title": b["title"], "authors": b["authors"], "series": b["series"],
-                                                  "status": b["status"] or "not started"} for b in got["books"]]}
+                                                  "status": {"want": "want to read"}.get(b["status"], b["status"])} for b in got["books"]]}
 
     def book_details(self, book_id):
         b = self.ask(f"/api/books/{int(book_id)}")

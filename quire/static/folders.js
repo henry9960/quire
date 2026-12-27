@@ -4,8 +4,8 @@ import { coverOf, h, icon, plural } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const BACK = 'M1 13A12 12 0 0 1 13 1H57C69 1 70 19 83 19H163A12 12 0 0 1 175 31V108H1Z';
-const FRONT = 'M0 20A12 12 0 0 1 12 8H56C70 8 73 0 88 0H164A12 12 0 0 1 176 12V77A13 13 0 0 1 163 90H13A13 13 0 0 1 0 77Z';
-function drawing(box, ...paths) {
+export const FRONT = 'M0 20A12 12 0 0 1 12 8H56C70 8 73 0 88 0H164A12 12 0 0 1 176 12V77A13 13 0 0 1 163 90H13A13 13 0 0 1 0 77Z';
+export function drawing(box, ...paths) {
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', box);
   svg.setAttribute('aria-hidden', 'true');
@@ -24,32 +24,27 @@ export const unplugged = () => h('div', { class: 'unplugged', 'aria-hidden': 'tr
 const paper = () => drawing('0 0 64 84', ['M7 0H46L64 18V77A7 7 0 0 1 57 84H7A7 7 0 0 1 0 77V7A7 7 0 0 1 7 0Z', 'leaf'], ['M46 0L64 18H51A5 5 0 0 1 46 13Z', 'corner'],
   ['M10 20H36', 'line strong'], ['M10 29H52M10 37H34M40 37H50', 'line']);
 
-const initial = name => [...name.trim()][0]?.toUpperCase() || '';
-
 // The folder on its own, for a place to drop things.
 export const folderArt = colour => h('div', { class: `tile ${colour}` }, h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: 'sheets of2' }, h('span', { class: 'sheet' }, paper()), h('span', { class: 'sheet' }, paper())),
   h('span', { class: 'front' }, h('span', { class: 'glass' }), drawing('0 0 176 90', [FRONT, 'rim'], ['M22 72H154M22 79H154', 'creases']))));
 // Every book in it is finished, so it is zipped shut.
-const zipped = () => h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']),
-  h('span', { class: 'front' }, drawing('0 0 176 100', [ZIP, 'shell'], ['M15 18V94M25 18V94', 'rails'], [TEETH, 'teeth']), h('span', { class: 'pull' })));
+const zipped = name => h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']),
+  h('span', { class: 'front' }, drawing('0 0 176 100', [ZIP, 'shell'], ['M15 18V94M25 18V94', 'rails'], [TEETH, 'teeth']), h('span', { class: 'pull' }), h('span', { class: 'written' }, h('b', {}, name))));
 // These covers are small and few, so they are there from the start instead of one by one.
 const now = b => { const el = coverOf(b); if (el.tagName === 'IMG') el.loading = 'eager'; return el; };
 // Its favourite, held by a paperclip.
 const stamp = b => h('span', { class: 'stamp' }, h('span', { 'data-book': b.id }, now(b)), drawing('0 0 14 34', ['M4 12V26a3.500 3.500 0 0 0 7 0V7a5 5 0 0 0-10 0V25', 'clip']));
 
-// c is a category as /api/facets gives it, with the names of its tags.
-export function folderTile(c, { tags = [], inside = 0, open }) {
+// c is a category as /api/facets gives it. Its name is on the front, and how many books there are is only told to a screen reader.
+export function folderTile(c, { inside = 0, open }) {
   const shut = on('zipped') && c.count > 0 && c.read === c.count, best = !shut && on('clipped') && c.best;
   const books = c.books.filter(b => b.id !== best?.id);  // the one on the front isn't inside too
   const sheets = [...books.map(b => h('span', { class: 'sheet book', 'data-book': b.id }, now(b))), ...Array.from({ length: Math.max(0, 2 - books.length) }, () => h('span', { class: 'sheet' }, paper()))];
-  const facts = [plural(c.count, 'book'), inside && plural(inside, 'folder'), tags.length && plural(tags.length, 'tag')].filter(Boolean);
+  const facts = [plural(c.count, 'book'), shut && 'all read', inside && plural(inside, 'folder')].filter(Boolean);
   return h('div', { class: `tile ${c.colour}${shut ? ' zip' : ''}${best ? ' best' : ''}`, 'data-category': c.id },
     h('button', { class: 'tile-open', 'aria-label': [c.name, ...facts].join(', '), onclick: open },
-      shut ? zipped() : h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: `sheets of${sheets.length}` }, sheets),
-        h('span', { class: 'front' }, h('span', { class: 'glass' }), drawing('0 0 176 90', [FRONT, 'rim'], ['M22 72H154M22 79H154', 'creases']),
-          c.by.length ? h('span', { class: 'people' }, c.by.map(n => h('i', {}, initial(n)))) : h('span', { class: 'letter' }, initial(c.name)),
-          best && stamp(best))),
-      h('b', {}, c.name), h('span', { class: 'facts' }, `${facts[0]}${shut ? ', all read' : ''}`)));
+      shut ? zipped(c.name) : h('span', { class: 'folder3d', 'aria-hidden': 'true' }, drawing('0 0 176 108', [BACK, 'back']), h('span', { class: `sheets of${sheets.length}` }, sheets),
+        h('span', { class: 'front' }, h('span', { class: 'glass' }), drawing('0 0 176 90', [FRONT, 'rim']), h('span', { class: 'written' }, h('b', {}, c.name)), best && stamp(best)))));
 }
 
 export const newFolderTile = open => h('div', { class: 'tile fresh' }, h('button', { class: 'tile-open', onclick: open },

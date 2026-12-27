@@ -3,15 +3,13 @@ from __future__ import annotations
 
 import re
 
-from flask import request
-
 from ..booktext import from_epub
 from ..epub import TocEntry
 from ..util import QuireError
 from . import Idea
 from ._pages import NUMBERED, Pages, is_front
 
-SPEED = 240         # words a minute
+SPEED = 240         # words a minute, until the person says otherwise
 LONG = 25           # minutes; a longer chapter gains stops
 APART, LEFT = 8, 5  # minutes between two stops, and from the last one to the end of the chapter
 SHORT = 3           # minutes; less than this before the first chapter is front matter, whatever it's called
@@ -27,30 +25,28 @@ def timed(title: str, minutes: float) -> str:
     return f"{title}{' ' if title[-1:] in '.?!:…' else ', '}{spell(minutes)}"
 
 
+def speed_of(lib) -> int:
+    """How many words the person reads in a minute. The length of every book and chapter goes by it."""
+    return lib.setting("stops_speed", SPEED)
+
+
+def set_speed(lib, speed) -> None:
+    if type(speed) is not int or not 80 <= speed <= 800:
+        raise QuireError("Choose between 80 and 800 words a minute.")
+    lib.set_setting("stops_speed", speed)
+
+
 class Stops(Idea):
     key = "stops"
     label = "Good places to stop"
     what = "The Kindle’s contents say how long each chapter takes, and long chapters gain stops at the author’s own scene breaks."
-
-    def routes(self):
-        return [("GET", "", self.view), ("PUT", "", self.save)]
-
-    def view(self):
-        return {"speed": self.lib.setting("stops_speed", SPEED), "usual": SPEED, "long": LONG}
-
-    def save(self):
-        speed = (request.get_json(silent=True) or {}).get("speed")
-        if type(speed) is not int or not 80 <= speed <= 800:
-            raise QuireError("Choose between 80 and 800 words a minute.")
-        self.lib.set_setting("stops_speed", speed)
-        return self.view()
 
     def dress(self, book, text, dressing):
         if text.parts != dressing.parts:  # it was read from another file than the one being sent
             text = from_epub(dressing.book)
         if not text.passages:
             return
-        pages, end, speed = Pages(text, dressing), len(text.passages), self.view()["speed"]
+        pages, end, speed = Pages(text, dressing), len(text.passages), speed_of(self.lib)
         minutes = lambda a, b: (text.words_before[b] - text.words_before[a]) / speed  # noqa: E731
         rows = []  # (first passage, depth, entry)
 

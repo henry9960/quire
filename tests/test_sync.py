@@ -112,7 +112,7 @@ def test_plugging_in_saves_highlights_and_progress(service):
     assert before == {p: p.read_bytes() for p in service.kindle.rglob("*") if p.is_file()}  # nothing on it changed
 
     service.sync(device)
-    assert wait(service, "sync")["results"][0] == {"title": "", "ok": True, "message": "", "highlights": 0, "books": 0, "said": []}
+    assert wait(service, "sync")["results"][0] == {"title": "", "ok": True, "message": "", "highlights": 0, "books": 0, "copied": [], "said": []}
     read_to(service, .10, 1700000000000)  # an older Kindle that was left behind
     service.sync(device)
     wait(service, "sync")
@@ -299,3 +299,29 @@ def test_the_kindles_place_is_found_to_the_sentence(tmp_path):
         assert sidecar.find_letters(5, lambda i: "nothing here", "x" * 60, 2) is None and sidecar.find_letters(5, lambda i: "a", "", 2) is None
     finally:
         s.close()
+
+
+def test_books_only_on_the_kindle_are_copied(tmp_path):
+    from bench import Bench
+    from quire.util import sha256_file
+    b = Bench(tmp_path, on=())
+    docs = b.kindle / "documents"
+    mine = b.add(epub(tmp_path / "mine.epub", title="Mine", author="Ann Able"))
+    b.send(mine)
+    theirs = epub(docs / "Theirs - Bo Best.epub", title="Theirs", author="Bo Best")
+    (docs / "notes.txt").write_text("not a book")
+    (docs / "Broken - No One.epub").write_bytes(b"nothing")
+    (docs / "dictionaries").mkdir()
+    epub(docs / "dictionaries" / "Words.epub", title="Words", author="Dee Dict")
+    there = {p: sha256_file(p) for p in docs.rglob("*") if p.is_file()}
+    titles = lambda: sorted(x["title"] for x in b.lib.search()["books"])  # noqa: E731
+    assert b.sync()["copied"] == ["Theirs"] and titles() == ["Mine", "Theirs"]
+    assert b.sync()["copied"] == [] and titles() == ["Mine", "Theirs"]
+    assert {p: sha256_file(p) for p in docs.rglob("*") if p.is_file()} == there  # the Kindle is as it was
+    b.lib.delete([x["id"] for x in b.lib.search()["books"]])  # neither comes back by itself, also the one Quire sent
+    assert b.sync()["copied"] == [] and titles() == []
+    b.lib.set_setting("copy", False)
+    epub(docs / "Later - Cy Cole.epub", title="Later", author="Cy Cole")
+    assert b.sync()["copied"] == []
+    b.lib.set_setting("copy", True)
+    assert b.sync()["copied"] == ["Later"] and theirs.exists()

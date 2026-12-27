@@ -8,8 +8,8 @@ An unexpected package version or missing tool produces a setup message instead o
 
 ## Setup
 
-Open *Find books* in Quire. The first time, it installs its search program by itself, with the progress at the bottom right. Then add
-your Z-Library login. If the setup stops, *Try again* carries on where it was.
+Press *Get this book* on a book in *Discover*. The first time, Quire installs its search program by itself, with the progress at the bottom right.
+Then add your Z-Library login, and the search for a copy carries on. If the setup stops, *Try again* carries on where it was.
 
 The same setup can be run by hand from the Quire folder, which shows everything it does:
 
@@ -17,8 +17,8 @@ The same setup can be run by hand from the Quire folder, which shows everything 
 python -m quire.setup_search
 ```
 
-On a Mac that is `python3 -m quire.setup_search`. If a Mac without Python offers to install the *command line developer tools*, open
-*Find books* instead: that uses Quire's own Python.
+On a Mac that is `python3 -m quire.setup_search`. If a Mac without Python offers to install the *command line developer tools*, press
+*Get this book* instead: that uses Quire's own Python.
 
 ### What it does
 
@@ -49,6 +49,12 @@ builds of some of them.
 
 An app opened from Finder doesn't see programs the way Terminal does, so `quire/tools.py` also looks where Homebrew, nodejs.org, uv
 and the usual Node version managers put them.
+
+## One session for several searches
+
+`quire/integrations/zlibrary/session.py` signs in once with the same installed package and stays open for 30 minutes, so the next search doesn't have
+to start and sign in again. Quire tries it first and falls back to the MCP server for each request when it can't be used. It ends with Quire, and
+when the login changes.
 
 ## Source configuration
 

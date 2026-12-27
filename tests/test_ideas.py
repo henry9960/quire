@@ -211,7 +211,7 @@ def test_what_is_part_of_quire(tmp_path):
     s = Service(lib, devices=DeviceManager(lambda: [], mtp=False, drives=False))
     try:
         view = s.ideas.view()
-        assert {b["key"] for b in view["later"]} == {"sealed", "generate"} and not s.ideas.on("sealed")
+        assert {b["key"] for b in view["later"]} == {"sealed"} and not s.ideas.on("sealed")
         assert {b["key"] for b in view["built"]} == {"edges", "jackets", "pdf", "samepage", "stops", "teach", "wayback", "whois", "midnight", "frost",
                                                      "zipped", "clipped", "faces", "ledger", "paper", "mouth", "sidesearch"}
         assert all(s.ideas.on(b["key"]) for b in view["built"])
