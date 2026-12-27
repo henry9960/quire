@@ -1,5 +1,7 @@
 # Quire
 
+![Quire on Windows: categories as folders above a shelf of book covers, with a Kindle plugged in](docs/screenshot.webp)
+
 A local ebook library for Windows and Mac, in the spirit of calibre: add books, tidy their details, read them,
 convert them, and move them to and from a Kindle.
 
