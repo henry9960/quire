@@ -14,6 +14,7 @@ JavaScript modules, with no build step. The catalogue is SQLite.
 | `quire/service.py` | What a person does with Quire, put together from the parts below |
 | `quire/library.py` | The catalogue, categories, tags and trash, and a folder of ordinary files for each book |
 | `quire/formats.py`, `epub.py`, `mobi_read.py` | Reading book files |
+| `quire/mend.py` | Putting damaged EPUBs back together, and tidying the copies that go to Amazon |
 | `quire/convert.py`, `kf8.py`, `mobi6.py`, `build.py` | Converting. Everything becomes EPUB first, and EPUB becomes AZW3, or MOBI for Kindles from 2024 on |
 | `quire/devices/` | Kindles and other readers. One thread does all the talking to them |
 | `quire/sidecar.py`, `clippings.py` | Your place, highlights and notes, read from the Kindle |
@@ -107,7 +108,7 @@ The one-line install (`install.ps1`, `install.sh`) and the link in the README do
 folder called `quire`:
 
 ```
-git archive --format=zip --prefix=quire/ -o quire.zip v0.3.2
+git archive --format=zip --prefix=quire/ -o quire.zip v0.3.3
 ```
 
 Both scripts come from the `main` branch. For trying them, `QUIRE_ZIP` is a zip file to use in place of the download, `QUIRE_DIR` where Quire goes, and with

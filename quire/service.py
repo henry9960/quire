@@ -21,7 +21,9 @@ from collections import Counter, OrderedDict
 from itertools import zip_longest
 from pathlib import Path
 
-from . import articles, booktext, clippings, convert, formats, mail, online, sidecar, themes, zlibrary_source
+from lxml import etree
+
+from . import articles, booktext, clippings, convert, formats, mail, mend, online, sidecar, themes, zlibrary_source
 from .devices.base import PROFILES, TAG
 from .devices.manager import DeviceManager
 from .dressing import Dressing
@@ -901,7 +903,7 @@ class Service:
             raise QuireError(f"Quire can't make {target.upper()} from the formats this book has.")
         path = self.lib.file(book_id, source)
         digest = self.lib.db.execute("SELECT sha256 FROM files WHERE book=? AND format=?", (book_id, source)).fetchone()[0]
-        key = hashlib.sha256(f"{4 if target == 'azw3' else 3}|{digest}|{book['modified']}|{book['uuid']}|{target}".encode()).hexdigest()[:20]
+        key = hashlib.sha256(f"5|{digest}|{book['modified']}|{book['uuid']}|{target}".encode()).hexdigest()[:20]
         out = self.cache / f"{book_id}-{key}.{target}"
         if out.is_file():
             os.utime(out)
@@ -1335,10 +1337,27 @@ class Service:
         book = self.lib.book(book_id)
         have = {f["format"]: f for f in book["formats"]}
         if ("epub" in have and not have["epub"]["drm"]) or ("pdf" not in have and self.source_for(book, "epub")):
-            return self.produce(book_id, "epub", progress), "epub"
+            return self._mended(self.produce(book_id, "epub", progress)), "epub"
         if "pdf" in have and not have["pdf"]["drm"]:
             return self.lib.file(book_id, "pdf"), "pdf"
         raise QuireError("Send to Kindle needs an unlocked EPUB or PDF, and this book has neither.")
+
+    def _mended(self, path: Path) -> Path:
+        """The EPUB, or a copy without the slips that Amazon turns books away for. Its name makes `produce` clear it away with the other."""
+        out = path.with_name(f"{path.stem}.amazon1.epub")
+        if out.is_file():
+            return out
+        tmp = path.with_name(f"{uuid.uuid4().hex}.epub")
+        try:
+            if not mend.for_amazon(path, tmp):
+                return path
+            os.replace(tmp, out)
+            return out
+        except (QuireError, etree.LxmlError, ValueError, KeyError, struct.error):  # as it is, it may still be taken
+            log.exception("an EPUB couldn't be mended for Amazon")
+            return path
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def email(self, ids: list[int]) -> Job:
         address, one = self._emailer()

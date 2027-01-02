@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import io
+import threading
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 120_000_000
 # Only ordinary picture types: Pillow also has readers that start other programs.
@@ -48,13 +49,46 @@ def too_much(data: bytes, most: int = 8_000_000) -> tuple[int, int] | None:
     return None
 
 
-def to_jpeg(data: bytes, max_size: tuple[int, int] | None = None, quality: int = 88) -> bytes | None:
+def for_kindle(data: bytes) -> bytes | None:
+    """A picture that any Kindle opens: as it is when it is sound, else made again. None when nothing can be shown of it."""
+    kind = sniff_image(data)
+    if not kind:
+        return None
+    size, whole, moving = None, False, False
+    try:
+        with Image.open(io.BytesIO(data), formats=KINDS) as im:
+            size = im.size
+            if im.width * im.height <= LARGEST:
+                im.load()
+                whole, moving = True, getattr(im, "n_frames", 1) > 1
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds for a damaged picture
+        pass
+    if size is None or size[0] * size[1] > LARGEST and kind[0] != "jpg":
+        return None
+    limit = too_much(data)
+    if whole and not limit and not moving and kind[0] in ("jpg", "png", "gif"):
+        return data
+    if whole or size[0] * size[1] > LARGEST:
+        return to_jpeg(data, limit or (2560, 2560), most=LARGEST)
+    with _lenient:  # the rest of a picture that breaks off is grey
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        try:
+            return to_jpeg(data, limit or size, most=LARGEST)
+        finally:
+            ImageFile.LOAD_TRUNCATED_IMAGES = False
+
+
+LARGEST = 80_000_000  # pixels
+_lenient = threading.Lock()
+
+
+def to_jpeg(data: bytes, max_size: tuple[int, int] | None = None, quality: int = 88, most: int = 40_000_000) -> bytes | None:
     """Re-encode any image as an RGB JPEG no larger than max_size. None if unreadable."""
     try:
         with Image.open(io.BytesIO(data), formats=KINDS) as im:
             if im.format == "JPEG" and max_size:
                 im.draft(None, max_size)  # decodes a huge photo at a fraction of its size
-            if im.width * im.height > 40_000_000:
+            if im.width * im.height > most:
                 return None
             im = ImageOps.exif_transpose(im)
             if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):

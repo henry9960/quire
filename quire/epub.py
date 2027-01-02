@@ -5,6 +5,7 @@ import io
 import logging
 import posixpath
 import re
+import struct
 import unicodedata
 import zipfile
 from copy import deepcopy
@@ -14,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from lxml import etree
 
+from . import mend
 from .images import normalise_cover, sniff_image, to_png
 from .meta import Meta
 from .text import decode_page, drop_bad_references, expand_entities, xml_text
@@ -84,23 +86,74 @@ def _spellings(info: zipfile.ZipInfo):
 
 class Epub:
     def __init__(self, source: str | Path | bytes):
+        self.hurt: set[str] = set()  # entries that can only be read in part
+        self._headings: list[tuple[str, str]] | None = None
+        self._source, self.cut = source, False  # cut: the file ends too early, so there may have been more
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source)
-        except (zipfile.BadZipFile, OSError) as e:
-            raise BadEpub(f"This file is not a readable EPUB ({e}).") from e
+        except (zipfile.BadZipFile, OSError, ValueError, struct.error, NotImplementedError) as e:
+            found = mend.salvage(source)
+            if not found:
+                raise BadEpub(f"This file is not a readable EPUB ({e}).") from e
+            self._source, self.hurt = found
+            self.cut = True
+            self.zip = zipfile.ZipFile(io.BytesIO(self._source))
         try:
-            infos = self.zip.infolist()
-            if sum(i.file_size for i in infos) > MAX_TOTAL:
-                raise BadEpub("This EPUB unpacks to more than 2 GB, so Quire will not open it.")
-            self._names = {i.filename: i.filename for i in infos}
-            self._folded = {}
-            for i in infos:
-                for name in _spellings(i):
-                    self._folded.setdefault(name, i.filename)
-            self._load_opf()
+            self._list()
+            trouble = None
+            try:
+                self._load_opf()
+            except BadEpub as e:
+                trouble = e
+            if trouble or not self.spine or self._lost:
+                self._mend(trouble)
         except BaseException:
             self.zip.close()
             raise
+
+    def _list(self) -> None:
+        infos = self.zip.infolist()
+        if sum(i.file_size for i in infos) > MAX_TOTAL:
+            raise BadEpub("This EPUB unpacks to more than 2 GB, so Quire will not open it.")
+        self._names = {i.filename: i.filename for i in infos}
+        self._folded = {}
+        for i in infos:
+            for name in _spellings(i):
+                self._folded.setdefault(name, i.filename)
+
+    def _mend(self, trouble: BadEpub | None) -> None:
+        """Read the book from a copy with a new package file, when its own is missing, broken or lists no pages."""
+        names = [n for n in self._names if not n.endswith("/")]
+        pages = [n for n in names if n.lower().endswith(mend.PAGES) and not n.startswith("META-INF/")]
+        if not pages or sum(i.file_size for i in self.zip.infolist()) > mend.MOST:
+            if trouble:
+                raise trouble
+            return
+        if trouble:  # nothing of it was read
+            self.opf = getattr(self, "opf", None)
+            self.items, self.by_href, self.spine, self.toc_id, self.fixed_layout, self.missing = {}, {}, [], None, False, 0
+            for name in names:
+                if name.lower().endswith(".ncx"):
+                    self.items[name] = Item(name, name, "application/x-dtbncx+xml")
+        path = self.opf_path or ("OEBPS/content.opf" if all(p.startswith("OEBPS/") for p in pages) else "content.opf")
+        if trouble or not self.spine:
+            if not any("nav" in i.properties.split() for i in self.items.values()):
+                for name in [p for p in pages if len(pages) > 1 and b"<nav" in (page := self.read(p)) and b"toc" in page]:
+                    known = self.by_href.get(name)
+                    self.items[known.id if known else name] = Item(known.id if known else "", name, "application/xhtml+xml", "nav")
+            told, entries = [], self._listed_toc()
+            while entries:
+                told.append(entries[0].href)
+                entries = [*entries[0].children, *entries[1:]]
+            opf = mend.package(self.opf, path, names, list(self.items.values()), told)
+        else:  # only the note that says where the package file is was lost
+            opf = self.read(path)
+        files = {n: self.read(n) for n in names if n not in ("mimetype", "META-INF/container.xml", path)}
+        self.zip.close()
+        self._source = mend.pack({"mimetype": b"application/epub+zip", "META-INF/container.xml": mend.container(path), path: opf, **files})
+        self.zip = zipfile.ZipFile(io.BytesIO(self._source))
+        self._list()
+        self._load_opf()
 
     def spelling(self):
         """What to call each entry in a copy. A name written by an old zip tool is garbled when read, so there it is spelt as the
@@ -126,21 +179,42 @@ class Epub:
         return self.real_name(path) is not None
 
     def read(self, path: str) -> bytes:
+        """An entry's contents. Of a damaged one, as much as can be read: one bad picture is no reason to lose a book."""
         name = self.real_name(path)
         if name is None:
             raise KeyError(path)
-        if self.zip.getinfo(name).file_size > MAX_ENTRY:
+        info = self.zip.getinfo(name)
+        if info.file_size > MAX_ENTRY:
             raise BadEpub(f"“{path}” inside this EPUB is too large to read.")
         try:
             return self.zip.read(name)
-        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError) as e:
-            raise BadEpub(f"“{path}” inside this EPUB is damaged ({e}).") from e
-        except Exception as e:  # zlib.error has no common base with the above
-            raise BadEpub(f"“{path}” inside this EPUB is damaged ({e}).") from e
+        except Exception as e:  # zlib.error has no common base with the others
+            if info.flag_bits & 1:  # it has a password
+                raise BadEpub(f"“{path}” inside this EPUB is damaged ({e}).") from e
+            try:
+                found = mend.part_of(self._source, info, MAX_ENTRY)
+            except (OSError, struct.error, MemoryError):
+                found = b""
+            if name not in self.hurt:
+                logging.getLogger("quire").info("an entry of an EPUB is damaged: %d of %d bytes were read", len(found), info.file_size)
+                self.hurt.add(name)
+            return found
+
+    def check(self) -> None:
+        """Read everything once, so that `hurt` is complete."""
+        for info in self.zip.infolist():
+            if info.file_size > MAX_ENTRY or info.flag_bits & 1 or info.filename in self.hurt:
+                continue
+            try:
+                with self.zip.open(info) as f:
+                    while f.read(1 << 20):
+                        pass
+            except Exception:  # noqa: BLE001 - as in read()
+                self.hurt.add(info.filename)
 
     # -- package ----------------------------------------------------------
     def _load_opf(self):
-        opf_path = None
+        opf_path, self.opf_path, self._lost = None, None, False
         if self.has("META-INF/container.xml"):
             try:
                 for el in parse_xml(self.read("META-INF/container.xml")).iter():
@@ -152,7 +226,7 @@ class Epub:
             except (etree.XMLSyntaxError, ValueError):
                 pass
         if opf_path is None:
-            opf_path = next((n for n in self._names if n.lower().endswith(".opf")), None)
+            opf_path, self._lost = next((n for n in self._names if n.lower().endswith(".opf")), None), True
         if opf_path is None:
             raise BadEpub("This EPUB has no package file, so its contents can't be read.")
         self.opf_path = opf_path
@@ -357,6 +431,23 @@ class Epub:
 
     # -- table of contents --------------------------------------------------
     def toc(self) -> list[TocEntry]:
+        """The contents, or the headings of the pages for a book that has none."""
+        entries = self._listed_toc()
+        if entries or len(self.spine) < 3:
+            return entries
+        if self._headings is None:
+            self._headings = []
+            for item in self.spine:
+                try:
+                    root = parse_html(self.read(item.href))
+                except (QuireError, ValueError):
+                    continue
+                head = next((t for e in root.iter() if local(e).lower() in ("h1", "h2", "h3") and (t := text_of(e))), "")
+                if head:
+                    self._headings.append((head[:150], item.href))
+        return [TocEntry(title, href) for title, href in self._headings] if len(self._headings) > 1 else []
+
+    def _listed_toc(self) -> list[TocEntry]:
         nav = next((i for i in self.items.values() if "nav" in i.properties.split()), None)
         if nav:
             try:
@@ -446,7 +537,7 @@ def parse_html(data: bytes) -> etree._Element:
         text = "<html><body></body></html>"
     # The parser doesn't know that these are always empty, and would put the text after them inside.
     text = re.sub(r"<(wbr|source|track|embed|keygen)\b([^<>]*?)/?>(?!</\1>)", r"<\1\2></\1>", text, flags=re.I)
-    text = drop_bad_references(text)
+    text = _closed(drop_bad_references(text), {"title", "textarea", "iframe", "xmp", "script", "style"} if NEWER else {"script", "style"})
     if NEWER:
         text = _as_before(text)
     parser = etree.HTMLParser(**HTML)
@@ -468,31 +559,37 @@ HTML = {"no_network": True, "huge_tree": True, "remove_comments": True, "remove_
 
 _STRUCTURE = re.compile(r"<(?:/?(?:html|head|body)|meta|link|style|script|title|h[1-6]|p|div|table|ul|ol|br|hr|img)\b", re.I)
 _RAW = re.compile(r"<(title|textarea|iframe|xmp|script|style)\b[^<>]*(?<!/)>", re.I)  # tags mean nothing inside these
+_ENDS = re.compile(r"</(?:p|div|h[1-6]|li|table|body)\s*>", re.I)  # no stylesheet holds these
 _INLINE = {"a", "abbr", "b", "big", "cite", "code", "em", "font", "i", "img", "kbd", "q", "s", "small", "span", "strong", "sub", "sup", "tt", "u"}
 
 
-def _as_before(text: str) -> str:
-    """From 2.14 on, libxml2 reads HTML as browsers do. Lost words are fine there and not in a book: the whole rest of a page
-    can go into a title that nobody closed."""
-    out, at, unclosed = [], 0, set()
+def _closed(text: str, names: set[str]) -> str:
+    """Close what nobody closed. The whole rest of a page can go into such a stylesheet, and from libxml2 2.14 on, which reads HTML as
+    browsers do, into a title too. Lost words are fine there and not in a book."""
+    out, at, past, unclosed = [], 0, 0, set()
     for m in _RAW.finditer(text):
-        if m.start() < at:
+        if m.start() < max(at, past) or m.group(1).lower() not in names:
             continue
         name, end = m.group(1).lower(), m.end()
         close = None if name in unclosed else re.compile(rf"</{name}\b[^<>]*>", re.I).search(text, end)
         if not close:
             unclosed.add(name)  # nor is any later one
-        if name == "title":
-            inside = _STRUCTURE.search(text, end)
-            lost = not close or inside and inside.start() < close.start()
-            stop = re.compile("<|\\Z").search(text, end)
+        if name in ("title", "style"):
+            lost = not close or (_STRUCTURE if name == "title" else _ENDS).search(text, end, close.start())
+            stop = re.compile("<(?!!)|\\Z").search(text, end)
         else:
             lost = not close
-            stop = re.compile("</[A-Za-z]|\\Z" if name in ("script", "style") else "<|\\Z").search(text, end)
+            stop = re.compile("</[A-Za-z]|\\Z" if name == "script" else "<|\\Z").search(text, end)
         if lost:
             out += [text[at:stop.start()], f"</{name}>"]
             at = stop.start()
-    text = "".join([*out, text[at:]])
+        else:
+            past = close.end()
+    return "".join([*out, text[at:]])
+
+
+def _as_before(text: str) -> str:
+    """From 2.14 on, libxml2 reads HTML as browsers do. This keeps what older ones kept."""
     text = re.sub(r"<(/?)no(?:frames|embed)\b", r"<\1div", text, flags=re.I)
     text = re.sub(r"</(?![A-Za-z>])", "", text)
     return re.sub(r"(<[A-Za-z][^\s<>/]*)(?=<)", r"\1>", text)
@@ -579,7 +676,7 @@ def write_metadata(source: str | Path, dest: str | Path, meta: Meta) -> None:
             raise QuireError("This EPUB is locked with DRM, so its details can't be changed.")
         opf = deepcopy(book.opf)
         replaced = _update_opf(book, opf, meta)
-        opf_bytes = etree.tostring(opf, xml_declaration=True, encoding="utf-8")
+        opf_bytes = mend.sound(opf)
         spelt = book.spelling()
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
             out.writestr(zipfile.ZipInfo("mimetype"), b"application/epub+zip", zipfile.ZIP_STORED)

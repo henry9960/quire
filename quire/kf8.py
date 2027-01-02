@@ -25,8 +25,9 @@ from pathlib import Path
 from lxml import etree
 
 from .epub import FONT_OBFUSCATION, Epub, parse_html, resolve_href
-from .images import image_width, sniff_image, to_jpeg, too_much
+from .images import for_kindle, image_width, sniff_image, to_jpeg
 from .meta import Meta
+from .text import xml_text
 from .util import QuireError, language_tag, local
 from .xhtml import XLINK, clean
 
@@ -215,6 +216,7 @@ class Writer:
         self.encryption = book.encryption()
         self.aid = 0
         self.widths: dict[int, int] = {}
+        self.sheets: dict[str, str] = {}
 
     # -- resources ----------------------------------------------------------------
     def add_resource(self, data: bytes) -> int:
@@ -227,15 +229,7 @@ class Writer:
         if real is None:
             return None
         if real not in self.by_href:
-            data = self.book.read(real)
-            kind = sniff_image(data)
-            if kind and kind[0] in ("jpg", "png", "gif"):
-                if limit := too_much(data):
-                    data = to_jpeg(data, limit) or data
-            elif kind:
-                data = to_jpeg(data, (2560, 2560))
-            else:
-                data = None
+            data = for_kindle(self.book.read(real))
             self.by_href[real] = self.add_resource(data) if data and len(data) < 15_000_000 else None
         return self.by_href[real]
 
@@ -256,7 +250,8 @@ class Writer:
             return None
         key = "data:" + hashlib.sha256(raw).hexdigest()
         if key not in self.by_href:
-            self.by_href[key] = self.add_resource(raw) if sniff_image(raw) else None
+            raw = for_kindle(raw)
+            self.by_href[key] = self.add_resource(raw) if raw else None
         return self.by_href[key]
 
     def embed(self, index: int, mime: bool = True) -> str:
@@ -271,7 +266,7 @@ class Writer:
         if real not in self.by_href:
             data = self._plain_font(real)
             index = None
-            if data[:4] in (b"\0\1\0\0", b"OTTO", b"true"):
+            if sound_font(data):
                 index = self.add_resource(b"FONT" + struct.pack(">5I", len(data), 1, 24, 0, 24) + zlib.compress(data, 9))
             self.by_href[real] = index
         index = self.by_href[real]
@@ -334,7 +329,7 @@ class Writer:
         text = re.sub(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|((?:\\.|[^"'()\\\s])*))\s*\)""", url, text, flags=re.I)
         # A font face with no usable source would shadow the reader's own font.
         text = re.sub(r"@font-face\s*\{[^}]*\}", lambda m: m.group(0) if "kindle:embed" in m.group(0) else "", text)
-        return text.strip()
+        return balanced(text).strip()
 
     # -- pages -----------------------------------------------------------------------
     def build_pages(self) -> None:
@@ -361,8 +356,9 @@ class Writer:
                 link = self.add_flow(for_media(self.css("".join(el.itertext()), href), el.get("media")).encode("utf-8"), "text/css")
             elif el.tag == "link":
                 path = self.book.real_name(resolve_href(href, el.get("href") or "")[0] or "")
-                link = self.add_flow(for_media(self.css(decode_css(self.book.read(path)), path, frozenset({path})), el.get("media")).encode("utf-8"),
-                                     "text/css") if path else None
+                if path and path not in self.sheets:  # every page names the same few, and each may bring fonts
+                    self.sheets[path] = self.css(decode_css(self.book.read(path)), path, frozenset({path}))
+                link = self.add_flow(for_media(self.sheets[path], el.get("media")).encode("utf-8"), "text/css") if path else None
             else:
                 continue
             new = etree.Element("link", rel="stylesheet", type="text/css", href=link or "")
@@ -380,6 +376,12 @@ class Writer:
             if any(True for _ in svg.iterancestors(f"{{{SVG}}}svg")):
                 continue
             self.replace_svg(svg, href)
+        for table in list(body.iter("table")):
+            rows = list(table.iter("tr", "td", "th"))
+            if len(etree.tostring(table)) > FRAGMENT and sum(r.tag != "tr" for r in rows) <= sum(r.tag == "tr" for r in rows):
+                # Nothing is side by side in it: it only holds the page together, and would be one piece that can't be taken apart.
+                for el in [table, *rows, *table.iter("thead", "tbody", "tfoot", "caption")]:
+                    el.tag = "div"
         for el in body.iter():
             if not isinstance(el.tag, str) or el.tag.startswith("{"):
                 continue
@@ -436,7 +438,12 @@ class Writer:
             if link:
                 el.set("src", link)
                 return
-        el.attrib.pop("src", None)
+        # An <img> that shows nothing trips some readers up. What points to it still has to find it.
+        name = el.get("id")
+        el.tag = "span"
+        el.attrib.clear()
+        if name:
+            el.set("id", name)
 
     def svg_flow(self, svg, href: str) -> str | None:
         for el in list(svg.iter()):
@@ -829,8 +836,31 @@ def for_media(css: str, media: str | None) -> str:
 
 def decode_css(data: bytes) -> str:
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return data.decode("utf-16", "replace")
-    return data.decode("utf-8-sig", "replace")
+        return xml_text(data.decode("utf-16", "replace"))
+    return xml_text(data.decode("utf-8-sig", "replace"))
+
+
+def balanced(css: str) -> str:
+    """A stylesheet whose braces pair up, so that a slip in one can't reach into what follows it."""
+    out, at, depth = [], 0, 0
+    for m in re.finditer(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[{}]""", css):
+        if m[0] == "{":
+            depth += 1
+        elif m[0] == "}" and depth:
+            depth -= 1
+        elif m[0] == "}":
+            out.append(css[at:m.start()])
+            at = m.end()
+    return "".join([*out, css[at:], "}" * depth])
+
+
+def sound_font(data: bytes) -> bool:
+    """Whether a font is of a kind Kindles take, with all of its tables there."""
+    if data[:4] not in (b"\0\1\0\0", b"OTTO", b"true") or len(data) < 12:
+        return False
+    count = int.from_bytes(data[4:6], "big")
+    rows = [struct.unpack_from(">4s3I", data, 12 + 16 * i) for i in range(count)] if 0 < count < 200 and len(data) >= 12 + 16 * count else []
+    return {b"cmap", b"head", b"hmtx"} <= {r[0] for r in rows} and all(at + size <= len(data) for _, _, at, size in rows)
 
 
 def tbs(bounds: list[int], a: int, b: int, kind: int = 8) -> bytes:

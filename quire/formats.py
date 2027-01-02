@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import re
+import struct
 import threading
 import zipfile
 from pathlib import Path
 
 from lxml import etree
 
+from . import mend
 from .epub import Epub, clean_date
 from .images import normalise_cover, sniff_image, to_jpeg
 from .meta import Meta
@@ -43,7 +45,9 @@ def _detect(path: str | Path) -> str:
         try:
             with zipfile.ZipFile(path) as z:
                 names = z.namelist()
-        except (zipfile.BadZipFile, OSError) as e:
+        except (zipfile.BadZipFile, OSError, ValueError, struct.error, NotImplementedError) as e:
+            if ext in ("epub", "zip", "") and mend.salvage(path):  # cut short, but there are pages in it
+                return "epub"
             raise UnknownFormat("This file is damaged and can't be opened.") from e
         lower = {n.lower() for n in names}
         if "meta-inf/container.xml" in lower or any(n.endswith(".opf") for n in lower):
@@ -53,6 +57,8 @@ def _detect(path: str | Path) -> str:
         pics = sum(n.endswith(IMAGE_EXTS) for n in lower)
         if ext == "cbz" or (ext == "zip" and pics and pics >= len([n for n in lower if not n.endswith("/")]) * 0.8):
             return "cbz"
+        if ext == "epub" and any(n.endswith(mend.PAGES) for n in lower):
+            return "epub"  # its package file is gone, which Quire can make again
         if any(n.endswith(".fb2") for n in lower) and len(names) == 1:
             raise UnknownFormat("This is a zipped FB2 book. Unzip it, then add the .fb2 file.")
         raise UnknownFormat("This zip file doesn't contain a book Quire recognises.")
@@ -90,6 +96,12 @@ def _read(path, fmt, name, title_first) -> Meta:
             m = book.metadata()
             if book.missing:
                 m.problem = f"This file is incomplete: {book.missing} {'part' if book.missing == 1 else 'parts'} of the book {'is' if book.missing == 1 else 'are'} missing from it"
+            book.check()
+            if book.cut:
+                m.problem = "This file was cut short or is damaged, so the end of the book may be missing. Another copy may be better"
+            elif text := sum(i.href in book.hurt for i in book.spine):
+                m.problem = ". ".join(filter(None, [m.problem, f"This file is damaged: {text} {'chapter' if text == 1 else 'chapters'} "
+                                                    "may lack some of the text. Another copy of the book may be better"]))
     elif fmt in ("azw3", "azw", "mobi", "prc"):
         m = MobiFile(path).metadata()
     elif fmt == "kfx":

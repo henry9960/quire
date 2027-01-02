@@ -1,9 +1,13 @@
 # Changes
 
-## Next
+## 0.3.3
 
 - Books that Quire made for Kindles from before 2024 could stop turning pages, skip some, or close with an error that asks you to download them again. Parts of a chapter pointed at places that the Kindle hadn't loaded yet. Press *Send again* for the books that are on your Kindle already; your place or a highlight in them may move by a few words.
 - Very large pictures, and pictures made for print, are made smaller or changed to screen colours on the way to a Kindle.
+- Damaged EPUBs are put back together as far as they can be: downloads that were cut short, files with a broken list of chapters, and books with a spoiled chapter or picture. Quire says so when some of the text may be missing.
+- Mistakes inside a book no longer swallow the text after them, such as a table, list or stylesheet that was never closed.
+- Books that go to Amazon by email, or through the folder for Amazon's app, are tidied first. Broken pages, missing pictures and wrong entries in a book's list of files are put right in the copy that is sent. The book in your library stays as it is.
+- A book without a table of contents gets one from its headings.
 
 ## 0.3.2
 
