@@ -496,7 +496,7 @@ class Service:
         if not kept:
             return again()
         if kept[0] >= days:
-            self.errands.add(asked, again, 3)
+            self.errands.add(repr(asked), again, 3)  # a name, because lists and filters can't be looked up as they are
         return kept[1]
 
     def owned(self, books: list[dict], urgency: int = 4) -> list[dict]:

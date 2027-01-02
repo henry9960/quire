@@ -348,3 +348,16 @@ def test_closing_waits(tmp_path, monkeypatch):
         s._looking.join(5)
         assert not wrong and not s._looking.is_alive()
         lib.close()
+
+
+@pytest.mark.parametrize("asked", [("recommended", ["AI", "Classics"], "en"), ("browse", "sea", {"theme": "Classics"}, "en"), ("blurb", "Emma", ["Jane Austen"])],
+                         ids=["recommendations", "filters", "descriptions"])
+def test_an_old_answer_is_given_at_once_and_fetched_again(service, asked):
+    service.found.put(["old"], *asked)
+    fetched = []
+    assert service._ask(lambda: fetched.append(1) or ["new"], 0, *asked) == ["old"]
+    end = time.monotonic() + 5
+    while service.found.get(*asked)[1] != ["new"]:
+        assert time.monotonic() < end, "it was never fetched again"
+        time.sleep(.01)
+    assert fetched == [1]

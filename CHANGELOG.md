@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.4
+
+- Discover shows its recommendations again after the first day. Filtered searches and some book descriptions that were a few weeks old could fail in the same way.
+
 ## 0.3.3
 
 - Books that Quire made for Kindles from before 2024 could stop turning pages, skip some, or close with an error that asks you to download them again. Parts of a chapter pointed at places that the Kindle hadn't loaded yet. Press *Send again* for the books that are on your Kindle already; your place or a highlight in them may move by a few words.
