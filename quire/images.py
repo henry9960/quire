@@ -33,6 +33,21 @@ def image_width(data: bytes) -> int:
         return 0
 
 
+def too_much(data: bytes, most: int = 8_000_000) -> tuple[int, int] | None:
+    """The size to bring a picture down to when a Kindle could choke on it: too many pixels to unpack, too large a file, or
+    the colours of a printing press. None for one that can go as it is."""
+    try:
+        with Image.open(io.BytesIO(data), formats=KINDS) as im:
+            shrink = min(1.0, (most / (im.width * im.height)) ** .5)
+            if len(data) > 5_000_000:
+                shrink = min(shrink, 2560 / max(im.size))
+            if shrink < 1 or len(data) > 5_000_000 or im.mode == "CMYK":
+                return max(1, int(im.width * shrink)), max(1, int(im.height * shrink))
+    except Exception:  # noqa: BLE001 - Pillow raises many kinds for a damaged picture
+        pass
+    return None
+
+
 def to_jpeg(data: bytes, max_size: tuple[int, int] | None = None, quality: int = 88) -> bytes | None:
     """Re-encode any image as an RGB JPEG no larger than max_size. None if unreadable."""
     try:

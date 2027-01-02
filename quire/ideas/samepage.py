@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..jobs import each
 from ..library import now
-from ..mobi_read import as_document
+from ..mobi_read import as_document, faulty
 from ..sidecar import HEAD
 from ..util import QuireError, sha256_file
 from . import Idea
@@ -188,7 +188,7 @@ class SamePage(Idea):
 
     def _kept(self, device: str, files: list, takes: str) -> list[dict]:
         """What another Kindle had and this one lacks, book or page. A Kindle that was reset is offered its own again.
-        An AZW3 isn't offered to a Kindle that gets MOBI, because it can stop on a white page there."""
+        An AZW3 isn't offered to a Kindle that gets MOBI, nor one that Quire got wrong to any: a Kindle can stop on a page there."""
         there = {f.tag: f for f in files if f.tag}
         books = {r["uuid"][:8]: r for r in self.lib.db.execute("SELECT id, uuid, title FROM books")}
         rows = self.lib.db.execute("SELECT * FROM samepage ORDER BY seen DESC").fetchall()
@@ -204,6 +204,8 @@ class SamePage(Idea):
                 continue
             if f and (f.size != r["size"] or f.name != r["name"]):
                 continue  # another file, which these records don't fit
+            if not f and r["name"].lower().endswith(".azw3") and faulty(self._file(r["sha256"])):
+                continue
             last = self.lib.db.execute("SELECT digest, made FROM samepage_records WHERE device=? AND tag=? AND sha256=? ORDER BY id DESC",
                                        (r["device"], tag, r["sha256"])).fetchone()
             records = last if last and self._records(last["digest"]).is_file() else None

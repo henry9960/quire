@@ -3,6 +3,8 @@
 An original implementation from public descriptions of the format (MobileRead wiki and the
 projects that document it). In short: every chapter is stored as a "skeleton" (the document
 shell) followed by the "fragments" that are inserted into it, all concatenated as flow 0.
+A fragment names the element it goes in (P) or behind (S). That has to be one in the skeleton: the
+Kindle loads fragments as they are needed, so an element in another fragment may not be there yet.
 Stylesheets and SVG pictures are further flows. Index tables say where everything goes.
 """
 from __future__ import annotations
@@ -23,7 +25,7 @@ from pathlib import Path
 from lxml import etree
 
 from .epub import FONT_OBFUSCATION, Epub, parse_html, resolve_href
-from .images import image_width, sniff_image, to_jpeg
+from .images import image_width, sniff_image, to_jpeg, too_much
 from .meta import Meta
 from .util import QuireError, language_tag, local
 from .xhtml import XLINK, clean
@@ -34,9 +36,8 @@ FRAGMENT = 8192
 MAX_INDEX = 60000
 SVG = "http://www.w3.org/2000/svg"
 DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
-# Big tables with aid attributes are reported to break the Kindle's renderer.
-NO_AID = {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "col", "colgroup", "br", "head", "link", "title", "style"}
-KEEP_WHOLE = {"p", "table", "ul", "ol", "dl", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "figure"}
+# Big tables with aid attributes are reported to break the Kindle's renderer, so they stay in one fragment.
+NO_AID = {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "col", "colgroup", "br", "hr", "img", "wbr", "head", "link", "title", "style"}
 
 
 def b32(n: int, width: int = 0) -> str:
@@ -229,8 +230,8 @@ class Writer:
             data = self.book.read(real)
             kind = sniff_image(data)
             if kind and kind[0] in ("jpg", "png", "gif"):
-                if len(data) > 5_000_000:
-                    data = to_jpeg(data, (2560, 2560)) or data
+                if limit := too_much(data):
+                    data = to_jpeg(data, limit) or data
             elif kind:
                 data = to_jpeg(data, (2560, 2560))
             else:
@@ -500,34 +501,42 @@ class Writer:
         made: list[Fragment] = []
         used = 0
 
-        def flush(data: list[bytes], selector: str):
-            nonlocal used
-            blob = b"".join(data)
-            if blob:
-                made.append(Fragment(start + len(shell) + used, selector, number, used, blob))
-                used += len(blob)
-
         def walk(el):
             """Put el's own tags in the shell and its contents in fragments."""
             opening, closing = tags_of(el)
             shell.extend(opening)
-            pending = [escape_text(el.text)]
-            size, selector, previous = len(pending[0]), f"P-//*[@aid='{el.get('aid')}']", None
+            pending, size, selector = [], 0, f"P-//*[@aid='{el.get('aid')}']"
+
+            def flush():
+                nonlocal used, pending, size
+                blob = b"".join(pending)
+                if blob.strip():
+                    made.append(Fragment(start + len(shell) + used, selector, number, used, blob))
+                    used += len(blob)
+                else:  # a fragment with nothing to show is one that the Kindle can't place
+                    shell.extend(blob)
+                pending, size = [], 0
+
+            def add(data: bytes):
+                nonlocal size
+                if size and size + len(data) > FRAGMENT:
+                    flush()
+                pending.append(data)
+                size += len(data)
+
+            for piece in text_pieces(el.text):
+                add(piece)
             for child in el:
                 raw = etree.tostring(child, encoding="utf-8", with_tail=False)
-                tail = escape_text(child.tail)
-                if len(raw) > FRAGMENT and child.get("aid") and len(child) and child.tag not in KEEP_WHOLE:
-                    flush(pending, selector)
+                if len(raw) > FRAGMENT and child.get("aid") and (len(child) or (child.text or "").strip()):
+                    flush()
                     walk(child)
-                    pending, size, selector = [tail], len(tail), f"S-//*[@aid='{child.get('aid')}']"
+                    selector = f"S-//*[@aid='{child.get('aid')}']"
                 else:
-                    if size and size + len(raw) > FRAGMENT and previous is not None and previous.get("aid"):
-                        flush(pending, selector)
-                        pending, size, selector = [], 0, f"S-//*[@aid='{previous.get('aid')}']"
-                    pending += [raw, tail]
-                    size += len(raw) + len(tail)
-                previous = child
-            flush(pending, selector)
+                    add(raw)
+                for piece in text_pieces(child.tail):
+                    add(piece)
+            flush()
             shell.extend(closing)
 
         walk(body)
@@ -773,6 +782,23 @@ def escape_text(text: str | None) -> bytes:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").encode("utf-8")
 
 
+def text_pieces(text: str | None):
+    """Text in pieces that each fit in a fragment, cut behind a space where there is one."""
+    data = escape_text(text)
+    if len(data) <= FRAGMENT:
+        if data:
+            yield data
+        return
+    held = b""
+    for word in re.findall(r"\S{1,1000}\s{0,1000}|\s{1,1000}", text):  # 1000 letters are at most 5000 bytes
+        word = escape_text(word)
+        if held and len(held) + len(word) > FRAGMENT:
+            yield held
+            held = b""
+        held += word
+    yield held
+
+
 def anchors_in(data: bytes):
     """Every place a link can point to. Ids come first, so they win over old-style names."""
     yield from re.finditer(rb'<[^<>]*?\sid="([^"]*)"', data)
@@ -853,8 +879,8 @@ def write_azw3(source: str | Path, dest: str | Path, meta: Meta, progress=None) 
 
 
 def verify(path: Path, writer: Writer) -> None:
-    from .mobi_read import MobiFile
+    from .mobi_read import MobiFile, misplaced
     f = MobiFile(path)
-    if f.kf8 is None or f.raw_text(f.kf8) != writer.text + b"".join(writer.flows):
+    if f.kf8 is None or f.raw_text(f.kf8) != writer.text + b"".join(writer.flows) or misplaced(f):
         raise QuireError("The converted book failed its own check, so it was discarded.")
     f.contents()

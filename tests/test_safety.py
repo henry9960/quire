@@ -1,9 +1,11 @@
 """The ideas that look after books: records beside a book, the second copy, a new Kindle, and places that can't be right."""
+import hashlib
 import time
 
 import pytest
 from bench import Bench, story
 from fake_kindle import Disk, both_ways, open_kindle
+from helpers import spoil
 
 from quire.devices.base import SIDECAR_LIMIT
 from quire.devices.storage import StorageDevice
@@ -167,6 +169,22 @@ def test_a_new_kindle_gets_the_same_files_and_records(bench):
     assert mine.read_bytes() != was
     web.post(f"/api/ideas/samepage/{bench.device}/hide", json={})
     web.post(f"/api/ideas/samepage/{bench.device}", json={"books": []}, expect=400)
+
+
+def test_a_faulty_file_isnt_put_on_another_kindle(bench):
+    bench.turn("samepage", True)
+    book = bench.add(story(bench.tmp / "a.epub", chapters(LONG)))
+    bench.send(book)
+    good = bench.file_of(book).read_bytes()
+    bench.file_of(book).write_bytes(spoil(good))
+    for p in [*bench.s.cache.glob("*.azw3"), *bench.s.kept.glob("*.azw3")]:
+        p.write_bytes(spoil(good))
+    digest, old = hashlib.sha256(spoil(good)).hexdigest(), bench.s.ideas.all["samepage"].store
+    (old / f"{digest}.book").write_bytes(spoil(good))
+    with bench.lib.tx() as db:
+        db.execute("UPDATE samepage SET sha256=?", (digest,))
+    second_kindle(bench)
+    assert bench.client().get(f"/api/ideas/samepage/{bench.device}")["books"] == []
 
 
 def test_books_sent_before_the_switch_and_odd_moments(bench):

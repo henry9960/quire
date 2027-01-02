@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- Books that Quire made for Kindles from before 2024 could stop turning pages, skip some, or close with an error that asks you to download them again. Parts of a chapter pointed at places that the Kindle hadn't loaded yet. Press *Send again* for the books that are on your Kindle already; your place or a highlight in them may move by a few words.
+- Very large pictures, and pictures made for print, are made smaller or changed to screen colours on the way to a Kindle.
+
 ## 0.3.2
 
 - A site you follow can have a name of your own. Quire asks when you follow it, and *Rename* is beside its address, or in the menu when you right-click its name.

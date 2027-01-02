@@ -1,5 +1,6 @@
 """Builds sample books in memory so the tests need no downloads."""
 import io
+import re
 import zipfile
 
 from PIL import Image
@@ -9,6 +10,11 @@ def png(color="navy", size=(300, 450), kind="PNG"):
     out = io.BytesIO()
     Image.new("RGB", size, color).save(out, kind)
     return out.getvalue()
+
+
+def spoil(azw3: bytes) -> bytes:
+    """An AZW3 like the ones Quire wrote up to 0.3.2, in which pieces name places that aren't in their page's shell."""
+    return re.sub(rb"(?<=-//\*\[@aid=')\w+(?='\])", lambda m: b"Z" * len(m[0]), azw3)
 
 
 OPF = """<?xml version="1.0"?>

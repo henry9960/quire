@@ -5,13 +5,13 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from helpers import epub, png
+from helpers import epub, png, spoil
 
 from quire import clippings, convert, formats
 from quire.epub import Epub, write_metadata
 from quire.library import Library
 from quire.meta import Meta
-from quire.mobi_read import MobiFile
+from quire.mobi_read import MobiFile, faulty
 from quire.service import Service
 from quire.util import QuireError, author_sort, match_key, safe_name, split_authors
 
@@ -104,6 +104,25 @@ def test_edits_reach_the_kindle_file(service, lib, tmp_path):
     with Epub(path) as b:
         m = b.metadata()
     assert (m.title, m.authors, m.series, m.series_index) == ("Renamed", ["New Name"], "S", 2.0)
+
+
+def test_a_faulty_azw3_is_made_again(service, lib, tmp_path):
+    """The only copy of a book may be one that came back from a Kindle, from when Quire got them wrong."""
+    good = service.produce(lib.add_file(epub(tmp_path / "a.epub", paragraphs=150))["book"], "azw3")
+    (tmp_path / "old.azw3").write_bytes(spoil(good.read_bytes()))
+    i = Library(tmp_path / "two")
+    s = Service(i)
+    try:
+        book = i.add_file(tmp_path / "old.azw3")["book"]
+        assert faulty(i.file(book, "azw3"))
+        path, fmt, _ = s.best_for(book, "kindle")
+        assert fmt == "azw3" and not faulty(path)
+        from quire.epub import parse_html
+        from quire.util import text_of
+        text = lambda p: [" ".join(text_of(parse_html(d).find("{*}body")).split()) for _, d in MobiFile(p).contents().pages]  # noqa: E731
+        assert text(path) == text(good)
+    finally:
+        s.close()
 
 
 def test_send_and_fetch_jobs(service, lib, tmp_path):

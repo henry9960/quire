@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from bench import Bench, story
+from helpers import spoil
 
 from quire import booktext, clippings, ideas, sidecar
 from quire.devices import base
@@ -15,7 +16,7 @@ from quire.devices.storage import StorageDevice
 from quire.dressing import Dressing
 from quire.epub import Epub, parse_html, write_metadata
 from quire.library import OWN, Library
-from quire.mobi_read import MobiFile
+from quire.mobi_read import MobiFile, faulty
 from quire.service import Service
 from quire.util import QuireError
 
@@ -100,6 +101,18 @@ def test_dressed_copy(bench):
     bench.turn("adds", False)
     bench.send(book)
     assert bench.file_of(book).read_bytes() == first  # the same file again, so the place still fits
+
+
+def test_a_faulty_dressed_copy_isnt_sent_again(bench):
+    book = bench.add(story(bench.tmp / "a.epub", SCENES))
+    bench.turn("adds", True)
+    bench.send(book)
+    (kept,) = bench.s.kept.glob("*.azw3")
+    for file in (kept, bench.file_of(book)):
+        file.write_bytes(spoil(file.read_bytes()))
+    assert faulty(bench.file_of(book))
+    bench.send(book)
+    assert not faulty(bench.file_of(book)) and "Added by Quire." in bench.shown(bench.file_of(book))
 
 
 def test_a_book_already_there_is_left_plain(bench):

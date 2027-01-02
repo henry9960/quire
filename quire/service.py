@@ -33,7 +33,7 @@ from .jobs import Cancelled, Job, Jobs, each
 from .kept import DAY, Errands, Kept, cover_id
 from .library import Library
 from .meta import Meta
-from .mobi_read import MobiFile
+from .mobi_read import MobiFile, faulty
 from .small import SmallBooks
 from .sources import Finder
 from .util import BOOK_EXTS, QuireError, beside, fold, language_tag, match_key, safe_name, same_place, sha256_file, within
@@ -264,7 +264,9 @@ class Service:
         if there is not None:
             copies = sorted(self.kept.glob(f"{stem}-*.{fmt}"), key=lambda p: p.stat().st_mtime, reverse=True)
             same = next((p for p in copies if there in (0, p.stat().st_size)), None)  # 0 when the Kindle doesn't say
-            return same and self._with_new_details(same, f"{stem}-{details}-", book_id, fresh)
+            if same is None or not faulty(same):
+                return same and self._with_new_details(same, f"{stem}-{details}-", book_id, fresh)
+            # It can make the Kindle stop, so that one isn't sent again. What follows makes another, like a first copy.
         ideas, have = self.ideas.dresses(), {f["format"]: f for f in book["formats"]}
         if not ideas or not ("epub" in have and not have["epub"]["drm"] or self.source_for(book, fmt) not in (None, "cbz")):
             return None
@@ -899,7 +901,7 @@ class Service:
             raise QuireError(f"Quire can't make {target.upper()} from the formats this book has.")
         path = self.lib.file(book_id, source)
         digest = self.lib.db.execute("SELECT sha256 FROM files WHERE book=? AND format=?", (book_id, source)).fetchone()[0]
-        key = hashlib.sha256(f"3|{digest}|{book['modified']}|{book['uuid']}|{target}".encode()).hexdigest()[:20]
+        key = hashlib.sha256(f"{4 if target == 'azw3' else 3}|{digest}|{book['modified']}|{book['uuid']}|{target}".encode()).hexdigest()[:20]
         out = self.cache / f"{book_id}-{key}.{target}"
         if out.is_file():
             os.utime(out)
@@ -960,6 +962,8 @@ class Service:
         if plain:
             if first == "mobi" and plain[0] in ("mobi", "prc", "azw3", "azw") and MobiFile(self.lib.file(book_id, plain[0])).kf8:
                 return self.produce(book_id, first, progress, plain[0]), first, ""  # an AZW3, or a MOBI with one inside
+            if first == "azw3" and plain[0] == "azw3" and faulty(self.lib.file(book_id, "azw3")):  # one that came back from a Kindle
+                return self.produce(book_id, first, progress, "azw3"), first, ""
             path, note = self.current(book, plain[0])
             return path, plain[0], note
         if self.source_for(book, first):

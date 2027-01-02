@@ -10,6 +10,7 @@ import re
 import struct
 import zlib
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from .images import normalise_cover, sniff_image, to_jpeg
@@ -553,6 +554,42 @@ def in_reading_order(entries) -> list[tuple[int, dict]]:
 
 
 # -- KF8 ----------------------------------------------------------------------
+
+def misplaced(book: MobiFile) -> int:
+    """How many pieces of an AZW3 name a place that isn't in their page's shell. Quire wrote such files up to 0.3.2. A Kindle
+    that came to one of these pieces could stop turning pages, skip some, or close the book with an error."""
+    h = book.kf8
+    if h is None or NONE in (h.fragments, h.skeletons):
+        return 0
+    frags, names = read_index(book, h.start + h.fragments)
+    skels, _ = read_index(book, h.start + h.skeletons)
+    raw, k, lost = book.raw_text(h), 0, 0
+    for _, tags in skels:
+        shell = raw[tags[6][0]:tags[6][0] + tags[6][1]]
+        there = set(re.findall(rb'\said="([^"]*)"', shell))
+        for _, ftags in frags[k:k + tags[1][0]]:
+            aid = re.search(rb"@aid='([^']*)'", names.get(ftags[2][0], b""))
+            lost += aid is None or aid[1] not in there
+        k += tags[1][0]
+    return lost
+
+
+def faulty(path: Path) -> bool:
+    """Whether this is one of the AZW3 files that Quire got wrong. Files that others made are taken to be as they should."""
+    try:
+        seen = path.stat()
+        return _faulty(path, seen.st_mtime_ns, seen.st_size)
+    except OSError:
+        return False
+
+
+@lru_cache(512)
+def _faulty(path: Path, changed: int, size: int) -> bool:
+    try:
+        book = MobiFile(path)
+        return not book.drm and any(t.startswith("quire:") for t in book.main.text(112)) and misplaced(book) > 0
+    except (OSError, QuireError, struct.error, IndexError, KeyError):
+        return False
 
 def _b32(text: str) -> int:
     return int(text, 32)

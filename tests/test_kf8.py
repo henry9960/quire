@@ -1,13 +1,15 @@
+import io
 import re
 import subprocess
 import sys
 
 import pytest
-from helpers import epub
+from helpers import epub, png, spoil
+from PIL import Image
 
 from quire import kf8
 from quire.epub import Epub, parse_html
-from quire.mobi_read import MobiFile, palmdoc_decompress
+from quire.mobi_read import MobiFile, faulty, misplaced, palmdoc_decompress, read_index
 from quire.util import text_of
 
 
@@ -78,3 +80,73 @@ def test_independent_unpacker_agrees(pair, tmp_path):
         for a, b in zip(pages, want.spine):
             assert text_of(parse_html(got.read(a.href)).find("{*}body")) == text_of(parse_html(want.read(b.href)).find("{*}body"))
         assert sum(1 for _ in got.toc()) == 12
+
+
+def write(tmp_path, body, **extra):
+    page = f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>{body}</body></html>'
+    src = epub(tmp_path / "s.epub", chapters=1, paragraphs=2, extra={"OEBPS/text/ch0.xhtml": page, **extra})
+    with Epub(src) as b:
+        kf8.write_azw3(src, tmp_path / "s.azw3", b.metadata())
+    return page, MobiFile(tmp_path / "s.azw3")
+
+
+def pieces(book):
+    """(the shell of its page, where it goes, what is in it) for each piece of an AZW3."""
+    h, raw = book.kf8, book.raw_text(book.kf8)
+    frags, names = read_index(book, h.start + h.fragments)
+    out = []
+    for _, tags in read_index(book, h.start + h.skeletons)[0]:
+        at, size = tags[6][:2]
+        shell, at = raw[at:at + size], at + size
+        for _, f in frags[len(out):len(out) + tags[1][0]]:
+            out.append((shell, names[f[2][0]].decode(), raw[at:at + f[6][1]]))
+            at += f[6][1]
+    return out
+
+
+LINE = "<p>Some words that fill a line of the page, number {}, and go on.</p>\n"
+LINES = "".join(LINE.format(i) for i in range(300))
+
+
+@pytest.mark.parametrize("body", [
+    LINES,
+    f"<div>{LINES}</div>\n loose words \n{LINES}<div><section>{LINES}</section>\n</div>\n<p>end</p>",
+    "<ul>" + "<li>an item of a long list</li>\n" * 900 + "</ul>\n<p>end</p>",
+    "<p>" + "A very long paragraph &amp; more. " * 900 + "<em>x</em> end</p>",
+    "<p>" + "日本語テキスト" * 2000 + "</p>",
+    "<pre>" + "a  line\n" * 3000 + "</pre>",
+    f"<blockquote>{LINES}</blockquote>{' ' * 9000}<table><tr><td>{LINES}</td></tr></table>{LINES}",
+    f"<div>{' ' * 9000}</div>",
+], ids=["plain", "nested", "list", "paragraph", "no spaces", "pre", "table", "spaces"])
+def test_every_piece_goes_somewhere_in_its_shell(tmp_path, body):
+    """A Kindle loads the pieces as it needs them. One that names a place in another piece can stop it, or lose a page."""
+    page, book = write(tmp_path, body)
+    assert misplaced(book) == 0
+    for shell, place, data in pieces(book):
+        aid = re.fullmatch(r"[PS]-//\*\[@aid='(\w+)'\]", place)[1]
+        assert f' aid="{aid}"'.encode() in shell and data.strip()
+        assert len(data) <= kf8.FRAGMENT or b"<table" in data or b" " * 9000 in data  # these stay in one piece
+        data.decode("utf-8")  # no letter is cut in two
+    (_, made), = book.contents().pages
+    words = lambda data: "".join(parse_html(data).find("{*}body").itertext())  # noqa: E731
+    assert words(made).strip() == words(page.encode()).strip()
+
+
+def test_a_misplaced_piece_is_noticed(pair, tmp_path):
+    assert misplaced(MobiFile(pair[1])) == 0 and not faulty(pair[1])
+    old = tmp_path / "old.azw3"
+    old.write_bytes(spoil(pair[1].read_bytes()))
+    assert misplaced(MobiFile(old)) > 0 and faulty(old)
+    old.write_bytes(old.read_bytes().replace(b"quire:", b"other:"))
+    assert not faulty(old)  # somebody else's file is left alone
+
+
+def test_pictures_a_kindle_could_choke_on(tmp_path):
+    out = io.BytesIO()
+    Image.new("CMYK", (400, 300)).save(out, "JPEG")
+    _, book = write(tmp_path, '<p><img src="../img/a.png"/><img src="../img/b.jpg"/><img src="../img/c.png"/></p>', **{
+        "OEBPS/img/a.png": png(size=(6000, 4000)), "OEBPS/img/b.jpg": out.getvalue(), "OEBPS/img/c.png": png(size=(700, 900))})
+    found = [Image.open(io.BytesIO(r)) for _, _, r in book.resources().values()]
+    assert all(i.width * i.height <= 8_000_000 and i.mode != "CMYK" for i in found)
+    assert any(abs(i.width / i.height - 1.5) < .01 and i.width > 3000 for i in found)
+    assert any(i.size == (700, 900) and i.format == "PNG" for i in found)  # an ordinary one stays as it is

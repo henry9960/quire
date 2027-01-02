@@ -116,6 +116,7 @@ Both scripts come from the `main` branch. For trying them, `QUIRE_ZIP` is a zip 
 ## Rules to keep
 
 - Never lose a book, a highlight or a place. Files are written beside the old one and then swapped, and deleting goes to the trash.
+- In an AZW3, every piece of a chapter names an element in the page's shell, never one in another piece. `misplaced` in `mobi_read.py` checks it after each conversion.
 - On the Kindle, change only files that Quire put there. Don't replace a book that is being read.
 - Book text reaches the page as text, never as HTML.
 - No removing DRM, and no sources that hand out books without the right to.
